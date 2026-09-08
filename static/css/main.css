@@ -963,3 +963,45 @@ details pre {
   .ai-sidebar-resizer { display: none !important; }
   .ai-sidebar-expand-btn { display: flex !important; }
 }
+
+/* ============================================================ */
+/* 左右分栏页面: 双栏独立滚动                                     */
+/* 用法: 页面外壳加 .page-split (响应式分栏页再加 .page-split-resp), */
+/*       分栏 grid 容器加 .split-cols, 每一栏加 .split-col        */
+/* 效果: 页面锁定为视口高度, 页头/工具条固定, 左右两栏各自出滚动条,  */
+/*       滚动任一栏不影响另一栏; 小屏 (.page-split-resp) 回退整页滚动 */
+/* ============================================================ */
+.page-split {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 40px);  /* app-content 上下 padding 各 20px */
+  min-height: 0;
+}
+/* 外壳的直接子元素 (页头/工具条) 保持自然高度, 不参与压缩 */
+.page-split > * { flex-shrink: 0; }
+
+/* 分栏容器: 撑满外壳剩余高度; 单行 grid 的行高约束为容器高度, 栏内滚动才能生效 */
+.page-split .split-cols {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-auto-rows: minmax(0, 1fr);
+}
+
+/* 中间层 (如实盘页 "摘要条 + 分栏" 的包裹 div): 纵向 flex, 让内部的 split-cols 撑满 */
+.page-split .split-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 每一栏独立滚动 (不加 overscroll-behavior 阻断, 保留浏览器默认滚动链: 栏滚到底后继续滚动, 整页滚动条接管) */
+.page-split .split-col {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 响应式分栏页 (lg:grid-cols-*): 小屏恢复单列堆叠 + 整页滚动 */
+@media (max-width: 1023px) {
+  .page-split.page-split-resp { height: auto; }
+}

@@ -95,6 +95,64 @@ def mean_rank_ic(factor: torch.Tensor, future_ret: torch.Tensor,
     }
 
 
+def _batch_rank_masked(x: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+    """批量逐列排名：x [B,N,T], valid [B,N,T]，沿 N 维排名"""
+    B, N, T = x.shape
+    x_safe = torch.where(valid, x, torch.full_like(x, float("-inf")))
+    sorted_idx = torch.argsort(x_safe, dim=1)  # [B,N,T]
+    ranks = torch.empty_like(sorted_idx, dtype=torch.float)
+    arange = torch.arange(N, device=x.device).float().view(1, N, 1)
+    ranks.scatter_(1, sorted_idx, arange.expand_as(sorted_idx))
+    return ranks
+
+
+def batch_mean_rank_ic(factors: torch.Tensor, future_ret: torch.Tensor,
+                       rebal_period: int = 5) -> dict:
+    """批量计算截面 RankIC 系：factors [B,N,T], future_ret [N,T] 或 [B,N,T]
+
+    返回 {rank_ic_mean: [B], rank_ic_ir: [B], ic_series: [B,T] or None}
+    """
+    B, N, T = factors.shape
+    if B == 0 or N < 3 or T < 5:
+        return {
+            "rank_ic_mean": torch.zeros(B, device=factors.device),
+            "rank_ic_ir": torch.zeros(B, device=factors.device),
+            "ic_series": None,
+        }
+    if future_ret.dim() == 2:
+        ret = future_ret.unsqueeze(0).expand(B, -1, -1)
+    else:
+        ret = future_ret
+    valid = ~(torch.isnan(factors) | torch.isnan(ret))  # [B,N,T]
+    count = valid.sum(dim=1).float().clamp_min(1.0)  # [B,T]
+    f_r = _batch_rank_masked(factors, valid)   # [B,N,T]
+    r_r = _batch_rank_masked(ret, valid)       # [B,N,T]
+
+    mf = (torch.where(valid, f_r, torch.zeros_like(f_r)).sum(dim=1)) / count
+    mr = (torch.where(valid, r_r, torch.zeros_like(r_r)).sum(dim=1)) / count
+    Fc = torch.where(valid, f_r, mf.unsqueeze(1)) - mf.unsqueeze(1)
+    Rc = torch.where(valid, r_r, mr.unsqueeze(1)) - mr.unsqueeze(1)
+
+    cov = (Fc * Rc * valid).sum(dim=1) / count
+    sx = ((Fc * Fc * valid).sum(dim=1) / count).clamp_min(1e-12).sqrt()
+    sy = ((Rc * Rc * valid).sum(dim=1) / count).clamp_min(1e-12).sqrt()
+    ic_t = torch.where(count >= 3, cov / (sx * sy + 1e-12), torch.zeros_like(cov))  # [B,T]
+
+    valid_ic_mask = count >= 3
+    valid_count = valid_ic_mask.sum(dim=1).float().clamp_min(1.0)
+    ic_mean = (ic_t * valid_ic_mask).sum(dim=1) / valid_count  # [B]
+    # 样本数>1 时用 ddof=1
+    ic_centered = torch.where(valid_ic_mask, ic_t, torch.zeros_like(ic_t))
+    ic_sq_sum = (ic_centered * ic_centered).sum(dim=1)
+    ic_std = torch.sqrt((ic_sq_sum - valid_count * ic_mean * ic_mean) / (valid_count - 1).clamp_min(1.0))
+    ic_ir = torch.where(ic_std > 1e-8, ic_mean / ic_std.clamp_min(1e-8), torch.zeros_like(ic_mean))
+    return {
+        "rank_ic_mean": ic_mean,
+        "rank_ic_ir": ic_ir,
+        "ic_series": ic_t if T <= 500 else None,
+    }
+
+
 def layered_monotonicity(factor: torch.Tensor, future_ret: torch.Tensor,
                          n_layers: int = 5) -> float:
     """分层单调性得分: Q5-Q1 分层收益的单调性 (向量化)
@@ -148,6 +206,55 @@ def layered_monotonicity(factor: torch.Tensor, future_ret: torch.Tensor,
     if corr != corr:  # NaN 防御
         return 0.0
     return corr
+
+
+def batch_layered_monotonicity(factors: torch.Tensor, future_ret: torch.Tensor,
+                                    n_layers: int = 5) -> torch.Tensor:
+    """批量分层单调性：factors [B,N,T], future_ret [N,T] 或 [B,N,T]，返回 [B]"""
+    B, N, T = factors.shape
+    if B == 0 or N < n_layers * 2 or T < 5:
+        return torch.zeros(B, device=factors.device)
+    device = factors.device
+    if future_ret.dim() == 2:
+        ret = future_ret.unsqueeze(0).expand(B, -1, -1)
+    else:
+        ret = future_ret
+    valid = ~(torch.isnan(factors) | torch.isnan(ret))
+    count = valid.sum(dim=1).float()  # [B,T]
+    f_masked = torch.where(valid, factors, torch.full_like(factors, float("nan")))
+    qvec = torch.linspace(0.0, 1.0, n_layers + 1, device=device)
+    qvals = torch.nanquantile(f_masked, qvec, dim=1).permute(1, 0, 2)  # [B, L+1, T]
+    lb = qvals[:, :-1, :]  # [B,L,T]
+    # f_masked: [B,N,T] -> [B,1,N,T]; lb: [B,L,1,T]
+    bins = (f_masked.unsqueeze(2) >= lb.unsqueeze(1)).sum(dim=2) - 1  # [B,N,T]
+    bins = bins.clamp(0, n_layers - 1)
+
+    layer_means = torch.zeros(n_layers, B, T, dtype=torch.float32, device=device)
+    cnt_layer = torch.zeros(n_layers, B, T, dtype=torch.float32, device=device)
+    for li in range(n_layers):
+        m = (bins == li) & valid  # [B,N,T]
+        cnt_layer[li] = m.sum(dim=1).float()
+        layer_means[li] = torch.where(m, ret, torch.zeros_like(ret)).sum(dim=1) / cnt_layer[li].clamp_min(1.0)
+    # cnt_layer: [L,B,T]
+    keep_t = (cnt_layer.min(dim=0).values >= 1.0) & (count >= n_layers * 2)  # [B,T]
+    out = torch.zeros(B, device=device)
+    if keep_t.any():
+        # layer_means [L,B,T] -> [B,L,T]
+        lm = layer_means.permute(1, 0, 2)  # [B,L,T]
+        good = keep_t.any(dim=1)  # [B]
+        for b in range(B):
+            if not bool(good[b]):
+                continue
+            tk = keep_t[b]
+            mean_layers = lm[b, :, tk].mean(dim=1)  # [L]
+            rr = _spearman_rank(mean_layers).float()
+            xr = torch.arange(n_layers, dtype=torch.float32, device=device)
+            xc = xr - xr.mean()
+            rc = rr - rr.mean()
+            denom = (xc.norm() * rc.norm()).clamp_min(1e-8)
+            corr = float(((xc * rc).sum() / denom).item())
+            out[b] = 0.0 if corr != corr else corr
+    return out
 
 
 def build_walk_forward_folds(T: int, n_folds: int = 4, gap: int = 20):

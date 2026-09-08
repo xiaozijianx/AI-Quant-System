@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Dict, Optional
 
 import torch
 
@@ -12,18 +12,60 @@ EPS = 1e-12
 
 @dataclass
 class TensorFitness:
-    """Callable fitness wrapper used by GPU GP programs."""
+    """Callable fitness wrapper used by GPU GP programs.
+
+    除原版计分外支持"样本密度门槛" (仅均值类目标 ic/rank_ic 生效; 均为 None/0 时完全保持原行为):
+      - 横截面密度: 每日有效股票数须 >= max(min_daily_obs, min_daily_frac*当日可评数), 否则该日 IC 不计入均值
+      - 时间密度:   通过横截面门槛的有效天数须 >= max(min_valid_days, min_valid_days_frac*可评天数), 否则整体记 0
+    """
 
     function: Callable
     name: str
     greater_is_better: bool = True
+    min_daily_obs: Optional[int] = None
+    min_daily_frac: float = 0.0
+    min_valid_days: Optional[int] = None
+    min_valid_days_frac: float = 0.0
+    # 最近一次打分的密度统计 (供候选展示: 日均有效/有效天数/覆盖率)
+    last_density: Optional[Dict[str, float]] = None
 
     @property
     def sign(self) -> int:
         return 1 if self.greater_is_better else -1
 
     def __call__(self, y, y_pred, sample_weight=None, data=None) -> float:
+        if data is not None and self.name in ("ic", "rank_ic") and (self.min_daily_obs or self.min_valid_days):
+            return float(self._dense_call(y, y_pred, data))
         return float(self.function(y, y_pred, sample_weight=sample_weight, data=data))
+
+    def _dense_call(self, y, y_pred, data) -> float:
+        """带样本密度门槛的均值类打分: 稀疏日 IC 置无效, 有效天数不足整体归 0"""
+        mask = data.mask if data.mask is not None else torch.isfinite(y) & torch.isfinite(y_pred)
+        if self.name == "rank_ic":
+            ic = batch_spearmanr(y_pred, y, mask)
+        else:
+            ic = batch_pearsonr(y_pred, y, mask)
+        n_today = mask.sum(dim=1)
+        daily = (mask & torch.isfinite(y_pred)).sum(dim=1)
+        cs_abs = max(int(self.min_daily_obs or 0), 0)
+        n_float = n_today.to(torch.float32)
+        need = torch.maximum(torch.full_like(n_float, float(cs_abs)),
+                             torch.full_like(n_float, float(self.min_daily_frac or 0.0)) * n_float)
+        ic = torch.where(daily >= need, ic, torch.full_like(ic, float("nan")))
+        eligible = int((n_today >= max(cs_abs, 2)).sum())
+        valid_days = int(torch.isfinite(ic).sum())
+        time_abs = int(self.min_valid_days or 0)
+        need_days = max(float(time_abs), float(self.min_valid_days_frac or 0.0) * float(eligible))
+        avg = float(daily[daily > 0].float().mean()) if bool((daily > 0).any()) else 0.0
+        if valid_days < need_days:
+            self.last_density = {"avg_daily_obs": avg, "valid_days": valid_days,
+                                 "eligible_days": eligible, "coverage": 0.0}
+            return 0.0
+        out = torch.nanmean(ic)
+        self.last_density = {"avg_daily_obs": avg, "valid_days": valid_days,
+                             "eligible_days": eligible,
+                             "coverage": float(valid_days) / float(eligible) if eligible else 0.0}
+        return 0.0 if not torch.isfinite(out) else float(out.item())
 
 
 def finite_mask(*xs: torch.Tensor, base_mask: Optional[torch.Tensor] = None) -> torch.Tensor:

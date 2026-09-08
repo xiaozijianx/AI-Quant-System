@@ -206,8 +206,8 @@
         </div>
       </div>
 
-      <!-- 右: 参数面板 -->
-      <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-3 lg:sticky lg:top-2">
+      <!-- 右: 参数面板 (sticky 钉住时限制高度在栏内滚动, 保证底部参数可达) -->
+      <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-3 lg:sticky lg:top-2 lg:max-h-[calc(100vh-32px)] lg:overflow-y-auto">
         <h3 class="text-sm font-semibold text-gray-700 mb-2">参数配置</h3>
         <div class="space-y-2">
 

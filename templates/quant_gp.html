@@ -1,648 +1,834 @@
 <!-- ==================== QuantGP 因子挖掘 (复刻 QuantGplearn 原版, 内嵌于因子库"因子挖掘"子页面) ==================== -->
 <div x-data="quantGpApp()" x-init="init()">
 
-  <!-- 顶部标题 + 运行控制 -->
-  <div class="flex items-center justify-between mb-4">
-    <div>
-      <h1 class="text-xl font-bold text-gray-800">QuantGP 因子挖掘</h1>
-      <p class="text-xs text-gray-500 mt-0.5">完全复刻 QuantGplearn 原版 GP 因子挖掘（搜索空间/建树/遗传/执行/适应度/收尾零改动，仅数据输入与结果输出做本系统适配）</p>
-    </div>
-    <div class="flex gap-2 items-center">
-      <button @click="startMine()" :disabled="mining"
-              class="px-4 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
-              x-text="mining ? '挖掘中...' : '开始挖掘'"></button>
-      <button @click="stopMine()" :disabled="!mining"
-              class="px-4 py-1.5 text-sm bg-red-600 text-white rounded hover:bg-red-700 disabled:opacity-50">停止</button>
-      <span class="text-xs text-gray-500" x-show="nStocks > 0" x-text="'股票数: ' + nStocks"></span>
-    </div>
-  </div>
-
-  <!-- 参数配置区 -->
-  <div class="bg-white rounded-lg shadow-sm p-4 mb-4">
-    <div class="flex items-center gap-2 mb-3">
-      <h2 class="text-sm font-bold text-gray-700">参数配置</h2>
-      <span class="text-[11px] text-gray-400">改动后 500ms 自动保存，多实例共享、重启保留</span>
-    </div>
-
-    <div class="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
-      <!-- 数据区 -->
-      <div class="col-span-2 lg:col-span-4 xl:col-span-6">
-        <div class="text-[11px] font-semibold text-gray-400 uppercase mb-1">数据输入（本系统行情面板）</div>
+  <!-- ===== 顶部工具条: 基础配置 (股票池 / 时间 / 核心数量) + 运行控制 ===== -->
+  <div class="bg-white rounded-lg shadow-sm border border-gray-200">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
+      <div class="flex items-center gap-2">
+        <h3 class="text-sm font-semibold text-gray-700">QuantGP 自动挖掘</h3>
+        <span class="hidden sm:inline text-[11px] text-gray-400">完全复刻 QuantGplearn 原版 GP 因子挖掘</span>
       </div>
+
+      <!-- 股票池 -->
       <div>
         <label class="block text-[11px] text-gray-500 mb-0.5">股票池</label>
-        <select x-model="poolType" @change="poolRef=''" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-          <option value="active">成交活跃股(自动)</option>
-          <option value="industry">申万行业</option>
-          <option value="sector">板块</option>
-          <option value="concept">概念</option>
-          <option value="index">常见指数</option>
-          <option value="custom">自定义(代码列表)</option>
-        </select>
-      </div>
-      <template x-if="poolType !== 'active' && poolType !== 'custom'">
-        <div>
-          <label class="block text-[11px] text-gray-500 mb-0.5">池子选项</label>
-          <select x-model="poolRef" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-            <option value="">(未选择)</option>
-            <template x-for="opt in poolOptions" :key="opt.value">
-              <option :value="opt.value" x-text="opt.label"></option>
-            </template>
+        <div class="flex items-center gap-1.5">
+          <select x-model="poolType" @change="poolRef=''" class="w-36 h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <option value="active">成交活跃股(自动)</option>
+            <option value="industry">申万行业</option>
+            <option value="sector">板块</option>
+            <option value="concept">概念</option>
+            <option value="index">常见指数</option>
+            <option value="custom">自定义</option>
           </select>
-        </div>
-      </template>
-      <template x-if="poolType === 'custom'">
-        <div>
-          <label class="block text-[11px] text-gray-500 mb-0.5">代码列表</label>
-          <input type="text" x-model="poolRef" placeholder="600519.SH,000001.SZ" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-        </div>
-      </template>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">开始日期</label>
-        <input type="date" x-model="startDate" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">结束日期</label>
-        <input type="date" x-model="endDate" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">调仓周期(天)</label>
-        <input type="number" min="1" max="30" x-model.number="rebalPeriod" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div class="col-span-2 lg:col-span-4 xl:col-span-6">
-        <label class="block text-[11px] text-gray-500 mb-1">特征字段（喂入原版搜索空间，X1..Xn 索引）</label>
-        <div class="flex flex-wrap gap-2">
-          <template x-for="(f, fi) in allFields" :key="'f_' + fi">
-            <label class="flex items-center gap-1 text-xs text-gray-600">
-              <input type="checkbox" :value="f" x-model="featureNames" class="accent-blue-600">
-              <span x-text="f"></span>
-            </label>
+          <template x-if="poolType !== 'active' && poolType !== 'custom'">
+            <select x-model="poolRef" class="w-44 h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <option value="">请选择</option>
+              <template x-for="opt in poolOptions" :key="opt.value">
+                <option :value="opt.value" x-text="opt.label"></option>
+              </template>
+            </select>
+          </template>
+          <template x-if="poolType === 'custom'">
+            <input type="text" x-model="poolRef" placeholder="逗号分隔代码, 如 600519.SH" class="w-44 h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+          </template>
+          <template x-if="poolType === 'active'">
+            <input type="text" disabled value="自动选取成交活跃股" class="w-44 h-7 px-2 text-xs border border-gray-200 rounded-md bg-gray-50 text-gray-500">
           </template>
         </div>
       </div>
 
-      <!-- GP 算法区 -->
-      <div class="col-span-2 lg:col-span-4 xl:col-span-6 mt-2">
-        <div class="text-[11px] font-semibold text-gray-400 uppercase mb-1">GP 算法（原版 GpuSymbolicTransformer 参数原样透传）</div>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">种群大小</label>
-        <input type="number" min="10" x-model.number="populationSize" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">Hall of Fame</label>
-        <input type="number" min="1" x-model.number="hallOfFame" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">组件数</label>
-        <input type="number" min="1" x-model.number="nComponents" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">代数</label>
-        <input type="number" min="1" x-model.number="generations" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">锦标赛规模</label>
-        <input type="number" min="1" x-model.number="tournamentSize" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">适应度目标</label>
-        <select x-model="objective" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-          <option value="ic">ic (Pearson IC)</option>
-          <option value="rank_ic">rank_ic (Rank IC)</option>
-          <option value="icir">icir (ICIR)</option>
-          <option value="rank_icir">rank_icir (Rank ICIR)</option>
-          <option value="long_short_sharpe">long_short_sharpe</option>
-        </select>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">初始化深度(min)</label>
-        <input type="number" min="1" x-model.number="initDepthMin" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">初始化深度(max)</label>
-        <input type="number" min="1" x-model.number="initDepthMax" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">初始化方法</label>
-        <select x-model="initMethod" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-          <option value="half and half">half and half</option>
-          <option value="grow">grow</option>
-          <option value="full">full</option>
-        </select>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">常数范围(min)</label>
-        <input type="number" step="0.1" x-model.number="constMin" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">常数范围(max)</label>
-        <input type="number" step="0.1" x-model.number="constMax" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">复杂度惩罚系数</label>
-        <input type="number" step="0.0001" min="0" x-model.number="parsimony" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">交叉概率</label>
-        <input type="number" step="0.05" min="0" max="1" x-model.number="pCrossover" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">子树变异概率</label>
-        <input type="number" step="0.05" min="0" max="1" x-model.number="pSubtreeMut" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">Hoist变异概率</label>
-        <input type="number" step="0.05" min="0" max="1" x-model.number="pHoistMut" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">点变异概率</label>
-        <input type="number" step="0.05" min="0" max="1" x-model.number="pPointMut" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">点替换概率</label>
-        <input type="number" step="0.01" min="0" max="1" x-model.number="pPointReplace" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">样本比例</label>
-        <input type="number" step="0.1" min="0.1" max="1" x-model.number="maxSamples" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">树节点数上限</label>
-        <input type="number" min="1" x-model.number="maxLength" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">去冗余相关阈值</label>
-        <input type="number" step="0.05" min="0" max="1" x-model.number="tolerableCorr" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">设备</label>
-        <select x-model="device" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-          <option value="cuda">cuda (GPU)</option>
-          <option value="cpu">cpu</option>
-        </select>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">随机种子</label>
-        <input type="number" x-model.number="randomState" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-
-      <!-- 收敛与预处理区 (原版内置能力, 默认值对齐原版, 可配置) -->
-      <div class="col-span-2 lg:col-span-4 xl:col-span-6 mt-2">
-        <div class="text-[11px] font-semibold text-gray-400 uppercase mb-1">收敛与预处理（原版内置，默认对齐原版）</div>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">适应度早停阈值</label>
-        <input type="number" step="0.05" min="0" x-model.number="stoppingCriteria" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">因子变换</label>
-        <select x-model="transformer" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-          <option value="">无</option>
-          <option value="sigmoid">sigmoid</option>
-        </select>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">逐日截面标准化</label>
-        <label class="flex items-center gap-1 text-xs text-gray-600 h-7">
-          <input type="checkbox" x-model="normalize" class="accent-blue-600">
-          <span>算IC前逐日 z-score</span>
-        </label>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">内存优化</label>
-        <label class="flex items-center gap-1 text-xs text-gray-600 h-7">
-          <input type="checkbox" x-model="lowMemory" class="accent-blue-600">
-          <span>只保留最近一代种群</span>
-        </label>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">得分缓存</label>
-        <label class="flex items-center gap-1 text-xs text-gray-600 h-7">
-          <input type="checkbox" x-model="cacheScores" class="accent-blue-600">
-          <span>缓存每代得分</span>
-        </label>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">因子缓存</label>
-        <label class="flex items-center gap-1 text-xs text-gray-600 h-7">
-          <input type="checkbox" x-model="cacheFactors" class="accent-blue-600">
-          <span>缓存因子值</span>
-        </label>
-      </div>
-
-      <!-- A档增强区 (外部适配层, 默认关闭, 不扰乱原版; 处理逻辑在后端) -->
-      <div class="col-span-2 lg:col-span-4 xl:col-span-6 mt-2">
-        <div class="text-[11px] font-semibold text-gray-400 uppercase mb-1">A档增强（外部复核与预处理，默认关闭）</div>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">训练段占比</label>
-        <input type="number" step="0.05" min="0.1" max="1" x-model.number="trainRatio" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">样本外复核</label>
-        <label class="flex items-center gap-1 text-xs text-gray-600 h-7">
-          <input type="checkbox" x-model="enableOos" class="accent-blue-600">
-          <span>测试段重算 IC/RankIC</span>
-        </label>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">Permutation 检验</label>
-        <label class="flex items-center gap-1 text-xs text-gray-600 h-7">
-          <input type="checkbox" x-model="enablePerm" class="accent-blue-600">
-          <span>打乱目标测显著性</span>
-        </label>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">Permutation 次数</label>
-        <input type="number" min="10" x-model.number="nPerm" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">target 正交化</label>
-        <label class="flex items-center gap-1 text-xs text-gray-600 h-7">
-          <input type="checkbox" x-model="enableTargetOrtho" class="accent-blue-600">
-          <span>池回归 target 取残差（对齐 Auto-Alpha）</span>
-        </label>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">正交化轮数</label>
-        <input type="number" min="1" x-model.number="nRounds" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">收尾筛选</label>
-        <label class="flex items-center gap-1 text-xs text-gray-600 h-7">
-          <input type="checkbox" x-model="enableFinalScreen" class="accent-blue-600">
-          <span>|IC|排序+相关去冗余（对齐 Auto-Alpha）</span>
-        </label>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">收尾 |IC| 阈值</label>
-        <input type="number" step="0.005" min="0" x-model.number="finalIcThreshold" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">收尾相关阈值</label>
-        <input type="number" step="0.05" min="0" max="1" x-model.number="finalCorrThreshold" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">兜底数量</label>
-        <input type="number" min="1" x-model.number="finalMinFactors" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">数量上限</label>
-        <input type="number" min="1" x-model.number="finalMaxFactors" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">假发现门闸</label>
-        <label class="flex items-center gap-1 text-xs text-gray-600 h-7">
-          <input type="checkbox" x-model="enableFdr" class="accent-blue-600">
-          <span>Perm+DSR+Subsample+Decay+CV（对齐 QuantAlpha）</span>
-        </label>
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">DSR 试验次数</label>
-        <input type="number" min="2" x-model.number="fdrNTrials" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">Subsample 次数</label>
-        <input type="number" min="1" x-model.number="fdrNSubsample" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">CV 折数</label>
-        <input type="number" min="2" x-model.number="fdrCvFolds" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-      <div>
-        <label class="block text-[11px] text-gray-500 mb-0.5">Decay horizons</label>
-        <input type="text" x-model="fdrDecayHorizons" placeholder="1,2,5,10,20" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-      </div>
-    </div>
-  </div>
-
-  <!-- 进度区 -->
-  <div class="bg-white rounded-lg shadow-sm p-4 mb-4" x-show="mining || curve.length">
-    <div class="flex items-center gap-3 mb-2">
-      <div class="flex-1 bg-gray-200 rounded-full h-2 overflow-hidden">
-        <div class="bg-blue-600 h-2 rounded-full transition-all" :style="'width: ' + progressPct + '%'"></div>
-      </div>
-      <span class="text-xs text-gray-500 font-mono" x-text="progressText"></span>
-    </div>
-    <div class="text-xs text-gray-400 font-mono whitespace-pre-line" x-text="runLog" x-show="runLog"></div>
-  </div>
-
-  <!-- 结果区 -->
-  <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-    <!-- 进化曲线 -->
-    <div class="bg-white rounded-lg shadow-sm p-4">
-      <div class="flex items-center justify-between mb-2">
-        <h2 class="text-sm font-bold text-gray-700">进化曲线（每代 best / avg）</h2>
-      </div>
-      <div id="qgp-evolution-chart" class="h-72"></div>
-    </div>
-
-    <!-- 候选因子 -->
-    <div class="bg-white rounded-lg shadow-sm p-4">
-      <div class="flex items-center justify-between mb-2">
-        <h2 class="text-sm font-bold text-gray-700">候选因子（原版最优程序 → 本系统公式）</h2>
-        <div class="flex gap-2 items-center">
-          <label class="flex items-center gap-1 text-xs text-gray-600">
-            <input type="checkbox" :checked="candSelected.length === candidates.length && candidates.length > 0" @change="toggleAll($event.target.checked)" class="accent-blue-600">
-            全选
-          </label>
-          <button @click="runEvalSelected()" :disabled="mining || !candidates.length || evalRunning"
-                  class="px-3 py-1 text-xs bg-amber-500 text-white rounded hover:bg-amber-600 disabled:opacity-50"
-                  x-text="evalRunning ? '评价中...' : '单因子评价'"></button>
-          <button @click="importSelected()" :disabled="mining || candSelected.length === 0"
-                  class="px-3 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700 disabled:opacity-50">批量入库</button>
+      <!-- 时间范围 -->
+      <div class="flex items-end gap-2">
+        <div>
+          <label class="block text-[11px] text-gray-500 mb-0.5">开始日期</label>
+          <input type="date" x-model="startDate" class="w-32 h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+        </div>
+        <div>
+          <label class="block text-[11px] text-gray-500 mb-0.5">结束日期</label>
+          <input type="date" x-model="endDate" class="w-32 h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
         </div>
       </div>
-      <div class="text-xs text-gray-400 mb-2" x-show="!candidates.length && !mining">尚未运行挖掘。点击"开始挖掘"运行原版 QuantGplearn。</div>
-      <div class="max-h-80 overflow-y-auto">
-        <table class="w-full text-xs" x-show="candidates.length">
-          <thead class="sticky top-0 bg-gray-50">
-            <tr class="text-left text-gray-500 border-b">
-              <th class="py-1 px-1 w-6"></th>
-              <th class="py-1 px-1">#</th>
-              <th class="py-1 px-1">原版表达式</th>
-              <th class="py-1 px-1">本系统公式</th>
-              <th class="py-1 px-1">score</th>
-              <th class="py-1 px-1 w-16">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <template x-for="(c, i) in candidates" :key="i">
-              <tr class="border-b hover:bg-gray-50 align-top" :class="candSelected.includes(i) ? 'bg-blue-50' : ''">
-                <td class="py-1 px-1">
-                  <input type="checkbox" :checked="candSelected.includes(i)" @change="toggleCand(i)" class="accent-blue-600">
-                </td>
-                <td class="py-1 px-1 text-gray-400" x-text="i+1"></td>
-                <td class="py-1 px-1 font-mono" x-text="c.qg_expr"></td>
-                <td class="py-1 px-1 font-mono text-blue-700 break-all" x-text="c.formula || '(无法翻译)'"></td>
-                <td class="py-1 px-1" x-text="c.score != null ? c.score.toFixed(4) : '-'"></td>
-                <td class="py-1 px-1">
-                  <button @click="importOne(c)" :disabled="mining || !c.formula"
-                          class="px-2 py-0.5 text-[11px] bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50">入库</button>
-                </td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-      </div>
-      <div class="text-xs text-gray-500 mt-2" x-show="importSummary" x-text="importSummary"></div>
-    </div>
-  </div>
 
-  <!-- ==================== A档复核报告区 (数据分段 / OOS / Permutation / target 正交化 / 收尾筛选 / 假发现门闸) ==================== -->
-  <div class="bg-white rounded-lg shadow-sm p-4 mt-4"
-       x-show="segments || oosReport.length || permReport.length || orthoInfo?.enabled || finalScreenReport?.enabled || fdrReport?.length">
-    <div class="flex items-center justify-between mb-2">
-      <h2 class="text-sm font-bold text-gray-700">A档复核报告（样本外 / 显著性 / target 正交化 / 收尾筛选 / 假发现门闸）</h2>
-      <button @click="clearAReport()" class="px-3 py-1 text-xs bg-gray-600 text-white rounded hover:bg-gray-700">清空</button>
-    </div>
+      <!-- 核心数量 -->
+      <div class="flex items-end gap-2">
+        <div>
+          <label class="block text-[11px] text-gray-500 mb-0.5">种群大小</label>
+          <input type="number" x-model.number="populationSize" min="10" class="w-20 h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+        </div>
+        <div>
+          <label class="block text-[11px] text-gray-500 mb-0.5">代数</label>
+          <input type="number" x-model.number="generations" min="1" class="w-20 h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+        </div>
+      </div>
 
-    <!-- 数据分段 -->
-    <div class="border border-gray-200 rounded-lg p-3 mb-3" x-show="segments">
-      <div class="text-[11px] font-semibold text-gray-500 mb-1">数据分段</div>
-      <div class="text-xs text-gray-600 font-mono"
-            x-text="'训练 [' + segments?.train_start + ' ~ ' + segments?.train_end + ']' +
-                    '  测试 [' + segments?.test_start + ' ~ ' + segments?.test_end + ']'"></div>
-    </div>
-
-    <!-- OOS 复核 -->
-    <div class="border border-gray-200 rounded-lg p-3 mb-3" x-show="oosReport.length">
-      <div class="text-[11px] font-semibold text-gray-500 mb-1">样本外复核（测试段，原版机制重算）</div>
-      <div class="max-h-52 overflow-y-auto">
-        <table class="w-full text-xs">
-          <thead class="sticky top-0 bg-gray-50">
-            <tr class="text-left text-gray-500 border-b">
-              <th class="py-1 px-1">#</th>
-              <th class="py-1 px-1">原版表达式</th>
-              <th class="py-1 px-1">IC</th>
-              <th class="py-1 px-1">RankIC</th>
-              <th class="py-1 px-1">ICIR</th>
-              <th class="py-1 px-1">RankICIR</th>
-              <th class="py-1 px-1">可算</th>
-            </tr>
-          </thead>
-          <tbody>
-            <template x-for="(r, i) in oosReport" :key="i">
-              <tr class="border-b hover:bg-gray-50 align-top">
-                <td class="py-1 px-1 text-gray-400" x-text="i+1"></td>
-                <td class="py-1 px-1 font-mono break-all" x-text="r.qg_expr"></td>
-                <td class="py-1 px-1" :class="icColor(r.ic)" x-text="fmtNum(r.ic)"></td>
-                <td class="py-1 px-1" :class="icColor(r.rank_ic)" x-text="fmtNum(r.rank_ic)"></td>
-                <td class="py-1 px-1" :class="icColor(r.icir)" x-text="fmtNum(r.icir)"></td>
-                <td class="py-1 px-1" :class="icColor(r.rank_icir)" x-text="fmtNum(r.rank_icir)"></td>
-                <td class="py-1 px-1" x-text="r.oos_ok ? '是' : '否'"></td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Permutation 显著性 -->
-    <div class="border border-gray-200 rounded-lg p-3 mb-3" x-show="permReport.length">
-      <div class="text-[11px] font-semibold text-gray-500 mb-1">Permutation 显著性检验（打乱目标，经验 p 值）</div>
-      <div class="max-h-52 overflow-y-auto">
-        <table class="w-full text-xs">
-          <thead class="sticky top-0 bg-gray-50">
-            <tr class="text-left text-gray-500 border-b">
-              <th class="py-1 px-1">#</th>
-              <th class="py-1 px-1">原版表达式</th>
-              <th class="py-1 px-1">真实 RankIC</th>
-              <th class="py-1 px-1">空分布均值</th>
-              <th class="py-1 px-1">空分布标准差</th>
-              <th class="py-1 px-1">p 值</th>
-              <th class="py-1 px-1">显著</th>
-            </tr>
-          </thead>
-          <tbody>
-            <template x-for="(r, i) in permReport" :key="i">
-              <tr class="border-b hover:bg-gray-50 align-top">
-                <td class="py-1 px-1 text-gray-400" x-text="i+1"></td>
-                <td class="py-1 px-1 font-mono break-all" x-text="r.qg_expr"></td>
-                <td class="py-1 px-1" :class="icColor(r.real_ic)" x-text="fmtNum(r.real_ic)"></td>
-                <td class="py-1 px-1" x-text="fmtNum(r.null_mean)"></td>
-                <td class="py-1 px-1" x-text="fmtNum(r.null_std)"></td>
-                <td class="py-1 px-1" x-text="r.p_value != null ? r.p_value.toFixed(4) : '-'"></td>
-                <td class="py-1 px-1" x-text="r.significant ? '是' : '否'"></td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- target 正交化 (Auto-Alpha-Finding 机制) -->
-    <div class="border border-gray-200 rounded-lg p-3" x-show="orthoInfo?.enabled">
-      <div class="text-[11px] font-semibold text-gray-500 mb-1">target 正交化（对齐 Auto-Alpha-Finding：池回归 target 取残差再挖掘）</div>
-      <div class="text-xs text-gray-600 mb-1">
-        轮数 <span class="font-semibold" x-text="orthoInfo?.n_rounds"></span>，
-        池因子：开始 <span class="font-semibold" x-text="orthoInfo?.pool_before"></span> → 结束 <span class="font-semibold" x-text="orthoInfo?.pool_after"></span>
-      </div>
-      <div class="max-h-40 overflow-y-auto">
-        <table class="w-full text-xs" x-show="(orthoInfo?.rounds || []).length">
-          <thead class="sticky top-0 bg-gray-50">
-            <tr class="text-left text-gray-500 border-b">
-              <th class="py-1 px-1">轮</th>
-              <th class="py-1 px-1">池大小</th>
-              <th class="py-1 px-1">本轮候选</th>
-            </tr>
-          </thead>
-          <tbody>
-            <template x-for="(rd, i) in (orthoInfo?.rounds || [])" :key="i">
-              <tr class="border-b hover:bg-gray-50 align-top">
-                <td class="py-1 px-1 text-gray-400" x-text="rd.round"></td>
-                <td class="py-1 px-1" x-text="rd.pool_size"></td>
-                <td class="py-1 px-1" x-text="rd.n_candidates"></td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- 收尾筛选 (Auto-Alpha-Finding 收尾段) -->
-    <div class="border border-gray-200 rounded-lg p-3" x-show="finalScreenReport?.enabled">
-      <div class="text-[11px] font-semibold text-gray-500 mb-1">收尾筛选（对齐 Auto-Alpha-Finding：|IC| 排序 + 相关去冗余 + |IC| 阈值 + 兜底/上限）</div>
-      <div class="text-xs text-gray-600 mb-1">
-        候选 <span class="font-semibold" x-text="finalScreenReport?.n_total"></span> 个 → 保留 <span class="font-semibold" x-text="finalScreenReport?.n_kept"></span> 个，
-        |IC| 阈值 <span class="font-semibold" x-text="finalScreenReport?.ic_threshold"></span>，
-        相关阈值 <span class="font-semibold" x-text="finalScreenReport?.corr_threshold"></span>
-        <span x-show="finalScreenReport?.fallback_used" class="text-amber-600">（触发兜底）</span>
-      </div>
-      <div class="max-h-52 overflow-y-auto">
-        <table class="w-full text-xs" x-show="(finalScreenReport?.scored || []).length">
-          <thead class="sticky top-0 bg-gray-50">
-            <tr class="text-left text-gray-500 border-b">
-              <th class="py-1 px-1">公式</th>
-              <th class="py-1 px-1">|IC|</th>
-              <th class="py-1 px-1">最大相关</th>
-              <th class="py-1 px-1">保留</th>
-              <th class="py-1 px-1">原因</th>
-            </tr>
-          </thead>
-          <tbody>
-            <template x-for="(it, i) in (finalScreenReport?.scored || [])" :key="i">
-              <tr class="border-b hover:bg-gray-50 align-top">
-                <td class="py-1 px-1 font-mono break-all" x-text="it.formula"></td>
-                <td class="py-1 px-1" x-text="Math.abs(it.ic) != null ? Math.abs(it.ic).toFixed(4) : '-'"></td>
-                <td class="py-1 px-1" x-text="it.max_corr != null ? it.max_corr.toFixed(4) : '-'"></td>
-                <td class="py-1 px-1" :class="it.kept ? 'text-green-600' : 'text-red-500'" x-text="it.kept ? '保留' : '筛掉'"></td>
-                <td class="py-1 px-1" x-text="it.reason"></td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- 假发现门闸 (QuantAlpha False Discovery Gauntlet) -->
-    <div class="border border-gray-200 rounded-lg p-3" x-show="(fdrReport || []).length">
-      <div class="text-[11px] font-semibold text-gray-500 mb-1">假发现门闸（对齐 QuantAlpha：Permutation + Deflated Sharpe + Subsample + Decay + CV Consistency → Verdict）</div>
-      <div class="text-xs text-gray-600 mb-2" x-text="'门闸在测试段(perm/subsample/decay) + 训练段(CV consistency)上只读评估已训练候选, 不改训练/不改第三方'"></div>
-      <div class="max-h-64 overflow-y-auto">
-        <table class="w-full text-xs">
-          <thead class="sticky top-0 bg-gray-50">
-            <tr class="text-left text-gray-500 border-b">
-              <th class="py-1 px-1">原版表达式</th>
-              <th class="py-1 px-1">Verdict</th>
-              <th class="py-1 px-1">Perm p</th>
-              <th class="py-1 px-1">DSR</th>
-              <th class="py-1 px-1">Subsample</th>
-              <th class="py-1 px-1">Decay 单调</th>
-              <th class="py-1 px-1">CV 正比</th>
-            </tr>
-          </thead>
-          <tbody>
-            <template x-for="(f, i) in (fdrReport || [])" :key="i">
-              <tr class="border-b hover:bg-gray-50 align-top">
-                <td class="py-1 px-1 font-mono break-all" x-text="f.qg_expr"></td>
-                <td class="py-1 px-1 font-semibold"
-                    :class="f.verdict === 'ROBUST' ? 'text-green-600' : (f.verdict === 'MARGINAL' ? 'text-amber-600' : (f.verdict === 'UNSTABLE' ? 'text-red-500' : 'text-gray-400'))"
-                    x-text="f.verdict || '-'"></td>
-                <td class="py-1 px-1" x-text="f.perm?.p_value != null ? f.perm.p_value.toFixed(4) : '-'"></td>
-                <td class="py-1 px-1" :class="f.deflated_sharpe?.passed ? 'text-green-600' : 'text-gray-500'"
-                    x-text="f.deflated_sharpe?.deflated_sharpe != null ? (f.deflated_sharpe.passed ? '✓' : '✗') + ' ' + f.deflated_sharpe.deflated_sharpe.toFixed(2) : '-'"></td>
-                <td class="py-1 px-1" x-text="f.subsample?.stability != null ? (f.subsample.stability * 100).toFixed(0) + '%' : '-'"></td>
-                <td class="py-1 px-1" x-text="f.decay?.monotonic_decay != null ? (f.decay.monotonic_decay ? '是' : '否') : '-'"></td>
-                <td class="py-1 px-1" x-text="f.cv?.positive_ratio != null ? (f.cv.positive_ratio * 100).toFixed(0) + '%' : '-'"></td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-      </div>
-      <div class="text-[11px] text-gray-400 mt-1">
-        预设阈值: ROBUST = CV≥75% 且 Perm p&lt;0.05 且 Subsample&gt;50% 且 DSR 通过; MARGINAL = CV≥50% 且 Perm p&lt;0.10; 其余 UNSTABLE
+      <!-- 运行控制 -->
+      <div class="flex-1 flex justify-end items-center gap-3">
+        <span x-show="mining" class="text-xs text-blue-600" x-text="progressText"></span>
+        <span class="text-xs text-gray-500" x-show="nStocks > 0" x-text="'股票数: ' + nStocks"></span>
+        <button @click="startMine()" :disabled="mining"
+                :class="mining ? 'opacity-50 cursor-not-allowed' : ''"
+                class="px-5 py-1.5 text-sm bg-blue-600 text-white rounded-md shadow-sm hover:bg-blue-700 transition-colors"
+                x-text="mining ? '挖掘中...' : '开始挖掘'"></button>
+        <button @click="stopMine()" :disabled="!mining"
+                :class="!mining ? 'opacity-50 cursor-not-allowed' : ''"
+                class="px-4 py-1.5 text-sm bg-red-600 text-white rounded-md shadow-sm hover:bg-red-700 transition-colors">停止</button>
       </div>
     </div>
   </div>
 
-  <!-- ==================== 单因子评价结果区 (训练结果下方, 挖掘后可点按钮评价) ==================== -->
-  <div class="bg-white rounded-lg shadow-sm p-4 mt-4" x-show="evalResults.length || evalRunning">
-    <div class="flex items-center justify-between mb-2">
-      <h2 class="text-sm font-bold text-gray-700">单因子评价结果（IC / 分层 / 分位 / 含成本绩效）</h2>
-      <div class="flex gap-2 items-center">
-        <span class="text-xs text-gray-500" x-show="evalRunning" x-text="evalProgress"></span>
-        <span class="text-xs text-gray-400" x-show="!evalRunning && evalResults.length"
-              x-text="'完成, 成功 ' + evalOkCount + ' 个, 跳过 ' + (evalResults.length - evalOkCount) + ' 个'"></span>
-        <button @click="clearEval()" :disabled="evalRunning"
-                class="px-3 py-1 text-xs bg-gray-600 text-white rounded hover:bg-gray-700 disabled:opacity-50">清空</button>
-      </div>
-    </div>
+  <!-- ===== 主体: 左结果 / 右参数 ===== -->
+  <div class="grid grid-cols-1 lg:grid-cols-[1fr_460px] gap-2.5 items-start mt-2.5">
+    <!-- 左: 结果区 -->
+    <div class="min-w-0 space-y-2.5">
 
-    <template x-for="(ev, i) in evalResults" :key="i">
-      <div class="border border-gray-200 rounded-lg mb-3 overflow-hidden">
-        <!-- 因子头 -->
-        <div class="flex items-center justify-between gap-2 px-3 py-2 bg-gray-50 border-b">
-          <div class="flex items-center gap-2 min-w-0">
-            <span class="text-xs text-gray-400 font-mono shrink-0" x-text="i + 1"></span>
-            <span class="text-xs font-mono text-blue-700 break-all" x-text="ev.formula || ev.qg_expr"></span>
+      <!-- 进度区 -->
+      <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-3" x-show="mining || curve.length">
+        <div class="flex items-center gap-3 mb-2">
+          <div class="flex-1 bg-gray-200 rounded-full h-2 overflow-hidden">
+            <div class="bg-blue-600 h-2 rounded-full transition-all" :style="'width: ' + progressPct + '%'"></div>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0 text-xs">
-            <span x-show="ev.score != null" class="px-2 py-0.5 rounded bg-blue-50 text-blue-600"
-                  x-text="'score=' + (ev.score != null ? ev.score.toFixed(4) : '-')"></span>
-            <span x-show="ev.ok && ev.direction !== 'unknown'"
-                  class="px-2 py-0.5 rounded"
-                  :class="ev.direction === 'positive' ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-600'"
-                  x-text="'方向:' + (ev.direction === 'positive' ? '正向' : '反向')"></span>
+          <span class="text-xs text-gray-500 font-mono" x-text="progressText"></span>
+        </div>
+        <div class="text-xs text-gray-400 font-mono whitespace-pre-line" x-text="runLog" x-show="runLog"></div>
+      </div>
+
+      <!-- 进化曲线 + 候选因子 (上下分布, 候选表独占整行以优化展示) -->
+      <div class="space-y-2.5">
+        <!-- 进化曲线 -->
+        <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-3 min-w-0">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-sm font-semibold text-gray-700">进化曲线（每代 best / avg）</h3>
+          </div>
+          <div id="qgp-evolution-chart" class="h-72"></div>
+        </div>
+
+        <!-- 候选因子 -->
+        <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-3 min-w-0">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-sm font-semibold text-gray-700">候选因子（原版最优程序 → 本系统公式）</h3>
+            <div class="flex gap-2 items-center">
+              <label class="flex items-center gap-1 text-xs text-gray-600">
+                <input type="checkbox" :checked="candSelected.length === candidates.length && candidates.length > 0" @change="toggleAll($event.target.checked)" class="accent-blue-600">
+                全选
+              </label>
+              <button @click="runEvalSelected()" :disabled="mining || !candidates.length || evalRunning"
+                      class="px-3 py-1 text-xs bg-amber-500 text-white rounded hover:bg-amber-600 disabled:opacity-50"
+                      x-text="evalRunning ? '评价中...' : '评价勾选'"></button>
+              <button @click="importSelected()" :disabled="mining || candSelected.length === 0"
+                      class="px-3 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700 disabled:opacity-50">批量入库</button>
+            </div>
+          </div>
+          <div class="text-xs text-gray-400 mb-2" x-show="!candidates.length && !mining">尚未运行挖掘。点击"开始挖掘"运行原版 QuantGplearn。</div>
+          <div class="max-h-80 overflow-y-auto">
+            <table class="w-full text-xs" x-show="candidates.length">
+              <thead class="sticky top-0 bg-gray-50">
+                <tr class="text-left text-gray-500 border-b">
+                  <th class="py-1 px-1 w-6"></th>
+                  <th class="py-1 px-1">#</th>
+                  <th class="py-1 px-1">原版表达式</th>
+                  <th class="py-1 px-1">本系统公式</th>
+                  <th class="py-1 px-1">score</th>
+                  <th class="py-1 px-1 w-16">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="(c, i) in candidates" :key="i">
+                  <tr class="border-b hover:bg-gray-50 align-top" :class="candSelected.includes(i) ? 'bg-blue-50' : ''">
+                    <td class="py-1 px-1">
+                      <input type="checkbox" :checked="candSelected.includes(i)" @change="toggleCand(i)" class="accent-blue-600">
+                    </td>
+                    <td class="py-1 px-1 text-gray-400" x-text="i+1"></td>
+                    <td class="py-1 px-1 font-mono" x-text="c.qg_expr"></td>
+                    <td class="py-1 px-1 font-mono text-blue-700 break-all" x-text="c.formula || '(无法翻译)'"></td>
+                    <td class="py-1 px-1" x-text="c.score != null ? c.score.toFixed(4) : '-'"></td>
+                    <td class="py-1 px-1" x-text="c.density ? (Math.round(c.density.avg_daily_obs || 0) + '只/' + Math.round((c.density.coverage || 0) * 100) + '%') : '-'"></td>
+                    <td class="py-1 px-1">
+                      <button @click="importOne(c)" :disabled="mining || !c.formula"
+                              class="px-2 py-0.5 text-[11px] bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50">入库</button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <div class="text-xs text-gray-500 mt-2" x-show="importSummary" x-text="importSummary"></div>
+        </div>
+      </div>
+
+      <!-- ==================== 复核与增强报告 (数据分段 / 样本外复核 / 显著性 / target 正交化 / 收尾筛选 / 假发现门闸 / PCA-QD) ==================== -->
+      <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-3"
+           x-show="segments || oosReport.length || permReport.length || orthoInfo?.enabled || finalScreenReport?.enabled || (fdrReport || []).length || pcaQdInfo?.enabled">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-sm font-semibold text-gray-700">复核与增强报告</h3>
+          <div class="flex items-center gap-2">
+            <span class="text-[10px] text-gray-400">仅展示已启用功能的复核结果，未启用的功能不出现对应区块</span>
+            <button @click="clearAReport()" class="px-3 py-1 text-xs bg-gray-600 text-white rounded hover:bg-gray-700">清空</button>
           </div>
         </div>
-        <!-- ok=False: 跳过原因 -->
-        <div class="px-3 py-2 text-xs text-red-500" x-show="!ev.ok" x-text="'跳过: ' + ev.reason"></div>
-        <!-- ok=True: 指标卡 + 图表 -->
-        <template x-if="ev.ok">
-          <div class="p-3">
-            <div class="grid grid-cols-7 gap-2 text-center mb-2">
-              <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">IC均值</div><div class="text-sm font-bold" :class="icColor(ev.ic_timeseries?.ic_mean)" x-text="fmtNum(ev.ic_timeseries?.ic_mean)"></div></div>
-              <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">IR</div><div class="text-sm font-bold" :class="icColor(ev.ic_timeseries?.ir)" x-text="fmtNum(ev.ic_timeseries?.ir)"></div></div>
-              <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">RankIC</div><div class="text-sm font-bold" :class="icColor(ev.ic_timeseries?.rank_ic_mean)" x-text="fmtNum(ev.ic_timeseries?.rank_ic_mean)"></div></div>
-              <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">多空收益</div><div class="text-sm font-bold" x-text="fmtPct(ev.layered_backtest?.long_short)"></div></div>
-              <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">PWC夏普</div><div class="text-sm font-bold" :class="icColor(ev.performance_with_cost?.sharpe_ratio)" x-text="fmtNum(ev.performance_with_cost?.sharpe_ratio)"></div></div>
-              <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">有效性</div><div class="text-sm font-bold" x-text="ev.effectiveness_grade?.ic_grade"></div></div>
-              <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">评价方式</div><div class="text-sm font-bold" x-text="ev.factor_type"></div></div>
+
+        <div class="space-y-2">
+          <!-- 数据分段 -->
+          <div class="rounded-lg border border-gray-100 p-2" x-show="segments">
+            <div class="text-[11px] font-medium text-gray-500 mb-1">数据分段（训练 / 测试两段）</div>
+            <div class="text-xs text-gray-600 font-mono"
+                  x-text="'训练 [' + segments?.train_start + ' ~ ' + segments?.train_end + ']' +
+                          '  测试 [' + segments?.test_start + ' ~ ' + segments?.test_end + ']'"></div>
+          </div>
+
+          <!-- 样本外复核 -->
+          <div class="rounded-lg border border-gray-100 p-2" x-show="oosReport.length">
+            <div class="text-[11px] font-medium text-gray-500 mb-1">样本外复核（测试段重算 IC / RankIC / ICIR）</div>
+            <div class="max-h-52 overflow-y-auto">
+              <table class="w-full text-xs">
+                <thead class="sticky top-0 bg-gray-50">
+                  <tr class="text-left text-gray-500 border-b">
+                    <th class="py-1 px-1">#</th>
+                    <th class="py-1 px-1">原版表达式</th>
+                    <th class="py-1 px-1">IC</th>
+                    <th class="py-1 px-1">RankIC</th>
+                    <th class="py-1 px-1">ICIR</th>
+                    <th class="py-1 px-1">RankICIR</th>
+                    <th class="py-1 px-1">可算</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="(r, i) in oosReport" :key="i">
+                    <tr class="border-b hover:bg-gray-50 align-top">
+                      <td class="py-1 px-1 text-gray-400" x-text="i+1"></td>
+                      <td class="py-1 px-1 font-mono break-all" x-text="r.qg_expr"></td>
+                      <td class="py-1 px-1" :class="icColor(r.ic)" x-text="fmtNum(r.ic)"></td>
+                      <td class="py-1 px-1" :class="icColor(r.rank_ic)" x-text="fmtNum(r.rank_ic)"></td>
+                      <td class="py-1 px-1" :class="icColor(r.icir)" x-text="fmtNum(r.icir)"></td>
+                      <td class="py-1 px-1" :class="icColor(r.rank_icir)" x-text="fmtNum(r.rank_icir)"></td>
+                      <td class="py-1 px-1" x-text="r.oos_ok ? '是' : '否'"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
             </div>
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <div class="text-[11px] text-gray-600 mb-1">IC 时序</div>
-                <div :id="'qgp-eval-ic-' + i" style="height: 200px;"></div>
+          </div>
+
+          <!-- 显著性检验 -->
+          <div class="rounded-lg border border-gray-100 p-2" x-show="permReport.length">
+            <div class="text-[11px] font-medium text-gray-500 mb-1">显著性检验（打乱目标测经验 p 值）</div>
+            <div class="max-h-52 overflow-y-auto">
+              <table class="w-full text-xs">
+                <thead class="sticky top-0 bg-gray-50">
+                  <tr class="text-left text-gray-500 border-b">
+                    <th class="py-1 px-1">#</th>
+                    <th class="py-1 px-1">原版表达式</th>
+                    <th class="py-1 px-1">真实 RankIC</th>
+                    <th class="py-1 px-1">空分布均值</th>
+                    <th class="py-1 px-1">空分布标准差</th>
+                    <th class="py-1 px-1">p 值</th>
+                    <th class="py-1 px-1">显著</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="(r, i) in permReport" :key="i">
+                    <tr class="border-b hover:bg-gray-50 align-top">
+                      <td class="py-1 px-1 text-gray-400" x-text="i+1"></td>
+                      <td class="py-1 px-1 font-mono break-all" x-text="r.qg_expr"></td>
+                      <td class="py-1 px-1" :class="icColor(r.real_ic)" x-text="fmtNum(r.real_ic)"></td>
+                      <td class="py-1 px-1" x-text="fmtNum(r.null_mean)"></td>
+                      <td class="py-1 px-1" x-text="fmtNum(r.null_std)"></td>
+                      <td class="py-1 px-1" x-text="r.p_value != null ? r.p_value.toFixed(4) : '-'"></td>
+                      <td class="py-1 px-1" x-text="r.significant ? '是' : '否'"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- target 正交化 -->
+          <div class="rounded-lg border border-gray-100 p-2" x-show="orthoInfo?.enabled">
+            <div class="text-[11px] font-medium text-gray-500 mb-1">target 正交化（对 target 做池回归取残差后再挖掘）</div>
+            <div class="text-xs text-gray-600 mb-1">
+              轮数 <span class="font-semibold" x-text="orthoInfo?.n_rounds"></span>，
+              池因子：开始 <span class="font-semibold" x-text="orthoInfo?.pool_before"></span> → 结束 <span class="font-semibold" x-text="orthoInfo?.pool_after"></span>
+            </div>
+            <div class="max-h-40 overflow-y-auto">
+              <table class="w-full text-xs" x-show="(orthoInfo?.rounds || []).length">
+                <thead class="sticky top-0 bg-gray-50">
+                  <tr class="text-left text-gray-500 border-b">
+                    <th class="py-1 px-1">轮</th>
+                    <th class="py-1 px-1">池大小</th>
+                    <th class="py-1 px-1">本轮候选</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="(rd, i) in (orthoInfo?.rounds || [])" :key="i">
+                    <tr class="border-b hover:bg-gray-50 align-top">
+                      <td class="py-1 px-1 text-gray-400" x-text="rd.round"></td>
+                      <td class="py-1 px-1" x-text="rd.pool_size"></td>
+                      <td class="py-1 px-1" x-text="rd.n_candidates"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 收尾筛选 -->
+          <div class="rounded-lg border border-gray-100 p-2" x-show="finalScreenReport?.enabled">
+            <div class="text-[11px] font-medium text-gray-500 mb-1">收尾筛选（按 |IC| 排序 + 相关去冗余 + |IC| 阈值过滤 + 兜底/上限）</div>
+            <div class="text-xs text-gray-600 mb-1">
+              候选 <span class="font-semibold" x-text="finalScreenReport?.n_total"></span> 个 → 保留 <span class="font-semibold" x-text="finalScreenReport?.n_kept"></span> 个，
+              |IC| 阈值 <span class="font-semibold" x-text="finalScreenReport?.ic_threshold"></span>，
+              相关阈值 <span class="font-semibold" x-text="finalScreenReport?.corr_threshold"></span>
+              <span x-show="finalScreenReport?.fallback_used" class="text-amber-600">（触发兜底）</span>
+            </div>
+            <div class="max-h-52 overflow-y-auto">
+              <table class="w-full text-xs" x-show="(finalScreenReport?.scored || []).length">
+                <thead class="sticky top-0 bg-gray-50">
+                  <tr class="text-left text-gray-500 border-b">
+                    <th class="py-1 px-1">公式</th>
+                    <th class="py-1 px-1">|IC|</th>
+                    <th class="py-1 px-1">最大相关</th>
+                    <th class="py-1 px-1">保留</th>
+                    <th class="py-1 px-1">原因</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="(it, i) in (finalScreenReport?.scored || [])" :key="i">
+                    <tr class="border-b hover:bg-gray-50 align-top">
+                      <td class="py-1 px-1 font-mono break-all" x-text="it.formula"></td>
+                      <td class="py-1 px-1" x-text="Math.abs(it.ic) != null ? Math.abs(it.ic).toFixed(4) : '-'"></td>
+                      <td class="py-1 px-1" x-text="it.max_corr != null ? it.max_corr.toFixed(4) : '-'"></td>
+                      <td class="py-1 px-1" :class="it.kept ? 'text-green-600' : 'text-red-500'" x-text="it.kept ? '保留' : '筛掉'"></td>
+                      <td class="py-1 px-1" x-text="it.reason"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 假发现门闸 -->
+          <div class="rounded-lg border border-gray-100 p-2" x-show="(fdrReport || []).length">
+            <div class="text-[11px] font-medium text-gray-500 mb-1">假发现门闸（Permutation + Deflated Sharpe + Subsample + Decay + CV Consistency → Verdict）</div>
+            <div class="text-xs text-gray-600 mb-2" x-text="'门闸在测试段(perm/subsample/decay) + 训练段(CV consistency)上只读评估已训练候选, 不改训练/不改第三方'"></div>
+            <div class="max-h-64 overflow-y-auto">
+              <table class="w-full text-xs">
+                <thead class="sticky top-0 bg-gray-50">
+                  <tr class="text-left text-gray-500 border-b">
+                    <th class="py-1 px-1">原版表达式</th>
+                    <th class="py-1 px-1">Verdict</th>
+                    <th class="py-1 px-1">Perm p</th>
+                    <th class="py-1 px-1">DSR</th>
+                    <th class="py-1 px-1">Subsample</th>
+                    <th class="py-1 px-1">Decay 单调</th>
+                    <th class="py-1 px-1">CV 正比</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="(f, i) in (fdrReport || [])" :key="i">
+                    <tr class="border-b hover:bg-gray-50 align-top">
+                      <td class="py-1 px-1 font-mono break-all" x-text="f.qg_expr"></td>
+                      <td class="py-1 px-1 font-semibold"
+                          :class="f.verdict === 'ROBUST' ? 'text-green-600' : (f.verdict === 'MARGINAL' ? 'text-amber-600' : (f.verdict === 'UNSTABLE' ? 'text-red-500' : 'text-gray-400'))"
+                          x-text="f.verdict || '-'"></td>
+                      <td class="py-1 px-1" x-text="f.perm?.p_value != null ? f.perm.p_value.toFixed(4) : '-'"></td>
+                      <td class="py-1 px-1" :class="f.deflated_sharpe?.passed ? 'text-green-600' : 'text-gray-500'"
+                          x-text="f.deflated_sharpe?.deflated_sharpe != null ? (f.deflated_sharpe.passed ? '✓' : '✗') + ' ' + f.deflated_sharpe.deflated_sharpe.toFixed(2) : '-'"></td>
+                      <td class="py-1 px-1" x-text="f.subsample?.stability != null ? (f.subsample.stability * 100).toFixed(0) + '%' : '-'"></td>
+                      <td class="py-1 px-1" x-text="f.decay?.monotonic_decay != null ? (f.decay.monotonic_decay ? '是' : '否') : '-'"></td>
+                      <td class="py-1 px-1" x-text="f.cv?.positive_ratio != null ? (f.cv.positive_ratio * 100).toFixed(0) + '%' : '-'"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+            <div class="text-[11px] text-gray-400 mt-1">
+              预设阈值: ROBUST = CV≥75% 且 Perm p&lt;0.05 且 Subsample&gt;50% 且 DSR 通过; MARGINAL = CV≥50% 且 Perm p&lt;0.10; 其余 UNSTABLE
+            </div>
+          </div>
+
+          <!-- PCA-QD 多样性保持 -->
+          <div class="rounded-lg border border-gray-100 p-2" x-show="pcaQdInfo?.enabled">
+            <div class="text-[11px] font-medium text-gray-500 mb-1">PCA-QD 多样性保持（幂迭代 PC1 + record 拒绝 + 收尾去冗余）</div>
+            <div class="text-xs text-gray-600"
+                 x-text="'record 档案累积 ' + (pcaQdInfo?.record_size || 0) + '/' + (pcaQdInfo?.pca_qd_record_size ?? 300) + ' 个多样 alpha; 相似阈值 ' + (pcaQdInfo?.pca_similarity_threshold ?? 0.9) + '; 收尾去冗余 ' + (pcaQdInfo?.final_pca_similarity_threshold ?? 0.7) + '; 入册阈值 ' + (pcaQdInfo?.pca_qd_ic_threshold ?? 0.03) + '; 每代注入 ' + (pcaQdInfo?.pca_qd_inject_fraction ?? 0.2) + '*K' + (pcaQdInfo?.pca_qd_inject_k ?? 3) + '; 资格门槛 ' + (pcaQdInfo?.pca_qd_elite_check ? '开' : '关') + '（按当前适应度目标 ' + (this.objective || 'rank_ic') + ' 口径）'"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== 单因子评价结果区 (训练结果下方, 挖掘后可点按钮评价) ==================== -->
+      <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-3" x-show="evalResults.length || evalRunning">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-sm font-semibold text-gray-700">单因子评价结果（IC / 分层 / 分位 / 含成本绩效）</h3>
+          <div class="flex gap-2 items-center">
+            <span class="text-xs text-gray-500" x-show="evalRunning" x-text="evalProgress"></span>
+            <span class="text-xs text-gray-400" x-show="!evalRunning && evalResults.length"
+                  x-text="'完成, 成功 ' + evalOkCount + ' 个, 跳过 ' + (evalResults.length - evalOkCount) + ' 个'"></span>
+            <button @click="clearEval()" :disabled="evalRunning"
+                    class="px-3 py-1 text-xs bg-gray-600 text-white rounded hover:bg-gray-700 disabled:opacity-50">清空</button>
+          </div>
+        </div>
+
+        <template x-for="(ev, i) in evalResults" :key="i">
+          <div class="border border-gray-200 rounded-lg mb-3 overflow-hidden">
+            <!-- 因子头 -->
+            <div class="flex items-center justify-between gap-2 px-3 py-2 bg-gray-50 border-b">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-xs text-gray-400 font-mono shrink-0" x-text="i + 1"></span>
+                <span class="text-xs font-mono text-blue-700 break-all" x-text="ev.formula || ev.qg_expr"></span>
               </div>
-              <div>
-                <div class="text-[11px] text-gray-600 mb-1">分层收益</div>
-                <div :id="'qgp-eval-layer-' + i" style="height: 200px;"></div>
-              </div>
-              <div>
-                <div class="text-[11px] text-gray-600 mb-1">分位收益</div>
-                <div :id="'qgp-eval-quantile-' + i" style="height: 200px;"></div>
-              </div>
-              <div>
-                <div class="text-[11px] text-gray-600 mb-1">PWC 累计收益 (含成本)</div>
-                <div :id="'qgp-eval-pwc-' + i" style="height: 200px;"></div>
+              <div class="flex items-center gap-1.5 shrink-0 text-xs">
+                <span x-show="ev.score != null" class="px-2 py-0.5 rounded bg-blue-50 text-blue-600"
+                      x-text="'score=' + (ev.score != null ? ev.score.toFixed(4) : '-')"></span>
+                <span x-show="ev.ok && ev.direction !== 'unknown'"
+                      class="px-2 py-0.5 rounded"
+                      :class="ev.direction === 'positive' ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-600'"
+                      x-text="'方向:' + (ev.direction === 'positive' ? '正向' : '反向')"></span>
               </div>
             </div>
+            <!-- ok=False: 跳过原因 -->
+            <div class="px-3 py-2 text-xs text-red-500" x-show="!ev.ok" x-text="'跳过: ' + ev.reason"></div>
+            <!-- ok=True: 指标卡 + 图表 -->
+            <template x-if="ev.ok">
+              <div class="p-3">
+                <div class="grid grid-cols-7 gap-2 text-center mb-2">
+                  <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">IC均值</div><div class="text-sm font-bold" :class="icColor(ev.ic_timeseries?.ic_mean)" x-text="fmtNum(ev.ic_timeseries?.ic_mean)"></div></div>
+                  <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">IR</div><div class="text-sm font-bold" :class="icColor(ev.ic_timeseries?.ir)" x-text="fmtNum(ev.ic_timeseries?.ir)"></div></div>
+                  <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">RankIC</div><div class="text-sm font-bold" :class="icColor(ev.ic_timeseries?.rank_ic_mean)" x-text="fmtNum(ev.ic_timeseries?.rank_ic_mean)"></div></div>
+                  <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">多空收益</div><div class="text-sm font-bold" x-text="fmtPct(ev.layered_backtest?.long_short)"></div></div>
+                  <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">PWC夏普</div><div class="text-sm font-bold" :class="icColor(ev.performance_with_cost?.sharpe_ratio)" x-text="fmtNum(ev.performance_with_cost?.sharpe_ratio)"></div></div>
+                  <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">有效性</div><div class="text-sm font-bold" x-text="ev.effectiveness_grade?.ic_grade"></div></div>
+                  <div class="bg-gray-50 rounded p-1.5"><div class="text-[11px] text-gray-500">评价方式</div><div class="text-sm font-bold" x-text="ev.factor_type"></div></div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <div class="text-[11px] text-gray-600 mb-1">IC 时序</div>
+                    <div :id="'qgp-eval-ic-' + i" style="height: 200px;"></div>
+                  </div>
+                  <div>
+                    <div class="text-[11px] text-gray-600 mb-1">分层收益</div>
+                    <div :id="'qgp-eval-layer-' + i" style="height: 200px;"></div>
+                  </div>
+                  <div>
+                    <div class="text-[11px] text-gray-600 mb-1">分位收益</div>
+                    <div :id="'qgp-eval-quantile-' + i" style="height: 200px;"></div>
+                  </div>
+                  <div>
+                    <div class="text-[11px] text-gray-600 mb-1">PWC 累计收益 (含成本)</div>
+                    <div :id="'qgp-eval-pwc-' + i" style="height: 200px;"></div>
+                  </div>
+                </div>
+              </div>
+            </template>
           </div>
         </template>
       </div>
-    </template>
+    </div>
+
+    <!-- 右: 参数面板 (分组卡片, 基础参数 / 附加功能 分区归类); sticky 钉住时限制高度在栏内滚动, 保证底部参数可达 -->
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-3 lg:sticky lg:top-2 lg:max-h-[calc(100vh-32px)] lg:overflow-y-auto">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="text-sm font-semibold text-gray-700">QuantGP 参数配置</h3>
+        <span class="text-[10px] text-gray-400">改动后 500ms 自动保存</span>
+      </div>
+      <div class="space-y-2">
+
+        <!-- 数据输入 (基础参数) -->
+        <div class="rounded-lg border border-gray-100 p-2">
+          <div class="flex items-center justify-between mb-1">
+            <div class="text-[11px] font-medium text-gray-500">数据输入</div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-600">基础参数</span>
+          </div>
+          <div class="grid grid-cols-4 gap-x-2">
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">调仓周期(天)</label>
+              <input type="number" min="1" max="30" x-model.number="rebalPeriod" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">未来收益的调仓周期（日），对齐截面 RankIC 计算。</div>
+            </div>
+          </div>
+          <div class="mt-1">
+            <div class="relative group inline-block">
+              <div class="text-[11px] text-gray-500 mb-0.5">特征字段</div>
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">喂入原版搜索空间的特征列（原版用 X1..Xn 索引），勾选后参与建树。</div>
+            </div>
+            <div class="flex flex-wrap gap-x-2 gap-y-0.5">
+              <template x-for="(f, fi) in allFields" :key="'f_' + fi">
+                <label class="flex items-center gap-1 text-[11px] text-gray-600">
+                  <input type="checkbox" :value="f" x-model="featureNames" class="h-3.5 w-3.5 rounded accent-blue-600">
+                  <span x-text="f"></span>
+                </label>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <!-- 进化与目标 (基础参数) -->
+        <div class="rounded-lg border border-gray-100 p-2">
+          <div class="flex items-center justify-between mb-1">
+            <div class="text-[11px] font-medium text-gray-500">进化与目标</div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-600">基础参数</span>
+          </div>
+          <div class="grid grid-cols-2 gap-x-2 gap-y-1.5">
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">适应度目标</label>
+              <select x-model="objective" class="h-7 w-full px-1.5 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+                <option value="ic">ic (Pearson IC)</option>
+                <option value="rank_ic">rank_ic (Rank IC)</option>
+                <option value="icir">icir (ICIR)</option>
+                <option value="rank_icir">rank_icir (Rank ICIR)</option>
+                <option value="long_short_sharpe">long_short_sharpe</option>
+              </select>
+              <div class="text-[10px] text-gray-400 leading-snug mt-1" x-text="objectiveHint()"></div>
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-64 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">进化打分指标：IC / RankIC / ICIR / RankICIR / 多空夏普。该指标同时决定 PCA-QD 的入册比较口径，切指标后入册阈值需按对应量纲调整（下方实时提示参考值）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">设备</label>
+              <select x-model="device" class="h-7 w-full px-1.5 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+                <option value="cuda">cuda (GPU)</option>
+                <option value="cpu">cpu</option>
+              </select>
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">计算设备：cuda=GPU 张量求值，cpu=CPU 张量执行。</div>
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-x-2 gap-y-1.5">
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">Hall of Fame</label>
+              <input type="number" min="1" x-model.number="hallOfFame" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">最终保留的最优个体数量（原版 hall_of_fame）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">组件数</label>
+              <input type="number" min="1" x-model.number="nComponents" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">期望挖掘出的因子组件数（原版 n_components）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">锦标赛规模</label>
+              <input type="number" min="1" x-model.number="tournamentSize" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">锦标赛选择参赛个体数，越大选择压力越大。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">样本比例</label>
+              <input type="number" step="0.1" min="0.1" max="1" x-model.number="maxSamples" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">按比例抽样股票加速搜索；1=全量（不降采样）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">去冗余相关阈值</label>
+              <input type="number" step="0.05" min="0" max="1" x-model.number="tolerableCorr" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">候选与已保留因子 |相关| 高于此阈值时剔除低 score 个体。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">随机种子</label>
+              <input type="number" x-model.number="randomState" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">随机数种子，固定后同参数结果可复现。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 遗传算子与结构 (基础参数) -->
+        <div class="rounded-lg border border-gray-100 p-2">
+          <div class="flex items-center justify-between mb-1">
+            <div class="text-[11px] font-medium text-gray-500">遗传算子与结构</div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-600">基础参数</span>
+          </div>
+          <div class="grid grid-cols-4 gap-x-2 gap-y-1.5">
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">交叉概率</label>
+              <input type="number" step="0.05" min="0" max="1" x-model.number="pCrossover" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">两个个体交换子树产生后代的概率。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">子树变异概率</label>
+              <input type="number" step="0.05" min="0" max="1" x-model.number="pSubtreeMut" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">随机替换某个子树结构的概率。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">Hoist变异概率</label>
+              <input type="number" step="0.05" min="0" max="1" x-model.number="pHoistMut" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">把子树的子树上移一层，压缩树深度的变异。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">点变异概率</label>
+              <input type="number" step="0.05" min="0" max="1" x-model.number="pPointMut" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">单个节点算符/字段突变的概率。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">点替换概率</label>
+              <input type="number" step="0.01" min="0" max="1" x-model.number="pPointReplace" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">常数叶子节点重新随机取值的概率。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">复杂度惩罚</label>
+              <input type="number" step="0.0001" min="0" x-model.number="parsimony" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">公式越复杂扣分越多，抑制膨胀/过拟合。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">树节点数上限</label>
+              <input type="number" min="1" x-model.number="maxLength" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">单个程序节点数上限，交叉/变异后超限回退复制父代。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">初始化深度(min)</label>
+              <input type="number" min="1" x-model.number="initDepthMin" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">初始随机树的最小深度。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">初始化深度(max)</label>
+              <input type="number" min="1" x-model.number="initDepthMax" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">初始随机树的最大深度。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">常数范围(min)</label>
+              <input type="number" step="0.1" x-model.number="constMin" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">常数叶子节点取值的下界。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">常数范围(max)</label>
+              <input type="number" step="0.1" x-model.number="constMax" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">常数叶子节点取值的上界。</div>
+            </div>
+            <div class="col-span-2 relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">初始化方法</label>
+              <select x-model="initMethod" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+                <option value="half and half">half and half</option>
+                <option value="grow">grow</option>
+                <option value="full">full</option>
+              </select>
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">初始树生成方式：half and half 混合 / grow 生长 / full 满树。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 收敛与性能 (基础参数) -->
+        <div class="rounded-lg border border-gray-100 p-2">
+          <div class="flex items-center justify-between mb-1">
+            <div class="text-[11px] font-medium text-gray-500">收敛与性能</div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-600">基础参数</span>
+          </div>
+          <div class="grid grid-cols-2 gap-x-2">
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">适应度早停阈值</label>
+              <input type="number" step="0.05" min="0" x-model.number="stoppingCriteria" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">适应度达到该绝对阈值即提前停止（原版默认 1.0）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">因子变换</label>
+              <select x-model="transformer" class="h-7 w-full px-1.5 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+                <option value="">无</option>
+                <option value="sigmoid">sigmoid</option>
+              </select>
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">对因子值先做变换再算 IC；sigmoid 映射到 (0,1)。</div>
+            </div>
+          </div>
+          <div class="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5">
+            <label class="relative flex items-center justify-between text-[11px] text-gray-600 py-0.5 group">
+              逐日截面标准化
+              <input type="checkbox" x-model="normalize" class="h-4 w-4 rounded accent-blue-600">
+              <span class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">算 IC 前先对每个交易日的截面做 z-score（原版默认开启）。</span>
+            </label>
+            <label class="relative flex items-center justify-between text-[11px] text-gray-600 py-0.5 group">
+              内存优化
+              <input type="checkbox" x-model="lowMemory" class="h-4 w-4 rounded accent-blue-600">
+              <span class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">只保留最近一代种群，降低内存占用。</span>
+            </label>
+            <label class="relative flex items-center justify-between text-[11px] text-gray-600 py-0.5 group">
+              得分缓存
+              <input type="checkbox" x-model="cacheScores" class="h-4 w-4 rounded accent-blue-600">
+              <span class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">缓存每代得分，避免重复计算。</span>
+            </label>
+            <label class="relative flex items-center justify-between text-[11px] text-gray-600 py-0.5 group">
+              因子缓存
+              <input type="checkbox" x-model="cacheFactors" class="h-4 w-4 rounded accent-blue-600">
+              <span class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">缓存每代因子值，加速重复求值（原版默认关闭）。</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 数据分段与复核 (附加功能) -->
+        <div class="rounded-lg border border-gray-100 p-2">
+          <div class="flex items-center justify-between mb-1">
+            <div class="text-[11px] font-medium text-gray-500">数据分段与复核</div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-500">附加功能</span>
+          </div>
+          <div class="grid grid-cols-2 gap-x-2 gap-y-1.5">
+            <div class="col-span-2 relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">训练段占比</label>
+              <input type="number" step="0.05" min="0.1" max="1" x-model.number="trainRatio" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">前段比例作为训练段；<1 时切训练/测试两段，测试段供样本外复核；默认 1.0 = 全量不切段。</div>
+            </div>
+            <label class="relative flex items-center justify-between text-[11px] text-gray-600 py-0.5 group">
+              样本外复核（重算 IC/RankIC）
+              <input type="checkbox" x-model="enableOos" class="h-4 w-4 rounded accent-blue-600">
+              <span class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">在测试段用原版机制重算候选的 IC/RankIC；需 训练段占比<1 且测试段≥5 个交易日。</span>
+            </label>
+            <label class="relative flex items-center justify-between text-[11px] text-gray-600 py-0.5 group">
+              Permutation 检验
+              <input type="checkbox" x-model="enablePerm" class="h-4 w-4 rounded accent-blue-600">
+              <span class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">打乱目标标签测经验 p 值；需 训练段占比<1 且测试段≥40 个交易日。</span>
+            </label>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">Permutation 次数</label>
+              <input type="number" min="10" x-model.number="nPerm" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">打乱次数，越多 p 值越精确（默认 1000）。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- target 正交化 (附加功能) -->
+        <div class="rounded-lg border border-gray-100 p-2">
+          <div class="flex items-center justify-between mb-1">
+            <div class="text-[11px] font-medium text-gray-500">target 正交化</div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-500">附加功能</span>
+          </div>
+          <label class="relative flex items-center justify-between text-[11px] text-gray-600 py-0.5 group">
+            池回归 target 取残差后挖掘
+            <input type="checkbox" x-model="enableTargetOrtho" class="h-4 w-4 rounded accent-blue-600">
+            <span class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">用池内因子对 target 逐截面回归取残差后再挖掘，使新因子与池因子正交。</span>
+          </label>
+          <div class="mt-1 grid grid-cols-2 gap-x-2">
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">正交化轮数</label>
+              <input type="number" min="1" x-model.number="nRounds" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">多轮迭代挖掘轮数，每轮新因子入池、下一轮继续正交化。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 收尾筛选 (附加功能) -->
+        <div class="rounded-lg border border-gray-100 p-2">
+          <div class="flex items-center justify-between mb-1">
+            <div class="text-[11px] font-medium text-gray-500">收尾筛选</div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-500">附加功能</span>
+          </div>
+          <label class="relative flex items-center justify-between text-[11px] text-gray-600 py-0.5 group">
+            按 |IC| 排序 + 相关去冗余 + 阈值过滤
+            <input type="checkbox" x-model="enableFinalScreen" class="h-4 w-4 rounded accent-blue-600">
+            <span class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">挖掘结束后按 |IC| 排序 + 与既有池因子相关去冗余 + |IC| 阈值过滤。</span>
+          </label>
+          <div class="mt-1 grid grid-cols-4 gap-x-2 gap-y-1.5">
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">|IC| 阈值</label>
+              <input type="number" step="0.005" min="0" x-model.number="finalIcThreshold" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">|IC| 低于该阈值的候选剔除（默认 0.03）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">相关阈值</label>
+              <input type="number" step="0.05" min="0" max="1" x-model.number="finalCorrThreshold" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">与已保留因子 |相关| 高于该阈值则剔除（默认 0.9）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">兜底数量</label>
+              <input type="number" min="1" x-model.number="finalMinFactors" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">通过 |IC| 的候选不足时保底保留的数量（默认 8）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">数量上限</label>
+              <input type="number" min="1" x-model.number="finalMaxFactors" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">最终保留候选的数量上限（默认 15）。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 假发现门闸 (附加功能) -->
+        <div class="rounded-lg border border-gray-100 p-2">
+          <div class="flex items-center justify-between mb-1">
+            <div class="text-[11px] font-medium text-gray-500">假发现门闸</div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-500">附加功能</span>
+          </div>
+          <label class="relative flex items-center justify-between text-[11px] text-gray-600 py-0.5 group">
+            五项检验（Perm+DSR+Subsample+Decay+CV）
+            <input type="checkbox" x-model="enableFdr" class="h-4 w-4 rounded accent-blue-600">
+            <span class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">对已训练候选做五项只读检验（测试段 perm/subsample/decay + 训练段 CV），输出 ROBUST/MARGINAL/UNSTABLE。</span>
+          </label>
+          <div class="mt-1 grid grid-cols-4 gap-x-2 gap-y-1.5">
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">DSR 试验次数</label>
+              <input type="number" min="2" x-model.number="fdrNTrials" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">Deflated Sharpe 多重试验校正的试验次数（默认 96）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">Subsample 次数</label>
+              <input type="number" min="1" x-model.number="fdrNSubsample" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">随机对半抽样检验信号广基性的次数（默认 20）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">CV 折数</label>
+              <input type="number" min="2" x-model.number="fdrCvFolds" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">训练段 expanding folds 交叉验证折数（默认 3）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">Decay horizons</label>
+              <input type="text" x-model="fdrDecayHorizons" placeholder="1,2,5,10,20" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">Decay 分析的持有期列表，逗号分隔（默认 1,2,5,10,20）。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- PCA-QD 多样性保持 (附加功能) -->
+        <div class="rounded-lg border border-gray-100 p-2">
+          <div class="flex items-center justify-between mb-1">
+            <div class="text-[11px] font-medium text-gray-500">PCA-QD 多样性保持</div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-500">附加功能</span>
+          </div>
+          <label class="relative flex items-center justify-between text-[11px] text-gray-600 py-0.5 group">
+            跨代 record 拒绝 + 收尾去冗余
+            <input type="checkbox" x-model="enablePcaQd" class="h-4 w-4 rounded accent-blue-600">
+            <span class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">跨代 record 档案 + PCA 相似度拒绝重复个体 + 收尾去冗余，防止早熟。</span>
+          </label>
+          <div class="mt-1 grid grid-cols-3 gap-x-2 gap-y-1.5">
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">record 相似阈值</label>
+              <input type="number" step="0.05" min="0" max="1" x-model.number="pcaSimilarityThreshold" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">与 record 中个体 PCA 相似度高于该阈值则拒绝（默认 0.9）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">收尾去冗余阈值</label>
+              <input type="number" step="0.05" min="0" max="1" x-model.number="finalPcaSimilarityThreshold" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-52 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">收尾阶段 PCA 相似度高于该阈值则去冗余（默认 0.7）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">record 入册阈值</label>
+              <input type="number" step="0.005" min="0" x-model.number="pcaQdIcThreshold" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">个体适应度达到该门槛才收入 record 档案（默认 0.03）；比较口径 = 当前适应度目标（rank_ic/ic/icir/夏普），切指标后需按量纲调整（见"适应度目标"下方提示）。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">每代注入比例</label>
+              <input type="number" step="0.05" min="0" max="0.5" x-model.number="pcaQdInjectFraction" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">每代用全新随机个体评估择优，替换种群中适应度最差的比例（默认 0.2）。比例越高多样性越强、计算越慢；0 关闭注入。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">注入择优倍数 K</label>
+              <input type="number" step="1" min="1" max="10" x-model.number="pcaQdInjectK" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">每次注入生成 K 倍候选评估取最优（默认 3，AutoAlpha warm_start_factor 语义）。K 越大概率选出质量更高的新个体、但评估量越大。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">record 档案容量</label>
+              <input type="number" step="50" min="1" x-model.number="pcaQdRecordSize" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">record 档案最大条目数（默认 300）；满后新因子与档案中最相似条目对比，仅当 IC 更优才"同邻域替换"，既不锁死也不误删旧好因子。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">最小有效股票数</label>
+              <input type="number" step="1" min="0" x-model.number="pcaQdMinDailyObs" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-64 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">样本密度门槛(横截面下限): 当日有效股票数须 ≥ 该值才计入 IC（默认 5）；0 表示关闭该下限。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">每日有效占比 %</label>
+              <input type="number" step="5" min="0" max="100" x-model.number="pcaQdMinDailyFrac" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-64 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">每日有效股票数须 ≥ 该占比 × 当日可评股票数 才计入 IC（默认 30%）。防"大窗口因子把当天样本几乎吃光"导致的伪高分。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">最小有效天数</label>
+              <input type="number" step="5" min="0" x-model.number="pcaQdMinValidDays" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-64 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">时间密度下限: 通过横截面门槛的有效天数须 ≥ 该值才计分（默认 20）；不达标因子整体记 0 分。0 表示关闭。</div>
+            </div>
+            <div class="relative group">
+              <label class="block text-[11px] text-gray-500 mb-0.5">有效天数占比 %</label>
+              <input type="number" step="5" min="0" max="100" x-model.number="pcaQdMinValidDaysFrac" class="h-7 w-full px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-64 rounded-md bg-gray-800 text-[11px] text-white p-2 leading-snug shadow-lg group-hover:block">有效天数须 ≥ 该占比 × 有足够样本可评的天数（默认 20%），衡量因子时间覆盖率。</div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
   </div>
 
   <!-- toast -->
@@ -716,6 +902,19 @@ function quantGpApp() {
     fdrCvFolds: 3,             // CV consistency 训练段 expanding folds 数 (QuantAlpha 3)
     fdrDecayHorizons: '1,2,5,10,20',  // Decay 分析 horizon 列表
 
+    // ---- B 档 PCA-QD 多样性保持 (AutoAlpha, arXiv:2002.08245, 默认关闭) ----
+    enablePcaQd: false,            // PCA-QD 多样性保持开关
+    pcaSimilarityThreshold: 0.9,   // record 拒绝阈值 (AutoAlpha pca_similarity_threshold)
+    finalPcaSimilarityThreshold: 0.7,  // 收尾去冗余阈值 (AutoAlpha 收尾 sim<0.7)
+    pcaQdIcThreshold: 0.03,        // record 入册 IC 门槛 (AutoAlpha 0.03)
+    pcaQdInjectFraction: 0.2,      // 每代 warm-start 择优注入比例 (替换种群最差比例)
+    pcaQdRecordSize: 300,          // record 档案容量上限 (满后"同邻域择优替换")
+    pcaQdInjectK: 3,               // 注入择优候选倍数 K (每代评估 K×注入数量取 top)
+    pcaQdMinDailyObs: 5,           // 样本密度门槛: 每日最小有效股票数 (0 关闭)
+    pcaQdMinDailyFrac: 30,         // 样本密度门槛: 每日有效股票须 ≥ 该占比×当日可评数 (%)
+    pcaQdMinValidDays: 20,         // 样本密度门槛: 最小有效天数 (0 关闭)
+    pcaQdMinValidDaysFrac: 20,     // 样本密度门槛: 有效天数须 ≥ 该占比×可评天数 (%)
+
     // ---- 运行状态 ----
     mining: false,
     aborter: null,
@@ -737,6 +936,7 @@ function quantGpApp() {
     orthoInfo: null,     // {enabled, n_rounds, pool_before, pool_after, rounds:[{round, pool_size, n_candidates}]}
     finalScreenReport: null,  // 收尾筛选报告 {enabled, n_total, n_kept, ic_threshold, corr_threshold, scored:[...]}
     fdrReport: null,          // 假发现门闸报告 [{qg_expr, perm, deflated_sharpe, subsample, decay, cv, verdict}]
+    pcaQdInfo: null,          // PCA-QD 多样性保持报告 {enabled, record_size, pca_similarity_threshold, final_pca_similarity_threshold, pca_qd_ic_threshold}
 
     // ---- 单因子评价 ----
     evalRunning: false,
@@ -843,6 +1043,18 @@ function quantGpApp() {
         fdrNSubsample: this.fdrNSubsample,
         fdrCvFolds: this.fdrCvFolds,
         fdrDecayHorizons: this.fdrDecayHorizons,
+        // PCA-QD 多样性保持参数 (AutoAlpha, 默认关闭)
+        enablePcaQd: this.enablePcaQd,
+        pcaSimilarityThreshold: this.pcaSimilarityThreshold,
+        finalPcaSimilarityThreshold: this.finalPcaSimilarityThreshold,
+        pcaQdIcThreshold: this.pcaQdIcThreshold,
+        pcaQdInjectFraction: this.pcaQdInjectFraction,
+        pcaQdRecordSize: this.pcaQdRecordSize,
+        pcaQdInjectK: this.pcaQdInjectK,
+        pcaQdMinDailyObs: this.pcaQdMinDailyObs,
+        pcaQdMinDailyFrac: this.pcaQdMinDailyFrac,
+        pcaQdMinValidDays: this.pcaQdMinValidDays,
+        pcaQdMinValidDaysFrac: this.pcaQdMinValidDaysFrac,
       };
       fetch('/api/page-settings/quantgp_page', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -908,6 +1120,14 @@ function quantGpApp() {
         if (s.fdrNSubsample != null) this.fdrNSubsample = Number(s.fdrNSubsample) || 20;
         if (s.fdrCvFolds != null) this.fdrCvFolds = Number(s.fdrCvFolds) || 3;
         if (s.fdrDecayHorizons != null) this.fdrDecayHorizons = s.fdrDecayHorizons;
+        // PCA-QD 多样性保持参数恢复 (勾选布尔用 != null 判断, false 也能正确恢复; 数字带默认值兜底)
+        if (s.enablePcaQd != null) this.enablePcaQd = !!s.enablePcaQd;
+        if (s.pcaSimilarityThreshold != null) this.pcaSimilarityThreshold = Number(s.pcaSimilarityThreshold) || 0.9;
+        if (s.finalPcaSimilarityThreshold != null) this.finalPcaSimilarityThreshold = Number(s.finalPcaSimilarityThreshold) || 0.7;
+        if (s.pcaQdIcThreshold != null) this.pcaQdIcThreshold = Number(s.pcaQdIcThreshold) || 0.03;
+        if (s.pcaQdInjectFraction != null) this.pcaQdInjectFraction = Number(s.pcaQdInjectFraction) || 0.2;
+        if (s.pcaQdRecordSize != null) this.pcaQdRecordSize = Number(s.pcaQdRecordSize) || 300;
+        if (s.pcaQdInjectK != null) this.pcaQdInjectK = Number(s.pcaQdInjectK) || 3;
       } catch (e) { /* 静默 */ }
     },
 
@@ -930,12 +1150,128 @@ function quantGpApp() {
         'finalMinFactors', 'finalMaxFactors',
         // 假发现门闸参数
         'enableFdr', 'fdrNTrials', 'fdrNSubsample', 'fdrCvFolds', 'fdrDecayHorizons',
+        // PCA-QD 多样性保持参数 (AutoAlpha)
+        'enablePcaQd', 'pcaSimilarityThreshold', 'finalPcaSimilarityThreshold', 'pcaQdIcThreshold',
+        'pcaQdInjectFraction', 'pcaQdRecordSize', 'pcaQdInjectK',
+        'pcaQdMinDailyObs', 'pcaQdMinDailyFrac', 'pcaQdMinValidDays', 'pcaQdMinValidDaysFrac',
       ];
       autoSaveParams.forEach(p => this.$watch(p, () => this.scheduleSavePageState()));
       await this.loadPageState();
       window.addEventListener('pagehide', () => this.savePageState());
       window.addEventListener('beforeunload', () => this.savePageState());
       this.loadStockPools();
+      await this.refreshQuantGpMiningState();
+    },
+
+    // 页面恢复: 切页切回/重开时, 若有后台挖掘任务则续接进度, 否则恢复最近一次结果
+    async refreshQuantGpMiningState() {
+      let hasRunning = false;
+      try {
+        const r = await this.api('/api/factor/mining/status?kind=quant_gp');
+        hasRunning = !!(r && r.found && r.job && r.job.status === 'running');
+      } catch (e) { hasRunning = false; }
+      if (hasRunning) {
+        this.startQuantGpWatcher();
+      } else {
+        await this.loadQuantGpHistory();
+        this.startQuantGpWatcher();
+      }
+    },
+
+    // 恢复最近一次挖掘结果 (持久化于 factor_eval_result)
+    async loadQuantGpHistory() {
+      try {
+        const r = await this.api('/api/factor/eval_result?eval_type=mining&eval_key=quant_gp');
+        if (r && r.found && r.result) {
+          // 回填最近一次挖掘参数到输入框, 保证恢复后的评价/入库与挖掘时参数一致
+          const pr = r.params || {};
+          if (pr.pool_type) this.poolType = pr.pool_type;
+          if (pr.pool_ref) this.poolRef = pr.pool_ref;
+          if (pr.start_date) this.startDate = pr.start_date;
+          if (pr.end_date) this.endDate = pr.end_date;
+          if (pr.rebal_period) this.rebalPeriod = pr.rebal_period;
+          if (r.result.feature_names && r.result.feature_names.length) this.featureNames = r.result.feature_names;
+          this.applyResult(r.result);
+        }
+      } catch (e) { /* 静默: 无历史结果时不打扰 */ }
+    },
+
+    // 后台挖掘任务实时续接: 进入页面/切回时轮询 /api/factor/mining/status (参考 GP 挖矿页)
+    startQuantGpWatcher() {
+      if (this._qgpWatcher) return;
+      const token = {stop: false, interval: null};
+      this._qgpWatcher = token;
+      const poll = async () => {
+        if (token.stop) return;
+        try {
+          const r = await this.api('/api/factor/mining/status?kind=quant_gp');
+          if (!r || !r.found) { this.stopQuantGpWatcher(); return; }
+          const st = r.job;
+          if (st.status === 'running') {
+            this.mining = true;
+            this.applyQuantGpProgress(st);
+          } else if (st.status === 'done') {
+            this.stopQuantGpWatcher();
+            this.mining = false;
+            if (st.result) this.applyResult(st.result);
+          } else if (st.status === 'error') {
+            this.stopQuantGpWatcher();
+            this.mining = false;
+            this.showToast('后台挖掘失败: ' + (st.error || ''), 'error');
+          }
+        } catch (e) { /* 静默: 服务未就绪/无任务 */ }
+      };
+      token.interval = setInterval(poll, 2000);
+      poll();
+    },
+    stopQuantGpWatcher() {
+      const t = this._qgpWatcher;
+      if (t) { t.stop = true; if (t.interval) clearInterval(t.interval); }
+      this._qgpWatcher = null;
+    },
+    // 采用最新进度 (仅运行中), 并用 history 重建完整进化曲线 + 补全 runLog
+    applyQuantGpProgress(st) {
+      const p = st.progress || {};
+      if (p.gen == null) return;
+      // runLog 按 gen 去重补全: 遍历 history 追加尚未记录的代
+      // (轮询重复拉到同一代自动跳过; 切页期间错过的中间代一次性补齐)
+      if (st.history && st.history.length) {
+        const lines = [];
+        let lastGen = this._qgpLastGen;
+        for (const h of st.history) {
+          if (h.event !== 'progress' || !h.data || h.data.gen == null) continue;
+          if (lastGen != null && h.data.gen <= lastGen) continue;
+          const d = h.data;
+          lastGen = d.gen;
+          lines.push('gen ' + d.gen + ': best_fit=' + (d.best_fitness != null ? d.best_fitness.toFixed(4) : '-') +
+            ' avg_fit=' + (d.avg_fitness != null ? d.avg_fitness.toFixed(4) : '-') +
+            ' best_len=' + d.best_length + ' avg_len=' + (d.avg_length != null ? d.avg_length.toFixed(2) : '-') +
+            ' t=' + (d.time != null ? d.time.toFixed(2) + 's' : '-') + '\n');
+        }
+        if (lines.length) {
+          this.runLog += lines.join('');
+          this._qgpLastGen = lastGen;
+        }
+      }
+      if (st.history && st.history.length) {
+        const curve = [];
+        for (const h of st.history) {
+          if (h.event === 'progress' && h.data && h.data.gen != null) {
+            curve.push({
+              gen: h.data.gen, best_fitness: h.data.best_fitness, avg_fitness: h.data.avg_fitness,
+              best_length: h.data.best_length, avg_length: h.data.avg_length, time: h.data.time,
+            });
+          }
+        }
+        // history 全量重建曲线 (覆盖式, 避免轮询重复导致曲线堆积)
+        if (curve.length && (!this.curve.length || curve.length > this.curve.length)) {
+          this.curve = curve;
+          this.$nextTick(() => this.drawCurve());
+        }
+      }
+      this.progressPct = this.generations > 0 ? Math.min(100, Math.round(((p.gen + 1) / this.generations) * 100)) : 0;
+      this.progressText = '第 ' + p.gen + ' / ' + this.generations + ' 代(恢复后台), best=' +
+        (p.best_fitness != null ? p.best_fitness.toFixed(4) : '-') + ', avg=' + (p.avg_fitness != null ? p.avg_fitness.toFixed(4) : '-');
     },
 
     async loadStockPools() {
@@ -999,11 +1335,26 @@ function quantGpApp() {
         fdr_n_subsample: this.fdrNSubsample,
         fdr_cv_folds: this.fdrCvFolds,
         fdr_decay_horizons: (this.fdrDecayHorizons || '').split(',').map(s => parseInt(s.trim(), 10)).filter(v => !isNaN(v) && v > 0),
+        // PCA-QD 多样性保持参数 (AutoAlpha, 默认关闭)
+        enable_pca_qd: this.enablePcaQd,
+        pca_similarity_threshold: this.pcaSimilarityThreshold,
+        final_pca_similarity_threshold: this.finalPcaSimilarityThreshold,
+        pca_qd_ic_threshold: this.pcaQdIcThreshold,
+        pca_qd_inject_fraction: this.pcaQdInjectFraction,
+        pca_qd_record_size: this.pcaQdRecordSize,
+        pca_qd_inject_k: this.pcaQdInjectK,
+        pca_qd_min_daily_obs: this.pcaQdMinDailyObs,
+        pca_qd_min_daily_frac: this.pcaQdMinDailyFrac / 100,
+        pca_qd_min_valid_days: this.pcaQdMinValidDays,
+        pca_qd_min_valid_days_frac: this.pcaQdMinValidDaysFrac / 100,
       };
     },
 
     async startMine() {
       if (this.mining) return;
+      // 同页 SSE 已提供实时进度, 停掉轮询续接避免重复 (切页后 refresh 会重新拉起)
+      this.stopQuantGpWatcher();
+      this._qgpLastGen = null;
       this.mining = true;
       this.runLog = '';
       this.curve = [];
@@ -1015,6 +1366,9 @@ function quantGpApp() {
       this.oosReport = [];
       this.permReport = [];
       this.orthoInfo = null;
+      this.finalScreenReport = null;
+      this.fdrReport = null;
+      this.pcaQdInfo = null;
       this.progressPct = 0;
       this.progressText = '启动中...';
       if (this.aborter) this.aborter.abort();
@@ -1110,7 +1464,11 @@ function quantGpApp() {
       if (!result) throw new Error('未收到挖掘结果');
       // 传入 onDone 时由调用方处理 done (如单因子评价), 否则走挖掘默认落结果区
       if (onDone) { onDone(result); return result; }
-      // done: 落到结果区
+      return this.applyResult(result);
+    },
+
+    // 挖掘结果统一落盘 (SSE done 与页面恢复/后台续接共用)
+    applyResult(result) {
       this.progressPct = 100;
       this.progressText = '完成, 共 ' + result.generations + ' 代, 候选 ' + (result.candidates || []).length + ' 个';
       this.nStocks = result.n_stocks || 0;
@@ -1123,6 +1481,7 @@ function quantGpApp() {
       this.orthoInfo = result.ortho_info || null;
       this.finalScreenReport = result.final_screen_report || null;
       this.fdrReport = result.fdr_report || null;
+      this.pcaQdInfo = result.pca_qd_info || null;
       if ((result.run_details || {}).generation && !this.curve.length) {
         // 若进度事件缺失, 用 run_details 补全曲线
         const rd = result.run_details;
@@ -1134,7 +1493,7 @@ function quantGpApp() {
           avg_length: rd.average_length[i],
           time: rd.generation_time[i],
         }));
-        this.drawCurve();
+        this.$nextTick(() => this.drawCurve());
       }
       return result;
     },
@@ -1177,9 +1536,14 @@ function quantGpApp() {
       }
     },
 
-    // ---- 单因子评价 (训练结果下方新区域, 批量评价候选因子) ----
+    // ---- 单因子评价 (训练结果下方新区域, 仅评价勾选的候选) ----
     async runEvalSelected() {
       if (this.mining || this.evalRunning || !this.candidates.length) return;
+      const sel = this.candSelected.map(i => this.candidates[i]).filter(Boolean);
+      if (!sel.length) {
+        this.showToast('请先勾选要评价的候选因子', 'info');
+        return;
+      }
       this.evalRunning = true;
       this.evalResults = [];
       this.evalProgress = '准备中...';
@@ -1187,7 +1551,7 @@ function quantGpApp() {
       this.evalAborter = new AbortController();
       try {
         await this.postSse('/api/factor/quantgp/evaluate/stream', {
-          candidates: this.candidates.map(c => ({
+          candidates: sel.map(c => ({
             qg_expr: c.qg_expr,
             formula: c.formula || null,
             score: c.score,
@@ -1236,6 +1600,7 @@ function quantGpApp() {
       this.orthoInfo = null;
       this.finalScreenReport = null;
       this.fdrReport = null;
+      this.pcaQdInfo = null;
     },
 
     // 安全绘制 Plotly 图: 容器不可见(clientWidth<=0, 常见于 Alpine x-show 尚未应用)时,
@@ -1334,6 +1699,18 @@ function quantGpApp() {
     fmtPct(v) {
       if (v === null || v === undefined || isNaN(v)) return '-';
       return (v * 100).toFixed(2) + '%';
+    },
+
+    // 适应度目标说明 (范围/典型区间/对 PCA-QD 入册阈值的影响, 随选择实时提示)
+    objectiveHint() {
+      const m = {
+        ic: '平均 Pearson IC，范围 [-1,1]；0.02~0.03 弱有效，0.05+ 较强。PCA-QD 入册阈值建议 0.02~0.03。',
+        rank_ic: '平均 RankIC（秩相关），范围 [-1,1]；量级略低于 IC，0.02~0.03 弱有效。PCA-QD 入册阈值建议 0.02~0.03。',
+        icir: 'IC 均值/IC 标准差（信息比率），典型 0~2；0.3 合格、0.5 良好、1.0+ 优秀。PCA-QD 入册阈值建议 0.3~0.5。',
+        rank_icir: 'RankIC 的 ICIR，量纲同上；0.3 合格、0.5 良好、1.0+ 优秀。PCA-QD 入册阈值建议 0.3~0.5。',
+        long_short_sharpe: '多空组合年化夏普，典型 0~3+；1 合格、2 良好、3+ 优秀。PCA-QD 入册阈值建议 1.0~2.0。',
+      };
+      return m[this.objective] || m.rank_ic;
     },
   };
 }

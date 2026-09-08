@@ -385,3 +385,57 @@ window.App = (function () {
     initLayout, toggleRail,
   };
 })();
+
+/* =============================================================
+ * 内滚容器边界滚动交接 (scroll handoff)
+ * 解决: 触摸板/滚轮在内滚栏(左右分栏栏、sticky 右栏、参数面板)滚动到
+ *       顶/底边界后, 浏览器滚动锁定(latching)导致继续滑动不流畅,
+ *       需要挪动指针重新命中才能切换滚动目标的问题。
+ * 方案: 在 document 上以 passive:false 捕获 wheel (强制滚动走主线程,
+ *       保证事件持续派发), 当指针下的内滚容器已到边界时, 手动把滚动
+ *       增量应用到整页滚动容器 #app-content, 实现无缝交接。
+ * ============================================================= */
+(function () {
+  'use strict';
+
+  // 内滚容器选择器: 分栏页两栏 / 晨会右栏 / 个股行情右栏 / 因子库挖矿参数面板
+  var INNER_SELECTOR = [
+    '.split-col',
+    '.grid-morning > .flex-col:last-child',
+    '.grid-stock-quote > .flex-col:last-child',
+    '[class*="lg:max-h"]'
+  ].join(', ');
+  // 边界判定容差 (像素), 兼容子像素滚动
+  var EDGE_EPS = 1;
+
+  // 元素纵向是否已到边界
+  function atEdge(el, dy) {
+    if (dy < 0) return el.scrollTop <= EDGE_EPS;                       // 向上: 已在顶
+    return el.scrollTop + el.clientHeight >= el.scrollHeight - EDGE_EPS; // 向下: 已在底
+  }
+
+  document.addEventListener('wheel', function (e) {
+    // 只处理像素模式 (触摸板/现代滚轮); 行/页模式交给浏览器默认
+    if (e.deltaMode !== 0) return;
+    var dy = e.deltaY;
+    if (dy === 0 || !e.target || !e.target.closest) return;
+
+    // 指针下的内滚容器 (无则完全交给浏览器默认滚动)
+    var el = e.target.closest(INNER_SELECTOR);
+    if (!el) return;
+    // 容器自身不可滚 (内容未溢出): 交给默认, 让整页接管
+    if (el.scrollHeight <= el.clientHeight + EDGE_EPS) return;
+    // 容器未到边界: 交给默认, 容器自己滚
+    if (!atEdge(el, dy)) return;
+
+    // 容器已到边界: 把增量手动交给整页滚动容器, 无缝续滚
+    var outer = document.getElementById('app-content');
+    if (!outer) return;
+    // 整页本身不可滚或也已到对应边界: 无可滚目标, 交给默认 (无动作)
+    if (outer.scrollHeight <= outer.clientHeight + EDGE_EPS) return;
+    if (atEdge(outer, dy)) return;
+
+    e.preventDefault();
+    outer.scrollTop += dy;
+  }, { passive: false });
+})();

@@ -27,6 +27,8 @@ window.factorRlMining = {
   rlNFolds: 3,
   rlPermN: 0,
   rlResume: false,
+  rlUseBatchGpu: false,
+  rlNeutralize: 'none',
   rlMining: false,
   rlResult: null,
   rlProgress: null,
@@ -71,6 +73,8 @@ window.factorRlMining = {
         n_folds: this.rlNFolds,
         perm_n: this.rlPermN,
         resume: this.rlResume,
+        use_batch_gpu: this.rlUseBatchGpu,
+        neutralize: this.rlNeutralize,
       };
       if (this.poolType && this.poolType !== 'active' && this.poolRef) {
         body.pool_type = this.poolType;
@@ -125,7 +129,12 @@ window.factorRlMining = {
 
   async rlSaveOne(c) {
     const factor_id = 'rl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+    const neutralize = (this.rlResult && this.rlResult.neutralize) || 'none';
+    const neutralizeLabel = neutralize === 'none' ? '无中性' : (
+      ({marketcap: '市值', industry: '行业', sector: '板块', concept: '概念', style: '风格'})[neutralize] || neutralize
+    ) + '中性';
     const desc = ['RL强化学习挖掘复合因子',
+                  '中性化=' + neutralize,
                   'RankIC=' + (c.rank_ic != null ? c.rank_ic.toFixed(4) : ''),
                   'ICIR=' + (c.rank_ic_ir != null ? c.rank_ic_ir.toFixed(4) : ''),
                   '方向=' + (c.direction === 1 ? '正向' : '反向'),
@@ -134,7 +143,7 @@ window.factorRlMining = {
                   'P值=' + (c.p_value != null ? c.p_value.toFixed(4) : 'NA')].join(' | ');
     const body = {
       factor_id,
-      name: 'RL复合_' + c.expr.slice(0, 20),
+      name: 'RL复合_' + neutralizeLabel + '_' + c.expr.slice(0, 20),
       expression: c.expr,
       category: '复合',
       description: desc,

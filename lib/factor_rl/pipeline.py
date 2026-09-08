@@ -82,6 +82,51 @@ def _build_future_returns(panel: dict, codes: list, dates: list,
     return fut
 
 
+def _build_neutralizer_data(panel: dict, codes: list, dates: list, neutralize: str) -> dict:
+    """根据中性化方式构建批量中性化所需数据（训练前预计算一次）"""
+    if neutralize in (None, "", "none"):
+        return {}
+    data = {}
+    if neutralize == "marketcap":
+        import numpy as np
+        lookback = 20
+        arr = []
+        for c in codes:
+            df = panel[c].reindex(dates)
+            if "amount" in df.columns:
+                s = df["amount"].rolling(lookback, min_periods=1).mean()
+            else:
+                s = df["close"] * df["volume"]
+            arr.append(s.values)
+        data["mc"] = np.stack(arr, axis=1)  # [T,N]
+    elif neutralize in ("industry", "sector", "concept"):
+        from lib.stock_classify import load_industry_map, load_sector_map, load_concept_map
+        if neutralize == "industry":
+            mapper = load_industry_map(codes)
+        elif neutralize == "sector":
+            mapper = load_sector_map(codes)
+        else:
+            mapper = load_concept_map(codes)
+        unique = sorted(set(mapper.get(c, "") for c in codes))
+        id_map = {v: i for i, v in enumerate(unique)}
+        ids = [id_map.get(mapper.get(c, ""), 0) for c in codes]
+        data[neutralize] = ids
+        data[neutralize + "_n"] = len(unique)
+    elif neutralize == "style":
+        from lib.factor_engine import build_barra_style_panels
+        styles = build_barra_style_panels(panel)
+        keys = [k for k in ("SIZE", "BETA", "MOMENTUM", "RESVOL", "NONLINEAR_MV", "LIQUIDITY") if k in styles]
+        if keys:
+            arr = []
+            for k in keys:
+                df = styles[k].reindex(index=dates, columns=codes)
+                arr.append(df.to_numpy(dtype=float))
+            # [K,T,N] -> [T,N,K]
+            style_arr = np.stack(arr, axis=0).transpose(1, 2, 0)
+            data["style"] = style_arr
+    return data
+
+
 def run_rl_pipeline(body: dict, progress_cb=None, restart_cb=None, elite_cb=None):
     """RL 因子挖掘主流程
 
@@ -100,7 +145,12 @@ def run_rl_pipeline(body: dict, progress_cb=None, restart_cb=None, elite_cb=None
     random_state = int(body.get("random_state", 42))
 
     # RL 训练参数
+    use_batch_gpu = bool(body.get("use_batch_gpu", False))
+    neutralize = str(body.get("neutralize", "none") or "none")
     rl_cfg = {
+        "use_gpu": bool(body.get("use_gpu", False)),
+        "use_batch_gpu": use_batch_gpu,
+        "neutralize": neutralize,
         "batch_size": int(body.get("batch_size", 64)),
         "train_steps": int(body.get("train_steps", 500)),
         "max_formula_len": int(body.get("max_formula_len", 8)),
@@ -182,6 +232,11 @@ def run_rl_pipeline(body: dict, progress_cb=None, restart_cb=None, elite_cb=None
     train_panel = {c: panel[c].reindex(train_dates + val_dates) for c in codes}
     test_panel = {c: panel[c].reindex(test_dates) for c in codes}
     train_dates_all = train_dates + val_dates
+
+    # 中性化预计算数据（训练前一次）
+    neutralizer_data = _build_neutralizer_data(train_panel, codes, train_dates_all, neutralize)
+    if neutralizer_data:
+        rl_cfg["neutralizer_data"] = neutralizer_data
 
     # ============ 4. 构建特征张量 + 未来收益 ============
     fe = FeatureEngine()
@@ -379,4 +434,6 @@ def run_rl_pipeline(body: dict, progress_cb=None, restart_cb=None, elite_cb=None
         "operator_count": len(FORMULA_VOCAB.operator_names),
         "migration_events": result.get("migration_events", []),
         "dedup_report": dedup_report,
+        "neutralize": neutralize,
+        "use_batch_gpu": use_batch_gpu,
     }

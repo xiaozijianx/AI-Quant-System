@@ -98,9 +98,21 @@ def quantgp_mine_stream(body: Dict[str, Any] = Body(...)):
     事件: progress(每代) / done(结果+翻译后候选+A档报告) / error
     """
     q: "queue.Queue" = queue.Queue()
+    _job_state: Dict[str, Any] = {"id": None}  # 本次请求的任务实例 id (双 tab 并发时防止旧任务事件污染新任务槽位)
+
+    def _progress_cb(p: Dict[str, Any]) -> None:
+        """每代进度: 推给本 SSE 队列 + 登记到全局任务注册表 (页面切走仍可轮询续接)"""
+        try:
+            q.put(("progress", p))
+            from lib.factor_mining_jobs import publish
+            publish("quant_gp", "progress", p, instance_id=_job_state["id"])
+        except Exception:
+            pass
 
     def _run() -> None:
         try:
+            from lib.factor_mining_jobs import start_job, finish_job
+            _job_state["id"] = start_job("quant_gp")
             stock_codes = list(body.get("stock_codes") or [])
             start_date = body.get("start_date", "2023-01-01")
             end_date = body.get("end_date", "2025-12-31")
@@ -153,6 +165,18 @@ def quantgp_mine_stream(body: Dict[str, Any] = Body(...)):
                 "low_memory": body.get("low_memory"),
                 "cache_scores": body.get("cache_scores"),
                 "cache_factors": body.get("cache_factors"),
+                # B 档: PCA-QD 多样性保持 (AutoAlpha, arXiv:2002.08245, 默认关闭)
+                "enable_pca_qd": body.get("enable_pca_qd"),
+                "pca_similarity_threshold": body.get("pca_similarity_threshold"),
+                "final_pca_similarity_threshold": body.get("final_pca_similarity_threshold"),
+                "pca_qd_ic_threshold": body.get("pca_qd_ic_threshold"),
+                "pca_qd_inject_fraction": body.get("pca_qd_inject_fraction"),
+                "pca_qd_record_size": body.get("pca_qd_record_size"),
+                "pca_qd_inject_k": body.get("pca_qd_inject_k"),
+                "pca_qd_min_daily_obs": body.get("pca_qd_min_daily_obs"),
+                "pca_qd_min_daily_frac": body.get("pca_qd_min_daily_frac"),
+                "pca_qd_min_valid_days": body.get("pca_qd_min_valid_days"),
+                "pca_qd_min_valid_days_frac": body.get("pca_qd_min_valid_days_frac"),
             }
             # 原版对象参数整理
             qg_params = {k: v for k, v in qg_params.items() if v is not None}
@@ -180,7 +204,7 @@ def quantgp_mine_stream(body: Dict[str, Any] = Body(...)):
 
             result = mine_quantgp(
                 panel, feature_names=feature_names, rebal_period=rebal_period,
-                progress_cb=lambda p: q.put(("progress", p)), **qg_params, **a_params)
+                progress_cb=_progress_cb, **qg_params, **a_params)
 
             # 翻译候选 -> 本系统公式
             translated = []
@@ -190,9 +214,10 @@ def quantgp_mine_stream(body: Dict[str, Any] = Body(...)):
                     "qg_expr": c.get("qg_expr"),
                     "formula": f,
                     "score": c.get("score"),
+                    "density": c.get("density"),
                 })
 
-            q.put(("done", {
+            done_payload = {
                 "candidates": _json_safe(translated),
                 "run_details": _json_safe(result.get("run_details", {})),
                 "segments": _json_safe(result.get("segments")),
@@ -201,11 +226,36 @@ def quantgp_mine_stream(body: Dict[str, Any] = Body(...)):
                 "ortho_info": _json_safe(result.get("ortho_info")),
                 "final_screen_report": _json_safe(result.get("final_screen_report")),
                 "fdr_report": _json_safe(result.get("fdr_report")),
+                "pca_qd_info": _json_safe(result.get("pca_qd_info")),
                 "n_stocks": len(panel),
                 "generations": body.get("generations"),
                 "feature_names": feature_names,
-            }))
+            }
+            # 全局任务注册表标记完成 (页面切回可轮询到 done 结果)
+            finish_job("quant_gp", done_payload)
+            # 持久化最近一次挖掘结果 (页面重开/切回可从 factor_eval_result 恢复)
+            try:
+                from lib.factor_db import save_eval_result
+                save_eval_result("mining", "quant_gp", done_payload, {
+                    "pool_type": pool_type,
+                    "pool_ref": pool_ref,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "method": "quantgp",
+                    "rebal_period": rebal_period,
+                    "evaluation_type": "technical",
+                })
+            except Exception:
+                pass  # 持久化失败不影响本次挖掘结果返回
+
+            q.put(("done", done_payload))
         except Exception as e:
+            try:
+                from lib.factor_mining_jobs import finish_job as _f
+                _f("quant_gp", None, getattr(e, "detail", None) or str(e),
+                   instance_id=_job_state["id"])
+            except Exception:
+                pass  # 注册表登记失败不阻塞错误返回
             q.put(("error", {"error": str(e)}))
 
     threading.Thread(target=_run, daemon=True).start()
@@ -324,12 +374,11 @@ def quantgp_evaluate_stream(body: Dict[str, Any] = Body(...)):
                 raise ValueError(f"有效股票数据不足10只 (当前 {len(panel)} 只)")
 
             from lib.factor_engine import (
-                evaluate_expression, analyze_expression_tags, validate_expression,
-                ts_rank_normalize, resolve_ts_window, build_total_return_panel,
+                evaluate_expression, validate_expression,
+                build_total_return_panel,
                 run_ic_timeseries_panel, PerformanceWithCost, GetQuantileRet,
             )
 
-            n_days = len(next(iter(panel.values())).index)
             total_ret_panel = build_total_return_panel(panel)
 
             for idx, cand in enumerate(candidates):
@@ -358,16 +407,12 @@ def quantgp_evaluate_stream(body: Dict[str, Any] = Body(...)):
                         q.put(("progress", {"index": idx, "total": len(candidates), "candidate": res}))
                         continue
 
-                    # 评价方式路由 (与单因子评价页一致): technical_ts 先自身历史滚动分位标准化
-                    tags = analyze_expression_tags(formula)
-                    factor_type = tags.get("factor_type") or "technical"
+                    # 评价方式: QuantGP 挖掘口径为截面 IC (训练时无时序标准化),
+                    # 统一按 technical 评价 (不做 ts_rank_normalize); 入库后可按库内 evaluation_type 覆盖
+                    factor_type = "technical"
                     fv_for_eval = fv
                     eff_warmup = 130
                     ts_norm_window = None
-                    if factor_type == "technical_ts":
-                        ts_norm_window = resolve_ts_window(None, n_days, rebal_period)
-                        fv_for_eval = ts_rank_normalize(fv, ts_norm_window)
-                        eff_warmup = max(130, ts_norm_window)
 
                     ic_result = run_ic_timeseries_panel(
                         fv_for_eval, panel, rebal_period=rebal_period,

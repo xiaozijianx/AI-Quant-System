@@ -101,10 +101,11 @@ api = FastAPI(title="AI 量化系统", docs_url="/api/docs", redoc_url=None)
 # 静态资源
 api.mount("/static", StaticFiles(directory=str(THIS_DIR / "static")), name="static")
 
-# Jinja2 模板
+# Jinja2 模板 (auto_reload=True: 模板文件改动后无需重启进程, 刷新页面即生效)
 templates = Jinja2Templates(directory=str(THIS_DIR / "templates"))
+templates.env.auto_reload = True
 # Stage 5: 全站静态资源 cache-busting 统一版本号 (单一来源, 模板内一律用 ?v={{ app_ver }})
-templates.env.globals["app_ver"] = "20260902"
+templates.env.globals["app_ver"] = "20260907"
 
 # REST 路由
 api.include_router(morning.router,        prefix="/api/morning",        tags=["morning"])

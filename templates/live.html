@@ -7,7 +7,8 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="liveApp()" x-init="init()">
+<!-- page-split: 页面锁定视口高度, 左右两栏独立滚动 (grid-2 不做响应式折叠, 全宽生效) -->
+<div x-data="liveApp()" x-init="init()" class="page-split">
     <!-- ===== 共享: 帮助 modal + 弹窗 (sub-template) ===== -->
     {% include "live/shared.html" %}
     <!-- ===== 模拟盘视图 (sub-template) ===== -->

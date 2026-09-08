@@ -6,7 +6,8 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="tradePlanApp()" x-init="init()">
+<!-- page-split: 页面锁定视口高度, 顶部标题栏固定, 左右两栏独立滚动 (小屏回退整页滚动) -->
+<div x-data="tradePlanApp()" x-init="init()" class="page-split page-split-resp">
 
     <!-- 顶部标题栏 -->
     <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
@@ -57,11 +58,11 @@
         </div>
     </div>
 
-    <!-- 两栏布局 -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <!-- 两栏布局 (双栏独立滚动) -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 split-cols">
 
         <!-- 左栏: 监控列表 -->
-        <div class="lg:col-span-3 space-y-3">
+        <div class="lg:col-span-3 space-y-3 split-col">
             <div class="card">
                 <div class="card-header" style="padding-bottom:0.5rem;">
                     <div class="card-title" style="font-size:13px;">监控列表</div>
@@ -100,7 +101,7 @@
         </div>
 
         <!-- 中栏: 交易计划内容 -->
-        <div class="lg:col-span-9 space-y-3">
+        <div class="lg:col-span-9 space-y-3 split-col">
             <div class="card">
                 <!-- 卡片头部: 当前标的 + 状态开关 -->
                 <div class="card-header">

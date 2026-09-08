@@ -3,6 +3,8 @@
 {% block title %}数据采集 - AI 量化交易系统{% endblock %}
 
 {% block content %}
+<!-- page-split: 页面锁定视口高度, 左右两栏独立滚动 (小屏回退整页滚动) -->
+<div class="page-split page-split-resp">
 <div class="page-header">
     <div>
         <h1 class="page-title">数据采集</h1>
@@ -10,9 +12,9 @@
     </div>
 </div>
 
-<div class="grid grid-cols-1 lg:grid-cols-5 gap-4" x-data="dataCollectionApp()" x-init="init()">
+<div class="grid grid-cols-1 lg:grid-cols-5 gap-4 split-cols" x-data="dataCollectionApp()" x-init="init()">
     <!-- 左侧: 运行状态(终端日志) -->
-    <div class="lg:col-span-3 space-y-4">
+    <div class="lg:col-span-3 space-y-4 split-col">
         <!-- 运行状态 -->
         <div class="card">
             <div class="card-header">
@@ -66,7 +68,7 @@
     </div>
 
     <!-- 右侧: 采集任务(单列, 含上次执行时间) -->
-    <div class="lg:col-span-2">
+    <div class="lg:col-span-2 split-col">
         <div class="card">
             <div class="card-header">
                 <div class="card-title">采集任务</div>
@@ -143,6 +145,7 @@
             </div>
         </div>
     </div>
+</div>
 </div>
 
 <!-- data_collection 页面逻辑外置: 与模板解耦 (结构统一) -->

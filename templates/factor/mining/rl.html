@@ -37,6 +37,20 @@
           <label class="flex items-center gap-1.5 text-[11px] text-gray-500">
             <input type="checkbox" x-model="rlResume" class="h-4 w-4 rounded accent-blue-600">断点续训
           </label>
+          <label class="flex items-center gap-1.5 text-[11px] text-gray-500">
+            <input type="checkbox" x-model="rlUseBatchGpu" class="h-4 w-4 rounded accent-blue-600">GPU批量训练
+          </label>
+        </div>
+        <div class="col-span-6 sm:col-span-3 lg:col-span-2">
+          <label class="block text-[11px] text-gray-500 mb-0.5">中性化方式</label>
+          <select x-model="rlNeutralize" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <option value="none">无中性化</option>
+            <option value="marketcap">市值中性化</option>
+            <option value="industry">行业中性化</option>
+            <option value="sector">板块中性化</option>
+            <option value="concept">概念中性化</option>
+            <option value="style">Barra风格中性化</option>
+          </select>
         </div>
         <div class="col-span-12 sm:col-span-6 lg:col-span-6 flex items-end gap-1.5">
           <div class="flex-1">

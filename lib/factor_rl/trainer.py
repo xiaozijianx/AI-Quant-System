@@ -35,7 +35,15 @@ from .backtest import RLBacktest
 class AlphaEngine:
     def __init__(self, config=None):
         self.cfg = config or {}
-        self.device = torch.device("cpu")
+        # 训练设备：默认 CPU；use_gpu=true 且 CUDA 可用时使用 GPU
+        self.device = torch.device(self.cfg.get("device") or (
+            "cuda" if self.cfg.get("use_gpu") and torch.cuda.is_available() else "cpu"
+        ))
+        # 是否启用 GPU 批量评估（BatchStackVM）
+        self.use_batch_gpu = bool(self.cfg.get("use_batch_gpu", False))
+        self.neutralize = self.cfg.get("neutralize") or "none"
+        self.neutralizer_data = self.cfg.get("neutralizer_data") or {}
+        self.batch_vm = None
 
         # 超参数
         self.batch_size = int(self.cfg.get("batch_size", 192))
@@ -105,6 +113,14 @@ class AlphaEngine:
             FORMULA_VOCAB.size, FORMULA_VOCAB.operator_offset,
             self.vm.arity_map, self.vm.positive_only_ids)
 
+        # GPU 批量评估器（可选）
+        if self.use_batch_gpu:
+            from .batch_vm import BatchStackVM
+            self.batch_vm = BatchStackVM(
+                neutralize=self.neutralize,
+                neutralizer_data=self.neutralizer_data,
+            )
+
         # 并行评估线程池
         self._init_parallel_eval()
 
@@ -148,7 +164,7 @@ class AlphaEngine:
     # Part A: 采样新公式
     # ============================================================
     def _sample_new(self, n_new):
-        inp = torch.zeros((n_new, 1), dtype=torch.long)
+        inp = torch.zeros((n_new, 1), dtype=torch.long, device=self.device)
         stack_depths = torch.zeros(n_new, dtype=torch.long)  # 栈中元素数, 初始 0
         prev_tokens = torch.full((n_new,), -1, dtype=torch.long)
         infected_chain_lens = torch.zeros(n_new, dtype=torch.long)
@@ -237,14 +253,14 @@ class AlphaEngine:
         if not formulas:
             return [], []
         n = len(formulas)
-        inp = torch.zeros((n, 1), dtype=torch.long)
+        inp = torch.zeros((n, 1), dtype=torch.long, device=self.device)
         lp_all = []
         for si in range(self.max_formula_len):
             logits, _, _ = self.model(inp)
             dist = Categorical(logits=logits)
             # 用真实 token 计算 log_prob
             toks = torch.tensor([f[si] if si < len(f) else 0 for f in formulas],
-                                dtype=torch.long)
+                                dtype=torch.long, device=self.device)
             lp_all.append(dist.log_prob(toks))
             inp = torch.cat([inp, toks.unsqueeze(1)], dim=1)
         lp = torch.stack(lp_all, dim=1)
@@ -316,6 +332,127 @@ class AlphaEngine:
                 r["val_score"] = r["val_score"] - rep
             return idx, r["reward"], r
 
+    def _evaluate_batch_gpu(self, formulas, feat_tensor, future_ret, rebal_period, fold_specs=None):
+        """GPU 批量评估路径：BatchStackVM + 批量输出标准化 + 批量 RankIC 奖励计算"""
+        from .backtest import batch_mean_rank_ic, batch_layered_monotonicity
+
+        feat = feat_tensor.to(self.device)
+        ret = future_ret.to(self.device)
+        out, valid = self.batch_vm.execute(formulas, feat)
+        pool_snapshot = list(self.factor_pool)
+        pool = [p[2] for p in pool_snapshot[-20:]] if pool_snapshot else None
+        rewards = []
+        results = []
+
+        # 无 fold 时使用批量 RankIC 计算，减少 192 次逐条调用
+        if not fold_specs:
+            ic = batch_mean_rank_ic(out, ret, rebal_period)
+            ic_mean = ic["rank_ic_mean"]  # [B]
+            ic_ir = ic["rank_ic_ir"]      # [B]
+            layered_all = batch_layered_monotonicity(out, ret, n_layers=5)  # [B]
+            for i, fml in enumerate(formulas):
+                if not bool(valid[i]):
+                    rewards.append(-5.0)
+                    results.append({"reward": -5.0, "val_score": -5.0, "rank_ic_mean": 0.0,
+                                    "rank_ic_ir": 0.0, "layered": 0.0,
+                                    "complexity_penalty": 0.0,
+                                    "corr_penalty_applied": False, "valid": False})
+                    continue
+                res = out[i]
+                if res.std() < 1e-4:
+                    rewards.append(-2.0)
+                    results.append({"reward": -2.0, "val_score": -2.0, "rank_ic_mean": 0.0,
+                                    "rank_ic_ir": 0.0, "layered": 0.0,
+                                    "complexity_penalty": 0.0,
+                                    "corr_penalty_applied": False, "valid": False})
+                    continue
+                rank_ic = float(ic_mean[i].item())
+                rank_ic_ir = float(ic_ir[i].item())
+                layered = float(layered_all[i].item())
+                reward = (self.bt.ic_weight * rank_ic
+                          + self.bt.ir_weight * rank_ic_ir
+                          + self.bt.layered_weight * layered)
+                if abs(rank_ic) > self.bt.ic_gate_thresh:
+                    reward *= self.bt.ic_gate_mult if rank_ic > 0 else self.bt.ic_neg_mult
+                complexity_penalty = self.bt.parsimony * len(fml)
+                reward -= complexity_penalty
+                corr_penalty_applied = False
+                if pool:
+                    for pf in pool:
+                        valid_mask = ~(torch.isnan(res) | torch.isnan(pf))
+                        if valid_mask.sum() < 3:
+                            continue
+                        fv = res[valid_mask]
+                        pv = pf[valid_mask]
+                        fr = fv - fv.mean()
+                        pr = pv - pv.mean()
+                        denom = (fr.norm() * pr.norm()).clamp_min(1e-8)
+                        corr = float((fr * pr).sum() / denom)
+                        if abs(corr) > self.bt.corr_thresh:
+                            reward *= self.bt.corr_penalty
+                            corr_penalty_applied = True
+                            break
+                rep = self._repetition_penalty(fml)
+                if rep > 0:
+                    reward -= rep
+                r = {
+                    "reward": reward,
+                    "val_score": reward,
+                    "rank_ic_mean": rank_ic,
+                    "rank_ic_ir": rank_ic_ir,
+                    "layered": layered,
+                    "complexity_penalty": complexity_penalty,
+                    "corr_penalty_applied": corr_penalty_applied,
+                    "valid": True,
+                }
+                rewards.append(r["reward"])
+                results.append(r)
+            return rewards, results
+
+        # fold_specs 存在时暂保留逐条评估（后续可再优化）
+        for i, fml in enumerate(formulas):
+            if not bool(valid[i]):
+                rewards.append(-5.0)
+                results.append({"reward": -5.0, "val_score": -5.0, "rank_ic_mean": 0.0,
+                                "rank_ic_ir": 0.0, "layered": 0.0,
+                                "complexity_penalty": 0.0,
+                                "corr_penalty_applied": False, "valid": False})
+                continue
+            res = out[i]
+            if res.std() < 1e-4:
+                rewards.append(-2.0)
+                results.append({"reward": -2.0, "val_score": -2.0, "rank_ic_mean": 0.0,
+                                "rank_ic_ir": 0.0, "layered": 0.0,
+                                "complexity_penalty": 0.0,
+                                "corr_penalty_applied": False, "valid": False})
+                continue
+            train_scores, val_scores, ic_scores = [], [], []
+            for tr_idx, va_idx in fold_specs:
+                ts_s, vs_s, tic = self.bt.evaluate_fold(
+                    res, ret, tr_idx, va_idx, len(fml), rebal_period, factor_pool=pool)
+                train_scores.append(ts_s)
+                val_scores.append(vs_s)
+                ic_scores.append(tic)
+            if not train_scores:
+                rewards.append(-5.0)
+                results.append({"reward": -5.0, "val_score": -5.0, "rank_ic_mean": 0.0,
+                                "rank_ic_ir": 0.0, "layered": 0.0,
+                                "complexity_penalty": 0.0,
+                                "corr_penalty_applied": False, "valid": False})
+                continue
+            r = {"reward": float(np.mean(train_scores)),
+                 "val_score": float(np.mean(val_scores)),
+                 "rank_ic_mean": float(np.mean(ic_scores)),
+                 "rank_ic_ir": 0.0, "layered": 0.0, "complexity_penalty": 0.0,
+                 "corr_penalty_applied": False, "valid": True}
+            rep = self._repetition_penalty(fml)
+            if rep > 0:
+                r["reward"] = r["reward"] - rep
+                r["val_score"] = r["val_score"] - rep
+            rewards.append(r["reward"])
+            results.append(r)
+        return rewards, results
+
     # ============================================================
     # Part C: 评估
     # ============================================================
@@ -325,6 +462,10 @@ class AlphaEngine:
         fold_specs: 提供时按 walk-forward 折叠逐折评估 (训练段得分进梯度,
                     验证段得分 x OOS 门控选冠军); 缺省时用全区间单次评估 (兼容旧行为)。
         """
+        if self.use_batch_gpu and self.batch_vm is not None:
+            return self._evaluate_batch_gpu(
+                formulas, feat_tensor, future_ret, rebal_period, fold_specs)
+
         pool_snapshot = list(self.factor_pool)
         if self._eval_pool is not None and len(formulas) > 1:
             futures = [
@@ -480,6 +621,12 @@ class AlphaEngine:
         fold_specs: walk-forward 折叠列表 [(train_idx, val_idx), ...];
                     缺省时按 n_folds/wf_gap 自动构建 (与 AlphaMaster 训练期折叠一致)
         """
+        # 按训练设备移动张量 (GPU 直接训练)
+        feat_tensor = feat_tensor.to(self.device)
+        future_ret = future_ret.to(self.device)
+        if val_future_ret is not None:
+            val_future_ret = val_future_ret.to(self.device)
+
         # 数据域指纹 (股票池/日期等), 由 pipeline 注入, 参与续训校验
         self._resume_scope = resume_scope or None
         # 断点续训: 若 resume 且存在 checkpoint, 先校验超参一致再续训;
@@ -610,8 +757,8 @@ class AlphaEngine:
             else:
                 baseline = batch_mean
             adv = (rewards_arr - baseline) / (batch_std + 1e-5)
-            adv_new = torch.tensor(adv[:n_new], dtype=torch.float32)
-            adv_elite = torch.tensor(adv[n_new:], dtype=torch.float32)
+            adv_new = torch.tensor(adv[:n_new], dtype=torch.float32, device=self.device)
+            adv_elite = torch.tensor(adv[n_new:], dtype=torch.float32, device=self.device)
             # 更新 EMA
             if self._reward_ema is None:
                 self._reward_ema = batch_mean

@@ -1,7 +1,7 @@
     <!-- ======== 模拟盘视图 ======== -->
-    <div class="grid-2" x-show="viewMode === 'sim'" x-cloak>
+    <div class="grid-2 split-cols" x-show="viewMode === 'sim'" x-cloak>
         <!-- 左侧: 持仓 + 盈亏曲线 + 信号订单 (系统状态已移到右侧) -->
-        <div class="flex-col">
+        <div class="flex-col split-col">
 
             <!-- 持仓: 已成交 + 已绑策略但 0 股 (灰色待入场) 一并显示 -->
             <div class="card">
@@ -463,7 +463,7 @@
         </div>
 
         <!-- 右侧: 快速指南 + 系统状态 + 运行控制 + 策略路由 + 应急 -->
-        <div class="flex-col">
+        <div class="flex-col split-col">
 
             <!-- 资金面板 (合并 = 资产视图 + 运行控制 + 操作链接)
                  设计目标: 用一张卡装下"我现在多少钱 / 引擎在不在跑 / 出问题怎么停",

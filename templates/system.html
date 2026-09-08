@@ -2,7 +2,8 @@
 {% block title %}系统状态 -- AI 量化系统{% endblock %}
 
 {% block content %}
-<div x-data="systemApp()" x-init="init()">
+<!-- page-split: 页面锁定视口高度, 左右两栏独立滚动 (grid-2 不做响应式折叠, 全宽生效) -->
+<div x-data="systemApp()" x-init="init()" class="page-split">
 
     <button class="help-btn-floating" @click="showHelp = true" title="使用说明">?</button>
 
@@ -45,9 +46,9 @@
     {% endset %}
     {% include "_components/help_modal.html" %}
 
-    <div class="grid-2">
+    <div class="grid-2 split-cols">
         <!-- 健康检查 -->
-        <div class="card">
+        <div class="card split-col">
             <div class="card-header">
                 <div class="card-title">健康检查</div>
                 <button class="btn btn-primary btn-sm" @click="check()" :disabled="checking">
@@ -80,7 +81,7 @@
         </div>
 
         <!-- 定时任务 cron (根组件 systemApp 已合并调度器状态, 无需再嵌套 x-data) -->
-        <div class="card">
+        <div class="card split-col">
             <div class="card-header">
                 <div class="card-title">定时任务</div>
                 <div class="card-subtitle flex items-center gap-2">

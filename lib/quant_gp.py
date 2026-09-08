@@ -179,6 +179,13 @@ def mine_quantgp(panel: Dict[str, pd.DataFrame],
       fdr_n_subsample: Subsample 随机对半次数 (QuantAlpha 默认 20)
       fdr_cv_folds:   CV consistency 训练段 expanding folds 数 (QuantAlpha 默认 3)
       fdr_decay_horizons: Decay 分析 horizon 列表 (QuantAlpha 默认 [1,2,5,10,20])
+      enable_pca_qd: B 档 PCA-QD 多样性保持 (完全复刻 AutoAlpha, arXiv:2002.08245, 默认关闭):
+                     每代个体与跨代 record 的 PCA 相似度 (幂迭代5轮PC1, |corr|) >= 阈值 -> 拒绝
+                     (仅"孩子更优"才回退父代, AutoAlpha parent-offspring 竞争语义);
+                     record 累积高 IC 且多样个体; 收尾按 PCA 相似度 < final 阈值去冗余。
+      pca_similarity_threshold:     record 拒绝阈值 (AutoAlpha 默认 0.9)
+      final_pca_similarity_threshold: 收尾去冗余阈值 (AutoAlpha 默认 0.7)
+      pca_qd_ic_threshold:          record 入册 IC 门槛 (AutoAlpha 默认 0.03)
       注: 市值中性化 / 时序标准化 / 增量去冗余(ortho_dedup) 已移除
           (前者专业评价交给因子评价页; 后者机制与 Auto-Alpha 不符, 见设计文档 2.5/2.6)。
 
@@ -310,7 +317,8 @@ def mine_quantgp(panel: Dict[str, pd.DataFrame],
                 continue
             seen_exprs.add(qg_expr)
             round_cands.append({"qg_expr": qg_expr,
-                                "score": float(score) if score is not None else None})
+                                "score": float(score) if score is not None else None,
+                                "density": getattr(p, "_density_info_", None)})
             all_best_programs.append(p)
             all_best_scores.append(score)
         all_candidates.extend(round_cands)
@@ -392,6 +400,28 @@ def mine_quantgp(panel: Dict[str, pd.DataFrame],
         except Exception:
             fdr_report = None  # 门闸失败不影响主流程
 
+    # ---- B 档: PCA-QD 多样性保持报告 (AutoAlpha, 可选; 读取最后一代 model 的 record) ----
+    pca_qd_info: Optional[Dict[str, Any]] = None
+    if bool(kwargs.get("enable_pca_qd")):
+        try:
+            pca_qd_info = {
+                "enabled": True,
+                "record_size": len(getattr(model, "_pca_record_exprs", []) or []),
+                "pca_similarity_threshold": kwargs.get("pca_similarity_threshold", 0.9),
+                "final_pca_similarity_threshold": kwargs.get("final_pca_similarity_threshold", 0.7),
+                "pca_qd_ic_threshold": kwargs.get("pca_qd_ic_threshold", 0.03),
+                "pca_qd_inject_fraction": kwargs.get("pca_qd_inject_fraction", 0.2),
+                "pca_qd_record_size": kwargs.get("pca_qd_record_size", 300),
+                "pca_qd_inject_k": kwargs.get("pca_qd_inject_k", 3),
+                "pca_qd_elite_check": bool(kwargs.get("pca_qd_elite_check", True)),
+                "pca_qd_min_daily_obs": kwargs.get("pca_qd_min_daily_obs", 5),
+                "pca_qd_min_daily_frac": kwargs.get("pca_qd_min_daily_frac", 0.3),
+                "pca_qd_min_valid_days": kwargs.get("pca_qd_min_valid_days", 20),
+                "pca_qd_min_valid_days_frac": kwargs.get("pca_qd_min_valid_days_frac", 0.2),
+            }
+        except Exception:
+            pca_qd_info = None  # 报告失败不影响主流程
+
     return {
         "best_programs": all_best_programs,
         "best_scores": all_best_scores,
@@ -403,6 +433,7 @@ def mine_quantgp(panel: Dict[str, pd.DataFrame],
         "ortho_info": ortho_info,
         "final_screen_report": final_screen_report,
         "fdr_report": fdr_report,
+        "pca_qd_info": pca_qd_info,
     }
 
 

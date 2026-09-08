@@ -7,6 +7,8 @@
 {% endblock %}
 
 {% block content %}
+<!-- page-split: 页面锁定视口高度, 左右两栏独立滚动 (小屏回退整页滚动) -->
+<div class="page-split page-split-resp">
 <div class="page-header">
     <div>
         <h1 class="page-title">龙头复盘</h1>
@@ -14,9 +16,9 @@
     </div>
 </div>
 
-<div class="grid grid-cols-1 lg:grid-cols-4 gap-4" x-data="dragonReviewApp()" x-init="init()">
+<div class="grid grid-cols-1 lg:grid-cols-4 gap-4 split-cols" x-data="dragonReviewApp()" x-init="init()">
     <!-- 左侧矩阵 -->
-    <div class="lg:col-span-3 card">
+    <div class="lg:col-span-3 card split-col">
         <div class="card-header flex-wrap gap-2">
             <div>
                 <div class="card-title">每日龙头结构</div>
@@ -252,8 +254,8 @@
         </div>
     </div>
 
-    <!-- 右侧：参数配置 + 详情（随页面整体滚动，不做 sticky，避免内容被压缩在小视窗内） -->
-    <div class="lg:col-span-1 flex flex-col gap-4 min-w-0">
+    <!-- 右侧：参数配置 + 详情 (分栏独立滚动: 栏内容超出视口时在栏内滚动, 不带动左栏) -->
+    <div class="lg:col-span-1 flex flex-col gap-4 min-w-0 split-col">
         <!-- 放量参数配置 -->
         <div class="card p-3">
             <div class="card-title mb-2 text-xs font-medium text-gray-700">放量参数</div>
@@ -692,6 +694,7 @@
             </div>
         </div>
     </div>
+</div>
 </div>
 </div>
 

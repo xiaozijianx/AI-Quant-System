@@ -487,6 +487,12 @@ class _Program(object):
             while len(apply_stack[-1]) == apply_stack[-1][0].arity + 1:
                 function = apply_stack[-1][0]
                 terminals = [terminal_value(t) for t in apply_stack[-1][1:]]
+                # 常量终端是 0 维张量; 统一扩展为 [T, N] 常量面板,
+                # 避免进化可能把常量放进向量槽位导致时序/截面算子访问 shape[0] 崩溃
+                terminals = [
+                    t.expand(X.shape[0], X.shape[1]) if isinstance(t, torch.Tensor) and t.ndim == 0 else t
+                    for t in terminals
+                ]
                 intermediate_result = function.call_torch(*terminals)
                 if not isinstance(intermediate_result, torch.Tensor):
                     intermediate_result = torch.as_tensor(intermediate_result, dtype=X.dtype, device=X.device)

@@ -1,5 +1,6 @@
     <!-- ======== 实盘视图 ======== -->
-    <div x-show="viewMode === 'real'" x-cloak>
+    <!-- split-body: 摘要条固定 + 下方分栏撑满剩余高度的中间层 -->
+    <div x-show="viewMode === 'real'" x-cloak class="split-body">
         <!-- 顶部摘要条: miniQMT 连接状态 + 5 个 stat 卡片
              已连接 -> 头部一行简洁信息 + stat 卡片
              未连接 -> 头部一行 + 一段折叠说明 (默认折叠, 鼠标点开) -->
@@ -97,9 +98,9 @@
             </template>
         </div>
 
-        <!-- 左侧: 持仓 + 自选池 + 策略信号 | 右侧: AI信号授权 -->
-        <div class="grid-2">
-            <div class="flex-col">
+        <!-- 左侧: 持仓 + 自选池 + 策略信号 | 右侧: AI信号授权 (双栏独立滚动) -->
+        <div class="grid-2 split-cols">
+            <div class="flex-col split-col">
             <!-- 持仓表 -->
             <div class="card">
                 <div class="card-header">
@@ -741,7 +742,7 @@
         </div>
 
             </div>
-            <div class="flex-col">
+            <div class="flex-col split-col">
             <!-- 实盘引擎控制 -->
             <div class="card">
                 <div class="card-header" style="padding-bottom:0.6rem;">

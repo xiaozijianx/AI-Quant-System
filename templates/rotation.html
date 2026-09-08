@@ -14,7 +14,8 @@
     </div>
 </div>
 
-<div class="grid grid-cols-1 gap-4" x-data="rotationApp()" x-init="init()" data-dimension="{{ rotation.key }}">
+<!-- page-split: 页面锁定视口高度, 状态卡固定, 分栏区独立滚动 (小屏回退整页滚动) -->
+<div class="page-split page-split-resp gap-4" x-data="rotationApp()" x-init="init()" data-dimension="{{ rotation.key }}">
     <!-- 状态与操作 -->
     <div class="card">
         <div class="card-header">
@@ -67,10 +68,10 @@
         </div>
     </div>
 
-    <!-- 主体：热力图 + 明细 -->
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <!-- 主体：热力图 + 明细 (双栏独立滚动) -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 split-cols">
         <!-- 左侧热力图 -->
-        <div class="lg:col-span-2 card">
+        <div class="lg:col-span-2 card split-col">
             <div class="card-header">
                 <div class="card-title">{{ rotation.label }}排名热力图</div>
                 <div class="card-subtitle">
@@ -124,7 +125,7 @@
         </div>
 
         <!-- 右侧明细 -->
-        <div class="lg:col-span-1 card">
+        <div class="lg:col-span-1 card split-col">
             <div class="card-header">
                 <div class="card-title">{{ rotation.label }}明细</div>
                 <div class="card-subtitle" x-text="detailSubtitle">点击左侧格子查看详情</div>
