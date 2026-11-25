@@ -11,6 +11,12 @@
     <div>
         <h1 class="page-title">{{ rotation.label }}轮动</h1>
         <p class="page-subtitle">最近交易日{{ rotation.label }}排名热力图，颜色深浅反映{{ rotation.label }}强度</p>
+        {% if rotation.key == 'concept' %}
+        <a href="/rotation-hub?view=concept-strength"
+           class="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800 mt-1">
+            在轮动中心查看优化视图（百分位排名 + 生命周期）
+        </a>
+        {% endif %}
     </div>
 </div>
 
@@ -149,6 +155,9 @@
                                 </div>
                                 <div class="flex items-center gap-2 shrink-0">
                                     <span class="text-[10px] text-gray-500 font-mono" x-text="'相关 ' + (s.total_score !== null ? s.total_score.toFixed(2) : '-')"></span>
+                                    <a class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 hover:bg-emerald-100"
+                                       :href="'/pa-analysis?symbol=' + encodeURIComponent(s.code) + '&timeframe=1d&bars=100&from=rotation'"
+                                       target="_blank" title="用价格行为分析看这只票的日线结构">价格行为</a>
                                     <button class="btn btn-xs btn-secondary" @click="openStockDetail(s.code, s.name, selected.date)">个股详情</button>
                                 </div>
                             </div>

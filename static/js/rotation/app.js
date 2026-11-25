@@ -62,7 +62,8 @@
       cells: [],
       hasData: false,
       selected: null,
-      detail: null,
+      // 用空对象兜底: 未选中/加载失败时模板中的 detail.xxx 仍可安全求值
+      detail: {},
       notes: {},
       history: [],
       itemIndex: null,
@@ -255,7 +256,7 @@
           const paramVal = c[this.dim.detailParamField] || c.sector;
           const res = await App.get(`${this.dim.api}/detail?${param}=${encodeURIComponent(paramVal)}&date=${date}`);
           if (!res.ok) {
-            this.detail = null;
+            this.detail = {};
             return;
           }
           this.detail = res.detail;

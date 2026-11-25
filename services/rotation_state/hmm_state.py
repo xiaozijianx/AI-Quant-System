@@ -558,8 +558,14 @@ def _stable_days(res: pd.DataFrame) -> np.ndarray:
 
 def backfill(start: str = SAMPLE_START, end: str = "",
              version: str = MODEL_VERSION,
-             retrain: bool = True) -> Dict[str, Any]:
-    """回填影子表. retrain=False 时复用已保存模型, 只重新推断标签."""
+             retrain: bool = True,
+             mode: str = "filter") -> Dict[str, Any]:
+    """回填影子表. retrain=False 时复用已保存模型, 只重新推断标签.
+
+    mode: filter(默认, 因果, 与生产 predict_day 同口径) / viterbi(整段最优,
+    后视, 仅用于研究对照). 库里 2026-11-25 之前的历史行是 viterbi 口径,
+    用 filter 重跑会整体变化, 这是有意的口径收敛。
+    """
     ensure_table()
     if retrain:
         trained = train(start, end, version)
@@ -573,7 +579,7 @@ def backfill(start: str = SAMPLE_START, end: str = "",
     # 与 train 保持同一取数口径, 避免状态字段预热差异
     df = _build_features(_load_raw(INDEX_START, end))
     df = df[df["d"] >= start].reset_index(drop=True)
-    res = _infer(df, bundle)
+    res = _infer(df, bundle, mode=mode)
     res["state_id_stable"] = _stable_ids(res, bundle["merge"])
     res["state_days"] = _stable_days(res)
 
@@ -631,52 +637,167 @@ def backfill(start: str = SAMPLE_START, end: str = "",
 
     dist = res["state_id"].value_counts(normalize=True).round(3)
     return {"ok": True, "version": version, "rows": len(rows),
-            "start": start, "end": end,
+            "start": start, "end": end, "mode": mode,
             "states": int(res["state_id"].nunique()),
             "distribution": {int(k): float(v) for k, v in dist.items()},
             "names": {int(k): v for k, v in names.items()}}
 
 
 # ============================================================
-# 单日推断
+# 缺口补齐
 # ============================================================
 
-def predict_day(trade_date: str, version: str = MODEL_VERSION,
-                lookback_days: int = 120) -> Dict[str, Any]:
-    """新交易日整批推断: 带窗口算特征, 一步前向滤波, 只写当天."""
+def catch_up(end: str = "", version: str = MODEL_VERSION) -> Dict[str, Any]:
+    """补齐影子表缺失日期(漏跑几天/周一补周五都能用).
+
+    与 backfill 的差别: 不 retrain、不清空历史, 只写 (库内最新日, end] 区间;
+    state_days 仍按全序列计算, 因此缺口处不会把连续天数重置成 1。
+    """
     ensure_table()
-    path = MODEL_ROOT / f"{version}.joblib"
-    bundle = joblib.load(path)
-    y, m, d = (int(x) for x in trade_date.split("-"))
-    start = (_date(y, m, d) - timedelta(days=lookback_days)).isoformat()
+    if not end:
+        end = str(execute_query(
+            "SELECT MAX(trade_date) AS d FROM trade_stock_daily")[0]["d"])[:10]
+    bundle = joblib.load(MODEL_ROOT / f"{version}.joblib")
+    last_row = execute_query(
+        f"SELECT MAX(trade_date)::text AS d FROM {TABLE} "
+        "WHERE model_version = %s", (version,))
+    last = (last_row[0]["d"] or "")[:10] if last_row else ""
+    if last and end <= last:
+        return {"ok": True, "skipped": True, "reason": "已是最新",
+                "last": last, "end": end}
 
-    df = _build_features(_load_raw(start, trade_date))
-    day = df[df["d"] == trade_date].copy()
-    if day.empty:
-        return {"ok": False, "message": "当日没有概念指数数据", "date": trade_date}
-
-    res = _infer(df, bundle)
+    df = _build_features(_load_raw(INDEX_START, end))
+    df = df[df["d"] >= SAMPLE_START].reset_index(drop=True)
+    res = _infer(df, bundle, mode="filter")
     res["state_id_stable"] = _stable_ids(res, bundle["merge"])
     res["state_days"] = _stable_days(res)
-    today = res[res["d"] == trade_date]
+    res = res[res["d"] > last].copy()
+    if res.empty:
+        return {"ok": True, "skipped": True, "reason": "区间内无新数据",
+                "last": last, "end": end}
 
     rank = {int(k): int(v) for k, v in bundle["rank"].items()}
     names = {int(k): v for k, v in bundle["names"].items()}
-    info = df[df["d"] == trade_date].set_index("code")
+    info = df.set_index(["d", "code"])[FEATURES]
+
+    rows = []
+    for r in res.itertuples():
+        sid = int(r.state_id)
+        sid_st = int(r.state_id_stable)
+        inputs = info.loc[(r.d, r.code)]
+        rows.append((
+            r.d, "concept", r.code, None, sid, rank.get(sid, sid),
+            names.get(sid), sid_st, rank.get(sid_st, sid_st),
+            names.get(sid_st), int(r.state_days),
+            round(float(r.state_prob), 4), version,
+            Json({f: _num(inputs[f]) for f in FEATURES}),
+        ))
+    dates = sorted(str(x)[:10] for x in res["d"].unique())
 
     conn = get_connection()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                f"DELETE FROM {TABLE} WHERE trade_date = %s AND model_version = %s",
-                (trade_date, version))
+                f"DELETE FROM {TABLE} WHERE model_version = %s "
+                "AND trade_date = ANY(%s::date[])", (version, dates))
+            execute_values(
+                cur,
+                f"""
+                INSERT INTO {TABLE}
+                    (trade_date, entity_type, entity_key, entity_name,
+                     state_id, state_rank, state_name,
+                     state_id_stable, state_rank_stable, state_name_stable,
+                     state_days, state_prob, model_version, inputs)
+                VALUES %s
+                ON CONFLICT (trade_date, entity_type, entity_key)
+                DO UPDATE SET
+                    state_id = EXCLUDED.state_id,
+                    state_rank = EXCLUDED.state_rank,
+                    state_name = EXCLUDED.state_name,
+                    state_id_stable = EXCLUDED.state_id_stable,
+                    state_rank_stable = EXCLUDED.state_rank_stable,
+                    state_name_stable = EXCLUDED.state_name_stable,
+                    state_days = EXCLUDED.state_days,
+                    state_prob = EXCLUDED.state_prob,
+                    model_version = EXCLUDED.model_version,
+                    inputs = EXCLUDED.inputs,
+                    updated_at = now()
+                """,
+                rows,
+                page_size=2000,
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"ok": True, "mode": "filter", "rows": len(rows),
+            "dates": dates, "last_before": last, "end": end}
+
+
+# ============================================================
+# 单日推断
+# ============================================================
+
+def _prev_trade_date(trade_date: str) -> Optional[str]:
+    """上一个交易日的概念指数日期, 用于次日 settle 昨日稳定标签."""
+    rows = execute_query(
+        f"SELECT MAX(trade_date)::text AS d FROM {concept_index_table()} "
+        "WHERE trade_date < %s", (trade_date,))
+    return str(rows[0]["d"])[:10] if rows and rows[0]["d"] else None
+
+
+def predict_day(trade_date: str, version: str = MODEL_VERSION,
+                lookback_days: int = 120) -> Dict[str, Any]:
+    """新交易日增量推断: 前向滤波(因果), 写当日并 settle 昨日.
+
+    口径说明:
+    - 生产必须因果, 用 `_forward_filter` 而不是整段 Viterbi; Viterbi 的每日
+      标签会随窗口整体移动, 且对当日而言含未来信息。
+    - 特征必须与 backfill 同一条路径: 状态字段从 INDEX_START 全量加载, 否则
+      更早的行会被 bfill 成常数, 前向滤波会长期黏在同一档(state_days 虚高到
+      上百天)。推断区间同样截到 SAMPLE_START, 保证与 backfill 逐日一致。
+    - `state_id_stable` 的 A-B-A 平滑需要次日观测, 因此当日写入的是"待确认"
+      值; 次日运行时本函数会把昨日一并重算并更新成最终值。
+    - `state_days` 由全序列稳定标签连续计数得到, 不再从 120 日窗口重算(旧实现
+      会把窗口当上限, 系统性偏短)。lookback_days 仅保留兼容, 不再使用。
+    """
+    ensure_table()
+    path = MODEL_ROOT / f"{version}.joblib"
+    bundle = joblib.load(path)
+
+    df = _build_features(_load_raw(INDEX_START, trade_date))
+    day = df[df["d"] == trade_date].copy()
+    if day.empty:
+        return {"ok": False, "message": "当日没有概念指数数据", "date": trade_date}
+    df = df[df["d"] >= SAMPLE_START].reset_index(drop=True)
+
+    res = _infer(df, bundle, mode="filter")
+    res["state_id_stable"] = _stable_ids(res, bundle["merge"])
+    res["state_days"] = _stable_days(res)
+
+    prev = _prev_trade_date(trade_date)
+    write_dates = [x for x in (prev, trade_date) if x]
+    today = res[res["d"] == trade_date]
+    rows_all = res[res["d"].isin(write_dates)]
+
+    rank = {int(k): int(v) for k, v in bundle["rank"].items()}
+    names = {int(k): v for k, v in bundle["names"].items()}
+    info = df.set_index(["d", "code"])
+
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"DELETE FROM {TABLE} WHERE trade_date = ANY(%s::date[]) "
+                "AND model_version = %s",
+                (write_dates, version))
         params = []
-        for r in today.itertuples():
+        for r in rows_all.itertuples():
             sid = int(r.state_id)
             sid_st = int(r.state_id_stable)
-            i = info.loc[r.code]
+            i = info.loc[(r.d, r.code)]
             params.append((
-                trade_date, "concept", r.code, None, sid, rank.get(sid, sid),
+                r.d, "concept", r.code, None, sid, rank.get(sid, sid),
                 names.get(sid), sid_st, rank.get(sid_st, sid_st),
                 names.get(sid_st), int(r.state_days),
                 round(float(r.state_prob), 4), version,
@@ -715,6 +836,7 @@ def predict_day(trade_date: str, version: str = MODEL_VERSION,
 
     dist = today["state_id"].value_counts(normalize=True).round(3)
     return {"ok": True, "date": trade_date, "version": version,
-            "rows": int(len(today)),
+            "rows": int(len(today)), "written": int(len(params)),
+            "dates": write_dates, "mode": "filter",
             "distribution": {int(k): float(v) for k, v in dist.items()},
             "names": {int(k): v for k, v in names.items()}}
