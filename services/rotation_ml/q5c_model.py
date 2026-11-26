@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date as _date, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -21,24 +22,31 @@ from sklearn.metrics import roc_auc_score
 from sklearn.preprocessing import StandardScaler
 
 from services.rotation.rotation_core import execute_query, get_connection
-from services.rotation_state.versions import MAIN as STATE_VERSION
+from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
+from services.rotation_state.versions import MAIN as STATE_VERSION, is_hmm
 
 from .train import MODEL_ROOT
 
 SIGNAL_TYPE = "q5c_burst"
 MODEL_TYPE = "q5c_burst"
-MODEL_VERSION = "q5c_v3_20261117_lag1"
+# 口径变了就换版本名, 免得新旧模型互相覆盖(与 Q2 同一套命名习惯).
+MODEL_VERSION = ("q5c_hmm11_20261126" if is_hmm() else "q5c_v3_20261117_lag1")
 LABEL_VERSION = "q5b_burst_3d"
-FEATURE_VERSION = "stage+tier+mlag1"
+# rotation_model_registry.feature_version 是 varchar(16), 名字不能超长.
+FEATURE_VERSION = "stage+tier+pos" if is_hmm() else "stage+tier+mlag1"
 HORIZON = 3
+# 11 档的数据从 2025-01-13 起, 但 Q5b 档位(标签来源)从 2026-01-26 才有,
+# 所以两种口径的实际窗口相同, 都是 2026-01-26 起——11 档的收益只能来自特征, 不是数据量.
 TRAIN_START = "2026-01-26"
 TRAIN_END = "2026-09-04"
-END = "2026-11-16"
+END = "2026-11-24" if is_hmm() else "2026-11-16"
 PURGE = 3
 # 龙虎榜收盘后才发布, 不能作为当日特征; 统一用上一可用交易日的 lhb_n.
 RAW_MICRO = ["touch_n", "seal_n", "lhb_n"]
 MICRO = ["touch_n", "seal_n", "lhb_n_lag1"]
-STAGES = ("advance", "climax", "diverge", "ebb", "ferment", "ice")
+# stage_hmm.STAGE_KEYS 是按 int 编号的 dict, 页面/特征要英文键, 这里翻一次.
+STAGES = (tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS)) if is_hmm()
+          else ("advance", "climax", "diverge", "ebb", "ferment", "ice"))
 TIERS = ("burst", "rising", "steady", "fading", "dormant")
 
 
@@ -86,7 +94,9 @@ def _load_micro(start: str, end: str) -> pd.DataFrame:
     return wide[["trade_date", "concept_code"] + MICRO]
 
 
-def _add_onehot(df: pd.DataFrame) -> List[str]:
+def _add_onehot(df: pd.DataFrame, use_pos: Optional[bool] = None) -> List[str]:
+    if use_pos is None:
+        use_pos = is_hmm() and not os.environ.get("Q5C_NO_POS")
     feats = ["stage_days"]
     for s in STAGES[:-1]:
         col = f"st_{s}"
@@ -99,6 +109,12 @@ def _add_onehot(df: pd.DataFrame) -> List[str]:
     for f in MICRO:
         df[f"{f}_miss"] = df[f].isna().astype(float)
         feats.extend([f, f"{f}_miss"])
+    if use_pos:
+        from .state_model import DERIVED_FEATURES, HMM_POS_FEATURES
+        for c in (*HMM_POS_FEATURES, *DERIVED_FEATURES):
+            if c in df.columns:
+                df[c] = pd.to_numeric(df[c], errors="coerce")
+                feats.append(c)
     return feats
 
 
@@ -138,6 +154,17 @@ def build_dataset(start: str = TRAIN_START, end: str = END) -> pd.DataFrame:
     df = df.dropna(subset=["tier", "label"]).reset_index(drop=True)
     df = df.merge(_load_micro(start, end), on=["trade_date", "concept_code"],
                   how="left")
+    if is_hmm():
+        # 11 档下补位置特征: Q2 那边的实验证明"位置"是主贡献, Q5c 原来只有
+        # 阶段/天数/档位/封板结构, 完全没有位置, 等于少了一半信息.
+        from .state_model import (DERIVED_FEATURES, HMM_POS_FEATURES,
+                                  _derived_features, _load_hmm_inputs)
+        df = df.merge(_load_hmm_inputs(start, end),
+                      on=["trade_date", "concept_code"], how="left")
+        df = pd.concat([df, _derived_features(df)], axis=1)
+        for c in (*HMM_POS_FEATURES, *DERIVED_FEATURES):
+            if c not in df.columns:
+                df[c] = np.nan
     return df
 
 
@@ -303,11 +330,15 @@ def _selected_model(model_version: Optional[str] = None) -> Optional[Dict[str, A
             "SELECT model_version, status, artifact_path FROM rotation_model_registry "
             "WHERE model_version = %s", (model_version,))
         return rows[0] if rows else None
+    # 11 档与六档是两个不同模型, 不能靠 created_at 谁新选中谁。
+    tag_sql = ("AND model_version LIKE 'q5c_hmm11%%'" if is_hmm()
+               else "AND model_version NOT LIKE 'q5c_hmm11%%'")
     rows = execute_query(
-        """
+        f"""
         SELECT model_version, status, artifact_path
         FROM rotation_model_registry
         WHERE model_type = %s AND status IN ('shadow', 'active')
+          {tag_sql}
         ORDER BY (status = 'active') DESC, created_at DESC
         LIMIT 1
         """, (MODEL_TYPE,))
@@ -337,6 +368,17 @@ def _build_day(trade_date: str) -> pd.DataFrame:
     micro = _load_micro(start, trade_date)
     micro = micro[micro["trade_date"] == trade_date].drop(columns=["trade_date"])
     df = df.merge(micro, on="concept_code", how="left")
+    if is_hmm():
+        # 与 build_dataset 同源: 位置特征必须一起算, 否则模型会报"缺少特征"
+        from .state_model import (DERIVED_FEATURES, HMM_POS_FEATURES,
+                                  _derived_features, _load_hmm_inputs)
+        pos = _load_hmm_inputs(start, trade_date)
+        pos = pos[pos["trade_date"] == trade_date].drop(columns=["trade_date"])
+        df = df.merge(pos, on="concept_code", how="left")
+        df = pd.concat([df, _derived_features(df)], axis=1)
+        for c in (*HMM_POS_FEATURES, *DERIVED_FEATURES):
+            if c not in df.columns:
+                df[c] = np.nan
     return df
 
 
@@ -418,7 +460,9 @@ def predict_range(start: str, end: str,
             "end": dates[-1] if dates else None, "skipped": skipped[:5]}
 
 
-PRIMARY_SIGNAL = "q5c_ml_burst_3d"
+# 两种口径训练出的是两个不同模型(Q2 分布上的投影不同、特征也不同), 值不可互换,
+# 所以 11 档单独占一个 key; 这与 Q3b/Q4b 共用一个 key 的处理不同。
+PRIMARY_SIGNAL = "q5c_hmm_ml_burst_3d" if is_hmm() else "q5c_ml_burst_3d"
 
 
 def _shadow_rows(trade_date: str, version: str) -> List[Dict[str, Any]]:

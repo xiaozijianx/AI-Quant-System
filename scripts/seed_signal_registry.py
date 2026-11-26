@@ -370,6 +370,20 @@ SIGNALS = [
       "audit": "2026-09-07~11-16 OOS: AUC 0.7812 对 v3 0.7854, Top10 36.73% 对 35.77%, Top10 重合 69.76%, rank IC 0.8875",
       "plain": "按 B1 复合状态、Q5b 档位和封板/龙虎结构学习未来 3 日爆发概率, 与页面状态同源",
       "known_issue": "依赖 B1 状态与 Q5b 档位, 缺失日不可用; 训练截止 2026-09-01, 需按月滚动重训"}),
+    # Q5c 11 档口径(2026-11-26): 同样的标签(Q5b 档位未来 3 日爆发), 但特征是 11 档阶段
+    # + 位置类特征。与 6 档版是两个不同模型, 值不可互换, 所以单独占一个 key。
+    ("q5c_hmm_ml_burst_3d", "Q5c", "ml", "future_burst", 3, "probability",
+     "validated", False, "rotation_signal_daily", "value",
+     {"signal_key": "q5c_hmm_ml_burst_3d"}, "q5c_model",
+     {"model_version": "q5c_hmm11_20261126",
+      "role": "主口径(11 档)", "direction": "同向",
+      "audit": ("2026-09-07~11-24 OOS 15,386 行: AUC 0.8849(基线 0.1072), "
+                "顶部 10% 命中 51.2%, lift 4.77; 分层单调 0.1%/0.7%/3.9%/11.0%/37.9%; "
+                "月度最低 46.2%(顶 10% 口径)"),
+      "plain": "11 档状态 + 位置(20/60/250 日相对位置、拥挤度、偏离度)+ Q5b 档位 + 封板结构, "
+               "挑出的最高 10% 里 51% 在 3 日内爆发, 全市场平均 10.7%",
+      "note": ("标签没变, 仍是 Q5b 档位未来 3 日爆发, 不引用状态名; 变的是状态特征和位置特征。"
+               "同窗口不加位置特征只有 AUC 0.7607, 位置是主要增量")}),
     # Q5c V3(2026-11-17 P3 M3): 保留为对照与回滚
     ("q5c_ml_burst_3d", "Q5c", "ml", "future_burst", 3, "probability", "shadow", False,
      "rotation_signal_daily", "value", {"signal_key": "q5c_ml_burst_3d"}, "q5c_model",
@@ -530,6 +544,7 @@ def main() -> None:
                     ("q4b_n3_ebb", "corroborate", "v1", "shadow"),
                     ("q5c_b1_burst_3d", "primary", "v1", "experimental"),
                     ("q5c_ml_burst_3d", "corroborate", "v3", "shadow"),
+                    ("q5c_hmm_ml_burst_3d", "corroborate", "v1", "shadow"),
                     ("q5c_burst_3d", "corroborate", "v1", None),
                     ("q5c_burst_3d_v2", "corroborate", "v2", None),
                     ("q4c_risk_cal_5d", "corroborate", "v1", None),
@@ -603,7 +618,20 @@ def main() -> None:
                     f"UPDATE {REGISTRY_TABLE} SET is_primary = TRUE, role = 'primary', "
                     "version = 'v1', status = 'validated' WHERE signal_key = %s",
                     (main_key,))
-            # 清掉 2026-11-26 短暂存在的重复键: q3b_hmm_start/q4b_hmm_ebb 与
+            # Q5c 主口径: 默认 B1 版(6 档); hmm11 切到用 11 档阶段+位置特征训练的模型。
+            # 两个模型不同, 值不可互换, 所以各占一个 key。
+            q5c_main = ("q5c_hmm_ml_burst_3d" if is_hmm() else "q5c_b1_burst_3d")
+            for key in ("q5c_b1_burst_3d", "q5c_hmm_ml_burst_3d"):
+                if key == q5c_main:
+                    continue
+                cur.execute(
+                    f"UPDATE {REGISTRY_TABLE} SET is_primary = FALSE, "
+                    "role = 'corroborate', status = 'shadow' "
+                    "WHERE signal_key = %s", (key,))
+            cur.execute(
+                f"UPDATE {REGISTRY_TABLE} SET is_primary = TRUE, role = 'primary', "
+                "version = 'v1', status = 'validated' WHERE signal_key = %s",
+                (q5c_main,))
             # q3b_n3_start/q4b_n3_ebb 装的是同一个数字, 已合并回去。
             cur.execute(
                 f"DELETE FROM {REGISTRY_TABLE} "
