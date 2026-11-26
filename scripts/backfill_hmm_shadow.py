@@ -28,7 +28,12 @@ if ROOT not in sys.path:
 os.environ.setdefault("ROTATION_STATE", "hmm11")
 # 这是影子工具: 长表固定写后缀表(ROTATION_SHADOW=1), 不动主口径的信号行。
 # 切换主口径之后若要留 v2 对照, 把它换成 ROTATION_STATE=state_v2 再跑即可。
-os.environ.setdefault("ROTATION_SHADOW", "1")
+# `--main`: 切主口径后回填历史窗口用——写主长表 + 主卡片列, 让该窗口的
+# Q3b/Q4b 等定宽列也变成 11 档数值(否则历史段还是 v2 数值, 新旧混在一起)。
+if "--main" in sys.argv:
+    os.environ["ROTATION_SHADOW"] = "0"
+else:
+    os.environ.setdefault("ROTATION_SHADOW", "1")
 
 from services.rotation.rotation_core import execute_query  # noqa: E402
 from services.rotation_state import q4b_calib, versions  # noqa: E402
@@ -67,11 +72,17 @@ def backfill(start: str, end: str) -> Dict[str, Any]:
 
     out: Dict[str, Any] = {"ok": True, "days": 0, "signals": 0,
                            "card": 0, "q2": 0, "start": dates[0],
-                           "end": dates[-1]}
+                           "end": dates[-1], "write_table": state_card.SIGNAL_WRITE_TABLE}
+    main_mode = not os.environ.get("ROTATION_SHADOW", "").strip().lower() in (
+        "1", "true", "yes", "on")
     for d in dates:
         t1 = time.time()
         rows = state_card.compute_day(d, priors.get(d) or {}, m1, m3)
-        out["signals"] += state_card._save_signals(rows, d)
+        if main_mode:
+            # 主口径回填: 卡片定宽列 + 主长表一起重写, 当天不留 v2 残值
+            out["signals"] += state_card.save_day(rows, d)
+        else:
+            out["signals"] += state_card._save_signals(rows, d)
         out["days"] += 1
         card = state_card.sync_hmm_card(d)
         out["card"] += int(card.get("updated") or 0)
@@ -89,6 +100,8 @@ def main() -> int:
     ap.add_argument("--start", default="2026-10-27")
     ap.add_argument("--end", default=None)
     ap.add_argument("--out", default=None, help="把结果写成 JSON(供父进程读取)")
+    ap.add_argument("--main", action="store_true",
+                    help="按主口径回填(写主长表+主卡片列); 切口径后补历史窗口用")
     args = ap.parse_args()
     end = args.end or str(execute_query(
         "SELECT MAX(trade_date) AS d FROM trade_rotation_state_hmm")[0]["d"])[:10]

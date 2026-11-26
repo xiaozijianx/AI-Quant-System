@@ -1053,8 +1053,8 @@
                                          x-text="r.next3_top_v2_label ? '佐证v2 ' + r.next3_top_v2_label + ' ' + fmtPct(r.next3_top_v2_prob, 0) : ''"></div>
                                 </td>
                                 <td x-show="marketExtraCols.ebb_10d" class="hub-num text-amber-700"
-                                    :title="'主口径 ' + (r.ebb_10d == null ? '-' : fmtPct(r.ebb_10d, 1)) + (r.ebb_10d_v2 == null ? '' : '；佐证 v2 ' + fmtPct(r.ebb_10d_v2, 1))">
-                                    <div x-text="r.ebb_10d == null ? '-' : fmtPct(r.ebb_10d, 0)"></div>
+                                    :title="'主口径 ' + (r.ebb_10d == null ? (r.ebb_10d_note || '-') : fmtPct(r.ebb_10d, 1)) + (r.ebb_10d_v2 == null ? '' : '；佐证 v2 ' + fmtPct(r.ebb_10d_v2, 1))">
+                                    <div x-text="r.ebb_10d == null ? (r.ebb_10d_note ? '无' : '-') : fmtPct(r.ebb_10d, 0)"></div>
                                     <div class="text-[9px] text-gray-400"
                                          x-text="r.ebb_10d_v2 == null ? '' : '佐证v2 ' + fmtPct(r.ebb_10d_v2, 0)"></div>
                                 </td>

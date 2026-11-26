@@ -29,6 +29,7 @@ from lib.paths import ENV_FILE
 from services.rotation.rotation_core import execute_query
 from services.rotation.table_router import state_table
 from services.rotation.chain_rebuild import rebuild
+from services.rotation_state.versions import is_hmm
 
 load_dotenv(ENV_FILE)
 
@@ -288,7 +289,8 @@ def run_steps(start: str, end: str, event_start: str,
         from services.rotation_state import hmm_state, stage_hmm, stage_stats
         from services.rotation_hub.state_card import sync_hmm_card, sync_q2_hmm
         from services.rotation_ml.state_model import predict_range
-        from services.rotation_state.versions import is_hmm
+        # is_hmm 已在模块顶部导入; 这里再导入一次会让整个函数把它当局部变量,
+        # 导致前面 423 行的 is_hmm() 抛 UnboundLocalError。
 
         def _hmm():
             gap = hmm_state.catch_up(end)
@@ -419,9 +421,15 @@ def run_steps(start: str, end: str, event_start: str,
         from services.rotation_hub.burst_quality import build_daily as build_burst_quality
         _do("burst_quality", lambda: build_burst_quality(end))
 
-    if "hmm_shadow" in steps:
-        # P5 影子并行: 主口径仍是默认六档, 这里用子进程按 hmm11 再算一遍,
+    if "hmm_shadow" in steps and is_hmm():
+        # P5 影子并行: 主口径是 B1/六档时, 用子进程按 hmm11 再算一遍,
         # 只写 *_hmm 列与 rotation_signal_daily_hmm11, 不动主口径任何值。
+        # 2026-11-26 P6 切到 hmm11 之后这一段就是重复劳动, 直接跳过。
+        out["steps"]["hmm_shadow"] = {
+            "ok": True, "skipped": True,
+            "reason": "主口径已是 hmm11, 状态卡与长表直接产出 11 档数值, 无需影子重算",
+        }
+    elif "hmm_shadow" in steps:
         def _hmm_shadow():
             import json
             import subprocess

@@ -905,14 +905,19 @@ def _build_row_answers(detail: Dict[str, Any],
     if ebb is None:
         ebb = detail.get("p_ebb_10d_v2")
         q4b_tag = "（v2）" if ebb is not None else ""
+    ebbing_now = in_role(stage, "ebb") if stage else False
     if ebb is not None:
         ans = f"3 日退潮 {_pct_text(ebb)}{q4b_tag}"
-    elif stage == "ebb":
-        ans = "已处于退潮"
+    elif ebbing_now:
+        ans = "已处在退潮链上"
+    elif stage:
+        # 11 档下"退潮"只对处在高位/中止档的概念有定义: 低位概念本来就没有高位可退,
+        # 这不是预测缺失, 页面必须说清楚, 否则整列 "--" 看着像坏了。
+        ans = "当前无高位可退潮"
     else:
         ans = "退潮预测未覆盖"
     add("Q4b", "未来退潮", ans,
-        ("not_applicable" if stage == "ebb"
+        ("not_applicable" if (ebbing_now or (stage and ebb is None))
          else ("shadow" if q4b_tag else detail.get("ebb_10d_status"))
          or ("shadow" if ebb is not None else "unavailable")), 3)
 

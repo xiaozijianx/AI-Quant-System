@@ -4,9 +4,9 @@
 系统里曾经并存三个开关: registry 的 primary、ROTATION_STATE_B1、ROTATION_STATE。
 现在收敛成一个环境变量 ROTATION_STATE, 三个取值:
 
-- state_b1  结构轴 x 趋势轴的复合标签 (12 类), **当前线上默认**;
+- state_b1  结构轴 x 趋势轴的复合标签 (12 类), 2026-11-26 之前的线上默认;
 - state_v2  六阶段人工定义 (ice/ebb/diverge/ferment/advance/climax);
-- hmm11     HMM 11 档 (位置 x 行为), 迁移目标.
+- hmm11     HMM 11 档 (位置 x 行为), **2026-11-26 P6 起的线上默认**.
 
 派生关系 (只在这一处定义, 别处一律 import, 不要再读环境变量):
 
@@ -18,8 +18,8 @@
 进程内定版, 切换需重启; 没登记过的值直接报错, 避免"改了环境变量但页面
 还是老口径"的静默回退.
 
-回滚: ROTATION_STATE=state_v2 回到六阶段, ROTATION_STATE_B1=v2 是旧开关,
-仅在没有显式设置 ROTATION_STATE 时作为兼容入口保留.
+回滚: ROTATION_STATE=state_b1 回到 B1 复合标签, ROTATION_STATE=state_v2 回到六阶段,
+ROTATION_STATE_B1=v2 是旧开关, 仅在没有显式设置 ROTATION_STATE 时作为兼容入口保留.
 """
 from __future__ import annotations
 
@@ -33,8 +33,9 @@ HMM_VERSION = "hmm11"
 # B1 复合标签 (结构轴 x 趋势轴)
 B1_VERSION = "state_b1"
 
-# 对外可选的主口径 (顺序即文档顺序, 默认取第一个)
-KNOWN_MAIN: Tuple[str, ...] = (B1_VERSION, PROD_VERSION, HMM_VERSION)
+# 对外可选的主口径 (顺序即默认优先级, 默认取第一个)
+# 2026-11-26 P6: 线上默认从 B1 复合标签切到 HMM 11 档; 回滚用 ROTATION_STATE=state_b1
+KNOWN_MAIN: Tuple[str, ...] = (HMM_VERSION, B1_VERSION, PROD_VERSION)
 
 ENV_KEY = "ROTATION_STATE"
 # 旧开关, 仅做兼容: 值为 v2/off 时等价于 ROTATION_STATE=state_v2

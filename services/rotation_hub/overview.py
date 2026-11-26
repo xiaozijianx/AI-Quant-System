@@ -492,6 +492,11 @@ def _market_table(rotation: List[Dict[str, Any]],
             ebb_10d_status_v = c.get("ebb10_status")
             burst_3d_v = f(c.get("p_burst_3d"))
             burst_3d_status_v = c.get("burst_3d_status")
+        # 11 档下"退潮"只对处在高位/中止档的概念有定义: 低位概念没有高位可退,
+        # 这一列会是空的。给出原因文案, 免得整列 "--" 被当成数据坏了。
+        ebb_10d_note_v = ""
+        if HMM_MAIN and ebb_10d_v is None:
+            ebb_10d_note_v = "当前无高位可退潮"
         out.append({
             "concept_code": code,
             "concept_name": item.get("concept_name") or s.get("entity_name"),
@@ -552,6 +557,7 @@ def _market_table(rotation: List[Dict[str, Any]],
             "ebb_10d_p5": f(c.get("p_ebb_10d")),
             "ebb_10d_v2": f(c.get("p_ebb_10d_primary")),
             "ebb_10d_status": ebb_10d_status_v,
+            "ebb_10d_note": ebb_10d_note_v,
             "ebb_20d": f(c.get("p_ebb_20d")),
             # Q4c 主口径(2026-11-13): 未来 5 日 -8% 回撤概率
             "drawdown_5d": f(c.get("p_drawdown_5d")),
@@ -1045,6 +1051,7 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
         "strong": strong,
         "ferment": ferment,
         "ebb": ebb,
+        "ebb_note": "" if ebb else ("当前无高位可退潮" if HMM_MAIN else ""),
         "risk": risk,
         "suspected_start": state_card_lists.get("suspected_start", []),
         "climax_risk": state_card_lists.get("climax_risk", []),
