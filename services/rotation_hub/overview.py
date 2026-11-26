@@ -21,6 +21,7 @@ from services.rotation_state.store import (
     get_latest_date as state_latest_date,
     load_snapshot,
 )
+from services.rotation_state.versions import MAIN as STATE_VERSION
 
 from .day_strength import attach as attach_day_strength
 from .burst_quality import attach as attach_burst_quality
@@ -625,10 +626,10 @@ def _market_regime_xsec(trade_date: str) -> Dict[str, Any]:
 def _apply_v2_stage(state_rows: List[Dict[str, Any]], trade_date: str) -> None:
     """0 阶段接线: 用 state_v2(v4) 的阶段覆盖生产表 v3 的阶段与天数."""
     rows = execute_query(
-        """
+        f"""
         SELECT entity_key, stage, stage_raw, stage_pending, stage_days
         FROM trade_rotation_state_stage_v2
-        WHERE state_version = 'state_v2' AND entity_type = 'concept'
+        WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND trade_date = %s
         """, (trade_date,))
     mapping = {str(r["entity_key"]): r for r in rows}

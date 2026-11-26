@@ -17,8 +17,9 @@ from services.rotation.rotation_core import (
     execute_query,
     get_connection,
 )
+from services.rotation_state.versions import PROD_VERSION
 
-STATE_VERSION = "state_v2"
+STATE_VERSION = PROD_VERSION
 FORMAL_START = "2026-08-03"
 BAND_LOW_Q = 0.33
 BAND_HIGH_Q = 0.67

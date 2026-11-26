@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from services.rotation.rotation_core import execute_query, get_connection  # noqa: E402
+from services.rotation_state.versions import MAIN as STATE_VERSION  # noqa: E402
 
 MODEL_VERSION = "evt_v6_bridge_v1"
 SIGNAL_TYPES = ("event_E1", "event_E4", "event_B2", "ignition")
@@ -49,10 +50,10 @@ def _trading_dates(start: str, end: str) -> List[str]:
 
 def _load_ppos(date: str) -> Dict[str, Optional[float]]:
     rows = execute_query(
-        """
+        f"""
         SELECT entity_key, evidence
         FROM trade_rotation_state_stage_v2
-        WHERE trade_date = %s AND state_version = 'state_v2'
+        WHERE trade_date = %s AND state_version = '{STATE_VERSION}'
           AND entity_type = 'concept'
         """, (date,))
     out: Dict[str, Optional[float]] = {}

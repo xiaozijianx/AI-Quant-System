@@ -283,8 +283,12 @@ def run_steps(start: str, end: str, event_start: str,
         _do("state_v2", lambda: persist_state("2026-01-26", end))
 
     if "hmm" in steps:
-        # HMM 11 档影子链路: 补缺口/日常因果推断 -> stage_v2 投影 -> 转移统计
+        # HMM 11 档: 补缺口/日常因果推断 -> stage_v2 投影 -> 转移统计 -> 状态卡影子列
+        # -> Q2 的 11 档 ML 预测(主口径列 p_next1_hmm/p_next3_hmm)
         from services.rotation_state import hmm_state, stage_hmm, stage_stats
+        from services.rotation_hub.state_card import sync_hmm_card, sync_q2_hmm
+        from services.rotation_ml.state_model import predict_range
+        from services.rotation_state.versions import is_hmm
 
         def _hmm():
             gap = hmm_state.catch_up(end)
@@ -292,7 +296,7 @@ def run_steps(start: str, end: str, event_start: str,
                 # 无缺口: 常规日更(写当日 + settle 昨日)
                 pred = hmm_state.predict_day(end)
                 if not pred.get("ok"):
-                    return {"predict": pred.get("message")}
+                    return
                 dates = pred.get("dates") or [end]
                 written = pred.get("written")
             else:
@@ -300,9 +304,26 @@ def run_steps(start: str, end: str, event_start: str,
                 written = gap.get("rows")
             stg = stage_hmm.run(dates[0], end)
             st = stage_stats.run(hmm_state.SAMPLE_START, end)
+            card = sync_hmm_card(end)
+            q2 = {"updated": 0}
+            if is_hmm():
+                # 模型推理要覆盖写到卡上的每日, 且窗口需向前多取几日供路径特征
+                m1 = predict_range(hmm_state.SAMPLE_START, end, 1)
+                m3 = predict_range(hmm_state.SAMPLE_START, end, 3)
+                if m1.get("ok") and m3.get("ok"):
+                    q2 = {"updated": 0}
+                    for d in dates:
+                        r = sync_q2_hmm(d, m1, m3)
+                        q2["updated"] += int(r.get("updated") or 0)
+                else:
+                    q2 = {"updated": 0,
+                          "message": m1.get("message") or m3.get("message")}
             return {"dates": dates, "written": written,
                     "stage": stg.get("rows"),
-                    "trans": st.get("rows_transition")}
+                    "trans": st.get("rows_transition"),
+                    "card": card.get("updated"),
+                    "q2_pred": q2.get("updated"),
+                    **({"q2_msg": q2["message"]} if q2.get("message") else {})}
 
         _do("hmm", _hmm)
 

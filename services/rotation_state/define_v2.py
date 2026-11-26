@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from services.rotation.rotation_core import concept_index_table, execute_query
+from services.rotation_state.versions import PROD_VERSION
 from services.rotation.table_router import rotation_table, state_table
 
 STAGES = ("ice", "ebb", "climax", "advance", "ferment", "diverge", "unknown")
@@ -239,7 +240,7 @@ EVIDENCE_COLS = ("v5", "v5_s", "accel", "accel_s", "breadth_up_ratio",
                  "crowd", "ppos", "lu", "lu_avg5")
 
 
-def persist_state(start: str, end: str, version: str = "state_v2",
+def persist_state(start: str, end: str, version: str = None,
                   table: str = "trade_rotation_state_stage_v2") -> Dict[str, Any]:
     """把 state_v2 全量结果写入并行表; 不改动生产表 v3."""
     from pathlib import Path
@@ -251,6 +252,7 @@ def persist_state(start: str, end: str, version: str = "state_v2",
     df = _features(_load(start, end))
     if df.empty:
         return {"ok": False, "message": "区间无状态数据"}
+    version = version or PROD_VERSION
     label = _stage_series(df)
     df = df.merge(
         label[["trade_date", "concept_code", "stage_raw",

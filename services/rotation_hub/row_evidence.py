@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from services.rotation.rotation_core import execute_query, get_connection  # noqa: E402
+from services.rotation_state.versions import MAIN as STATE_VERSION  # noqa: E402
 
 SIGNAL_KEYS = ("q1_structure_conflict", "q4a_micro_fragility",
                "q6_event_quality", "q3b_evidence_3d", "q5c_struct_3d")
@@ -97,9 +98,9 @@ def _ensure_registry_once() -> None:
 
 def _stages(date: str) -> Dict[str, str]:
     rows = execute_query(
-        """
+        f"""
         SELECT entity_key, stage FROM trade_rotation_state_stage_v2
-        WHERE trade_date = %s AND state_version = 'state_v2'
+        WHERE trade_date = %s AND state_version = '{STATE_VERSION}'
           AND entity_type = 'concept'
         """, (date,))
     return {str(r["entity_key"]): str(r["stage"] or "") for r in rows}

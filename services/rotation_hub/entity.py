@@ -14,6 +14,7 @@ from services.rotation.rotation_store import CONCEPT_STORE
 from services.rotation.table_router import rotation_table, state_table
 from services.rotation_state.model import STAGE_LABELS
 from services.rotation_state.store import get_detail, load_entity_history
+from services.rotation_state.versions import MAIN as STATE_VERSION
 
 from .contract import (
     Q_RISK_DRAWDOWN, Q_RISK_EBB, Q_START_NEXT3, Q_START_NOW,
@@ -237,9 +238,9 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
 
     # 0 阶段接线: 详情阶段以 state_v2(v4) 为准, 结构列已按 E(t) 覆盖
     v2_rows = execute_query(
-        """
+        f"""
         SELECT stage, stage_days FROM trade_rotation_state_stage_v2
-        WHERE state_version = 'state_v2' AND entity_type = 'concept'
+        WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND entity_key = %s AND trade_date = %s
         """, (entity_key, actual_date))
     if v2_rows:
@@ -480,9 +481,9 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                 detail.get("state_b1"))
     else:
         prev_rows = execute_query(
-            """
+            f"""
             SELECT stage FROM trade_rotation_state_stage_v2
-            WHERE state_version = 'state_v2' AND entity_key = %s
+            WHERE state_version = '{STATE_VERSION}' AND entity_key = %s
               AND entity_type = 'concept' AND trade_date < %s
             ORDER BY trade_date DESC LIMIT 1
             """, (entity_key, actual_date))
