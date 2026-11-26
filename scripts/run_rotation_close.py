@@ -419,6 +419,24 @@ def run_steps(start: str, end: str, event_start: str,
         from services.rotation_hub.burst_quality import build_daily as build_burst_quality
         _do("burst_quality", lambda: build_burst_quality(end))
 
+        if "hmm_shadow" in steps:
+            # P5 影子并行: 主口径仍是默认六档, 这里用子进程按 hmm11 再算一遍,
+            # 只写 *_hmm 列与 rotation_signal_daily_hmm11, 不动主口径任何值。
+            def _hmm_shadow():
+                import subprocess
+                env = dict(os.environ, ROTATION_STATE="hmm11")
+                proc = subprocess.run(
+                    [sys.executable,
+                     os.path.join(str(ROOT), "scripts", "backfill_hmm_shadow.py"),
+                     "--start", end, "--end", end],
+                    cwd=str(ROOT), env=env, capture_output=True, text=True)
+                ok = proc.returncode == 0
+                tail = (proc.stdout or proc.stderr or "").strip().splitlines()
+                return {"ok": ok, "returncode": proc.returncode,
+                        "tail": tail[-1] if tail else "",
+                        "stdout_tail": tail[-3:]}
+            _do("hmm_shadow", _hmm_shadow)
+
     if "q5c_shadow" in steps:
         # P3 M3: Q5c 影子模型, 只写 shadow 信号, 不进主口径
         from services.rotation_ml.q5c_model import predict_day as predict_q5c

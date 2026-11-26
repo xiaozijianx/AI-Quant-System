@@ -50,6 +50,10 @@ from .structure import load_panel as load_structure_panel
 
 OUT_TABLE = "rotation_state_card_daily"
 SIGNAL_TABLE = "rotation_signal_daily"
+# 读取端一律读主表(其他模块写的 q5b/q0 等仍要从这里取);
+# 写入端在影子口径下另开一张同名后缀表, 避免与主口径同键互相覆盖。
+SIGNAL_WRITE_TABLE = (SIGNAL_TABLE if STATE_VERSION == "state_v2"
+                      else f"{SIGNAL_TABLE}_{STATE_VERSION}")
 # 6 个定宽历史列（p_next1_*/p_next3_*）的档名。
 # 11 档口径下这两个字段组由 state_roles.project_to_six 投影填充，只作向后兼容；
 # 决策与页面一律读 p_next1_hmm / p_next3_hmm 的 jsonb。
@@ -2109,9 +2113,19 @@ def save_day(rows: List[Dict[str, Any]], date: str) -> int:
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(f"DELETE FROM {OUT_TABLE} WHERE trade_date = %s", (date,))
+            # 不再整日 DELETE+INSERT: 那样会把同表里 *_hmm 影子列一起抹掉,
+            # 而影子列由 sync_hmm_card/sync_q2_hmm 在另一个步骤写入。
+            # 改为按主键 upsert + 清掉当日已不在批内的旧代码。
+            codes = [r["concept_code"] for r in rows]
+            cur.execute(
+                f"DELETE FROM {OUT_TABLE} WHERE trade_date = %s "
+                "AND NOT (concept_code = ANY(%s))", (date, codes))
+            updatable = [f for f in fields
+                         if f not in ("trade_date", "concept_code")]
+            set_clause = ", ".join(f"{f} = EXCLUDED.{f}" for f in updatable)
             execute_values(cur, f"""
                 INSERT INTO {OUT_TABLE} ({', '.join(fields)}) VALUES %s
+                ON CONFLICT (trade_date, concept_code) DO UPDATE SET {set_clause}
             """, values, page_size=500,
                 template="(" + ", ".join(["%s"] * len(fields)) + ")")
         conn.commit()
@@ -2444,7 +2458,18 @@ def sync_b1_card(date: str) -> Dict[str, Any]:
 
 
 def _save_signals(rows: List[Dict[str, Any]], date: str) -> int:
-    """把长表信号写入 rotation_signal_daily, 按日覆盖."""
+    """把长表信号写入 SIGNAL_WRITE_TABLE, 按日覆盖."""
+    if SIGNAL_WRITE_TABLE != SIGNAL_TABLE:
+        # 影子口径独立落表: 同键不与主口径互相覆盖, 主表读取方零改动
+        conn0 = get_connection()
+        try:
+            with conn0.cursor() as cur0:
+                cur0.execute(
+                    f"CREATE TABLE IF NOT EXISTS {SIGNAL_WRITE_TABLE} "
+                    f"(LIKE {SIGNAL_TABLE} INCLUDING ALL)")
+            conn0.commit()
+        finally:
+            conn0.close()
     items = []
     for r in rows:
         for s in (r.get("_signals") or []):
@@ -2466,10 +2491,10 @@ def _save_signals(rows: List[Dict[str, Any]], date: str) -> int:
     try:
         with conn.cursor() as cur:
             cur.execute(
-                f"DELETE FROM {SIGNAL_TABLE} WHERE trade_date = %s "
+                f"DELETE FROM {SIGNAL_WRITE_TABLE} WHERE trade_date = %s "
                 "AND signal_key = ANY(%s)", (date, keys))
             execute_values(cur, f"""
-                INSERT INTO {SIGNAL_TABLE}
+                INSERT INTO {SIGNAL_WRITE_TABLE}
                 (trade_date, entity_type, entity_code, signal_key, value,
                  value_text, status, as_of, evidence) VALUES %s
             """, items, page_size=1000)
