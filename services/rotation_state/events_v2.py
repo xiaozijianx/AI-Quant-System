@@ -128,19 +128,106 @@ EVENT_TARGET = {
     "B3": ("ebb",), "B2": ("ebb",), "E3": ("diverge",),
 }
 
+# ---------------------------------------------------------------------------
+# evt_v7: 11 档状态集下的事件契约(2026-11-26 定稿)
+#
+# 触发条件一个都没动 —— 9 个 mask 只用 ppos/v5_s/breadth/heat/turn/crowd/dd,
+# 本来就不引用状态名。变的只有"事件承诺指向哪个状态":
+#   靶子只在"两个样本外切分同号且 OOS 增量 ≥ +8pp"的迁移上保留
+#   (见替换计划 P2-0), 其余降为观察或不定靶。
+# ---------------------------------------------------------------------------
+EVT_V6 = "evt_v6"
+EVT_V7 = "evt_v7"
+HMM_STATE_VERSION = "hmm11"
 
-def evaluate_events(start: str, end: str,
-                    horizon: int = 5) -> Dict[str, Any]:
+# 角色(决定验收口径, 不影响触发): 11 档下 E1/B0/B1b 降观察
+EVENT_ROLE_V7 = {
+    "E2": "warn", "E4": "warn", "B1a": "warn",
+    "B3": "confirm",
+    "E1": "observe", "B0": "observe", "B1b": "observe",
+    "E3": "observe", "B2": "observe",
+}
+# 预警口径: 迁入该档前 0-3 日内出现这些事件
+TARGET_EVENTS_V7 = {
+    "mid_diverge": ("E4", "B3"),
+    "mid_limit": ("B1a", "B3"),
+    "high_stall": ("E2",),
+    "high_flat": ("E2",),
+    "high_spike": ("E2",),
+}
+# 确认口径: 事件当日状态应已在该集合内
+CONFIRM_TARGET_V7 = {"B3": ("mid_diverge", "mid_limit")}
+# 增量口径(单事件对比目标集合)
+EVENT_TARGET_V7 = {
+    "E2": ("high_stall", "high_flat", "high_spike"),
+    "E4": ("mid_diverge",),
+    "B1a": ("mid_limit",),
+    "B3": ("mid_diverge", "mid_limit"),
+    "B1b": ("high_flat", "advance"),
+    "E1": (), "B0": (), "E3": (), "B2": (),
+}
+
+
+def contract(version: str = EVT_V6) -> Dict[str, Any]:
+    """取某个事件版本的口径(角色/预警靶子/确认靶子/增量靶子)."""
+    if version == EVT_V7:
+        role = EVENT_ROLE_V7
+        return {
+            "version": EVT_V7,
+            "role": role,
+            "target_events": TARGET_EVENTS_V7,
+            "confirm_target": CONFIRM_TARGET_V7,
+            "event_target": EVENT_TARGET_V7,
+            "observe": tuple(k for k, v in role.items() if v == "observe"),
+            "warn": tuple(k for k, v in role.items() if v == "warn"),
+            "lead_days": LEAD_DAYS,
+        }
+    return {
+        "version": EVT_V6,
+        "role": EVENT_ROLE,
+        "target_events": TARGET_EVENTS,
+        "confirm_target": CONFIRM_TARGET,
+        "event_target": EVENT_TARGET,
+        "observe": OBSERVE_EVENTS,
+        "warn": tuple(k for k, v in EVENT_ROLE.items() if v == "warn"),
+        "lead_days": LEAD_DAYS,
+    }
+
+
+def _state_map(start: str, end: str, version: str) -> Dict[Tuple[str, str], str]:
+    """取"当下状态"映射: v6 用规则六档, v7 用 11 档落表结果."""
+    if version != EVT_V7:
+        return {}
+    from services.rotation.rotation_core import execute_query
+    rows = execute_query(
+        """
+        SELECT trade_date::text AS d, entity_key, stage
+        FROM trade_rotation_state_stage_v2
+        WHERE state_version = %s AND entity_type = 'concept'
+          AND trade_date BETWEEN %s AND %s
+        """, (HMM_STATE_VERSION, start, end))
+    return {(str(r["entity_key"]), str(r["d"])[:10]): r["stage"] for r in rows}
+
+
+def evaluate_events(start: str, end: str, horizon: int = 5,
+                    version: str = EVT_V6) -> Dict[str, Any]:
     """事件质量验收: 事件组 vs 同日同状态无事件组.
 
     对比后续收益与目标状态迁移率, 差值体现事件的增量信息。
+    `version=evt_v7` 时"同日同状态"的分组状态换成 11 档, 靶子也用 v7 契约。
     """
     df = _features(_load(start, end))
     if df.empty:
         return {"ok": False, "message": "区间无状态数据"}
-    label = _stage_series(df)
-    df = df.merge(label[["trade_date", "concept_code", "stage_v2"]],
-                  on=["trade_date", "concept_code"], how="left")
+    if version == EVT_V7:
+        smap = _state_map(start, end, version)
+        # 复用 stage_v2 列名承载"当下状态", 下方分组逻辑无需分叉
+        df["stage_v2"] = [smap.get((str(r.concept_code), str(r.trade_date)[:10]))
+                          for r in df.itertuples()]
+    else:
+        label = _stage_series(df)
+        df = df.merge(label[["trade_date", "concept_code", "stage_v2"]],
+                      on=["trade_date", "concept_code"], how="left")
     df = df.sort_values(["concept_code", "trade_date"]).reset_index(drop=True)
     g = df.groupby("concept_code", sort=False)
     df["fwd"] = g["close_idx"].transform(
@@ -162,7 +249,7 @@ def evaluate_events(start: str, end: str,
 
     days = int(df["trade_date"].nunique())
     out: Dict[str, Any] = {}
-    for etype, targets in EVENT_TARGET.items():
+    for etype, targets in contract(version)["event_target"].items():
         mask = df["evset"].apply(lambda s: etype in s)
         grp = df[mask]
         if grp.empty:
@@ -205,9 +292,16 @@ def persist_events(start: str, end: str, version: str = "evt_v6",
     df = _features(_load(start, end))
     if df.empty:
         return {"ok": False, "message": "区间无状态数据"}
-    label = _stage_series(df)
-    df = df.merge(label[["trade_date", "concept_code", "stage_v2"]],
-                  on=["trade_date", "concept_code"], how="left")
+    if version == EVT_V7:
+        # evt_v7 的"触发时状态"记 11 档, 供事后核对事件落在哪个档上
+        smap = _state_map(start, end, version)
+        df["stage_v2"] = [smap.get((str(r.concept_code), str(r.trade_date)[:10]))
+                          for r in df.itertuples()]
+    else:
+        label = _stage_series(df)
+        df = df.merge(label[["trade_date", "concept_code", "stage_v2"]],
+                      on=["trade_date", "concept_code"], how="left")
+    contract_ = contract(version)
     row_map = {(r.concept_code, r.trade_date): r for r in df.itertuples()}
     names = execute_query(
         f"""
@@ -224,7 +318,7 @@ def persist_events(start: str, end: str, version: str = "evt_v6",
         r = row_map.get((code, d))
         if r is None:
             continue
-        fam = ("observe" if t in OBSERVE_EVENTS
+        fam = ("observe" if t in contract_["observe"]
                else ("start" if t.startswith("E") else "ebb"))
         trig = {}
         for col in ("v5_s", "breadth_up_ratio", "heat_v2",
@@ -263,15 +357,27 @@ def persist_events(start: str, end: str, version: str = "evt_v6",
             "rows": len(params), "counts": ev["counts"]}
 
 
-def validate_events(start: str, end: str) -> Dict[str, Any]:
-    """联合验收: 状态迁移的事件覆盖率与领先天数."""
+def validate_events(start: str, end: str,
+                    version: str = EVT_V6) -> Dict[str, Any]:
+    """联合验收: 状态迁移的事件覆盖率与领先天数.
+
+    `version=evt_v7` 时按 11 档迁移点与 v7 契约的靶子计算。
+    """
     df = _features(_load(start, end))
     if df.empty:
         return {"ok": False, "message": "区间无状态数据"}
     df = df.sort_values(["concept_code", "trade_date"]).reset_index(drop=True)
-    label = _stage_series(df)
-    df = df.merge(label[["trade_date", "concept_code", "stage_v2"]],
-                  on=["trade_date", "concept_code"], how="left")
+    if version == EVT_V7:
+        smap = _state_map(start, end, version)
+        df["stage_v2"] = [smap.get((str(r.concept_code), str(r.trade_date)[:10]))
+                          for r in df.itertuples()]
+    else:
+        label = _stage_series(df)
+        df = df.merge(label[["trade_date", "concept_code", "stage_v2"]],
+                      on=["trade_date", "concept_code"], how="left")
+    contract_ = contract(version)
+    targets_ev = contract_["target_events"]
+    observe = contract_["observe"]
     dates = sorted(df["trade_date"].unique())
     pos = {d: i for i, d in enumerate(dates)}
     ev = build_events(start, end)
@@ -286,9 +392,9 @@ def validate_events(start: str, end: str) -> Dict[str, Any]:
         days = gg["trade_date"].tolist()
         for i in range(1, len(stages)):
             prev, cur = stages[i - 1], stages[i]
-            if prev == cur or cur not in TARGET_EVENTS:
+            if prev == cur or cur not in targets_ev:
                 continue
-            allowed = TARGET_EVENTS[cur]
+            allowed = targets_ev[cur]
             hit = warn_hit = None
             for d, t in by_code.get(str(code), []):
                 if t not in allowed:
@@ -297,7 +403,7 @@ def validate_events(start: str, end: str) -> Dict[str, Any]:
                 if 0 <= gap <= LEAD_DAYS:
                     if hit is None:
                         hit = gap
-                    if t not in OBSERVE_EVENTS:
+                    if t not in observe:
                         warn_hit = gap
             row = stats.setdefault(cur, {"moves": 0, "covered": 0,
                                          "warn_covered": 0,

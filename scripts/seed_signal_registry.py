@@ -381,6 +381,22 @@ SIGNALS = [
     ("q6_event_evt_v5", "Q6", "event", "event_label", 0, "enum", "shadow", False,
      "rotation_event_label", "event_type", {"event_version": "evt_v5"}, "M5",
      {"note": "旧版事件, 保留对照"}),
+    ("q6_event_evt_v7", "Q6", "event", "event_label", 0, "enum", "shadow", False,
+     "rotation_event_label", "event_type", {"event_version": "evt_v7"}, "hmm11",
+     {"note": "11 档事件契约: 触发条件与 evt_v6 完全相同(9 个 mask 不引用状态名), "
+              "只有「事件承诺指向哪个档」变了",
+      "contract": {"warn": ["E2", "E4", "B1a"], "confirm": ["B3"],
+                   "observe": ["E1", "B0", "B1b", "E3", "B2"],
+                   "targets": {"mid_diverge": ["E4", "B3"], "mid_limit": ["B1a", "B3"],
+                               "high_stall": ["E2"], "high_flat": ["E2"],
+                               "high_spike": ["E2"]}},
+      "audit": "样本外两切分(IS→OOS)增量: E4 +12.1/+14.2pp, B1a +11.7/+11.1pp, "
+               "B3 +17.4/+18.6pp(须成对), E2 +11.8/+14.1pp(唯一用高块); "
+               "B1b +5.3/+9.3pp 未达预警线降观察; E1 r=0.01、B0 方向反转, 不定靶",
+      "verdict": "warn E2/E4/B1a; confirm B3; observe E1/B0/B1b/E3/B2",
+      "known_issue": "靶子集合是从样本外挑出来的, 存在选择性偏差; 上线后需按季度重跑 "
+                     "eval 复核, 不允许再回全窗口重新挑靶"}
+     ),
 
     # Q7/Q8 判断层: 由事实层与预测层派生, 可信度取依赖项最差档。
     # Q7 主口径 2026-11-15 改为事件门控(E1/T1T2): 机会稀疏输出, 无事件日无机会;
@@ -541,6 +557,20 @@ def main() -> None:
                 cur.execute(
                     f"UPDATE {REGISTRY_TABLE} SET role = 'corroborate', "
                     "status = %s WHERE signal_key = %s", (status, key))
+            # Q6 主口径: 默认 evt_v6(六档事件); ROTATION_STATE=hmm11 时切到
+            # evt_v7(11 档事件契约, 触发不变, 靶子按样本外验证重定)。
+            q6_main_key = "q6_event_evt_v7" if is_hmm() else "q6_event_evt_v6"
+            for key in ("q6_event_evt_v6", "q6_event_evt_v7"):
+                if key == q6_main_key:
+                    continue
+                cur.execute(
+                    f"UPDATE {REGISTRY_TABLE} SET is_primary = FALSE, "
+                    "role = 'corroborate', status = 'shadow' "
+                    "WHERE signal_key = %s", (key,))
+            cur.execute(
+                f"UPDATE {REGISTRY_TABLE} SET is_primary = TRUE, role = 'primary', "
+                "version = 'v1', status = 'validated' WHERE signal_key = %s",
+                (q6_main_key,))
             cur.execute(f"SELECT COUNT(*) AS n, "
                         f"COUNT(*) FILTER (WHERE is_primary) AS p "
                         f"FROM {REGISTRY_TABLE}")

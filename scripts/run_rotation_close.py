@@ -334,8 +334,16 @@ def run_steps(start: str, end: str, event_start: str,
 
     if "events" in steps:
         # 生产事件口径为 evt_v6 (与 15:10 调度一致); evt_v5 仅保留给旧评估/训练
-        from services.rotation_state.events_v2 import persist_events
-        _do("events", lambda: persist_events("2026-01-26", end))
+        from services.rotation_state.events_v2 import (
+            EVT_V7, persist_events)
+
+        def _events():
+            out = {"v6": persist_events("2026-01-26", end)}
+            # 11 档契约的同一批触发, 单独打一个版本号; 两者并存, 互不覆盖
+            out["v7"] = persist_events("2025-01-13", end, version=EVT_V7)
+            return {"v6": out["v6"].get("rows"), "v7": out["v7"].get("rows")}
+
+        _do("events", _events)
 
     if "ignition" in steps:
         from services.rotation_hub.ignition import build_ignition_observation
