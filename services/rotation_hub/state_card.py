@@ -33,6 +33,7 @@ from services.rotation_eval.drawdown_prior import (
     lookup as dd_lookup,
 )
 from services.rotation_state.model import STAGE_LABELS
+from services.rotation_state.state_roles import in_role, prob_sum, project_to_six
 from services.rotation_state.stage_hmm import STAGE_KEYS as HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as HMM_LABELS
 from services.rotation_state.versions import HMM_VERSION, MAIN as STATE_VERSION
@@ -47,6 +48,9 @@ from .structure import load_panel as load_structure_panel
 
 OUT_TABLE = "rotation_state_card_daily"
 SIGNAL_TABLE = "rotation_signal_daily"
+# 6 个定宽历史列（p_next1_*/p_next3_*）的档名。
+# 11 档口径下这两个字段组由 state_roles.project_to_six 投影填充，只作向后兼容；
+# 决策与页面一律读 p_next1_hmm / p_next3_hmm 的 jsonb。
 STAGES = ("advance", "climax", "diverge", "ebb", "ferment", "ice")
 P5_VERSIONS = ("ebb_v20261105_v3_10", "ebb_v20261105_v3_20")
 
@@ -120,6 +124,17 @@ def b1_main_enabled() -> bool:
     return _b1_main_enabled()
 
 
+HMM_MAIN = STATE_VERSION == HMM_VERSION
+
+
+def _label(stage: Any) -> Any:
+    """档名 -> 中文标签; 主口径为 11 档时查 11 档表, 否则查 6 档表."""
+    if not stage:
+        return stage
+    table = HMM_LABELS if HMM_MAIN else STAGE_LABELS
+    return table.get(str(stage), stage)
+
+
 def ensure_table() -> None:
     base = Path(__file__).resolve().parent.parent.parent / "scripts" / "sql"
     sql = (base / "rotation_state_card_schema.sql").read_text(encoding="utf-8")
@@ -129,9 +144,36 @@ def ensure_table() -> None:
         with conn.cursor() as cur:
             cur.execute(sql)
             cur.execute(sig_sql)
+            # 建表语句是 CREATE TABLE IF NOT EXISTS, 存量库要靠显式补列。
+            # 全部用 IF NOT EXISTS, 重复执行无副作用。
+            for ddl in CARD_ADD_COLUMNS:
+                cur.execute(ddl)
         conn.commit()
     finally:
         conn.close()
+
+
+#: 状态卡增量列（11 档 / 主口径切换用）。ADD COLUMN IF NOT EXISTS 是幂等的。
+CARD_ADD_COLUMNS = (
+    "ALTER TABLE rotation_state_card_daily "
+    "ADD COLUMN IF NOT EXISTS current_stage_six varchar(16)",
+    "ALTER TABLE rotation_state_card_daily "
+    "ADD COLUMN IF NOT EXISTS current_state_hmm varchar(16)",
+    "ALTER TABLE rotation_state_card_daily "
+    "ADD COLUMN IF NOT EXISTS state_prob_hmm numeric(6,4)",
+    "ALTER TABLE rotation_state_card_daily "
+    "ADD COLUMN IF NOT EXISTS state_days_hmm integer",
+    "ALTER TABLE rotation_state_card_daily "
+    "ADD COLUMN IF NOT EXISTS p_next1_hmm jsonb",
+    "ALTER TABLE rotation_state_card_daily "
+    "ADD COLUMN IF NOT EXISTS p_next3_hmm jsonb",
+    "ALTER TABLE rotation_state_card_daily "
+    "ADD COLUMN IF NOT EXISTS p_next1_hmm_prior jsonb",
+    "ALTER TABLE rotation_state_card_daily "
+    "ADD COLUMN IF NOT EXISTS p_next3_hmm_prior jsonb",
+    "ALTER TABLE rotation_state_card_daily "
+    "ADD COLUMN IF NOT EXISTS hmm_status varchar(16)",
+)
 
 
 def _bucket(stage_days: Optional[float]) -> str:
@@ -166,7 +208,8 @@ def build_prior(start: str, end: str) -> Dict[str, Any]:
     df["next3"] = g["stage"].shift(-3)
     # Q4b 退潮 10 日先验: 未来 1-10 日内是否出现过 ebb。
     # 用阶段序列口径, 与 S3 的"20 日回撤"先验不是同一 target, 不能互相替代。
-    df["next_ebb"] = (g["stage"].shift(-1) == "ebb").astype(float)
+    df["next_ebb"] = (g["stage"].shift(-1).map(
+        lambda s: 1.0 if in_role(s, "ebb") else 0.0)).astype(float)
     df["ebb_next10"] = (df.groupby("concept_code", sort=False)["next_ebb"]
                         .transform(lambda s: s.rolling(10, min_periods=1).sum()) > 0)
 
@@ -233,7 +276,8 @@ def build_prior_series(start: str, end: str) -> Dict[str, Dict[str, Any]]:
     df["next1"] = g["stage"].shift(-1)
     df["next3"] = g["stage"].shift(-3)
     # 退潮 10 日先验: 未来 1-10 日内是否出现 ebb, 供逐日回填的 q4b 先验格
-    df["next_ebb"] = (g["stage"].shift(-1) == "ebb").astype(float)
+    df["next_ebb"] = (g["stage"].shift(-1).map(
+        lambda s: 1.0 if in_role(s, "ebb") else 0.0)).astype(float)
     df["ebb_next10"] = (df.groupby("concept_code", sort=False)["next_ebb"]
                         .transform(lambda s: s.rolling(10, min_periods=1).sum()) > 0)
     dates = sorted(df["trade_date"].unique())
@@ -736,6 +780,8 @@ def _load_parts(date: str) -> Dict[str, Any]:
         SELECT s.entity_key AS concept_code, s.entity_name,
                COALESCE(v.stage, s.stage) AS stage,
                COALESCE(v.stage_days, s.stage_days) AS stage_days,
+               -- 主口径切到 11 档时, 六档生命周期值单独留一列供对照/回滚
+               s.stage AS stage_six, s.stage_days AS stage_days_six,
                s.confidence, s.breadth_coverage, s.sentiment_score, s.crowding_pct,
                s.limit_up_count, s.new_first_board, s.lianban_count, s.highest_board,
                s.breadth_up_ratio, s.turnover_pct, s.inputs, s.data_quality,
@@ -806,8 +852,9 @@ def _load_parts(date: str) -> Dict[str, Any]:
 
 def _climax(prior3: Dict[str, float], stage: str, heat: float,
             crowd: float, break_pct: float) -> Tuple[float, str]:
-    p = float(prior3.get("climax", 0))
-    if stage in ("advance", "climax"):
+    # 11 档里"高潮"是多档集合（climax + 高位冲高），按角色求和
+    p = prob_sum(prior3, "climax")
+    if in_role(stage, "hot"):
         p += 0.10
     if heat >= 0.75:
         p += 0.08
@@ -865,6 +912,8 @@ def compute_day(date: str, prior: Dict[str, Any],
     if state.empty:
         return []
     state["concept_code"] = state["concept_code"].astype(str)
+    # 阶段列已由 _load_parts 的 COALESCE 取到主口径(11 档时是 hmm11);
+    # 六档生命周期值在 stage_six 列, 默认口径下与 stage 相同。
     scores = pd.DataFrame.from_records(parts["scores"])
     if not scores.empty:
         scores["concept_code"] = scores["concept_code"].astype(str)
@@ -981,7 +1030,7 @@ def compute_day(date: str, prior: Dict[str, Any],
         st_c = str(r.stage)
         d_c = None if pd.isna(r.stage_days) else int(r.stage_days)
         p3_c = probs3.get(code_c) or _prior(prior, st_c, d_c, 3)
-        q5c_climax[code_c] = float(p3_c.get("climax", 0))
+        q5c_climax[code_c] = prob_sum(p3_c, "climax")
     q5c_climax_rank = (pd.Series(q5c_climax).rank(pct=True).to_dict()
                        if q5c_climax else {})
     # P2 结构证据: V2 校准输入; 只对 advance/diverge 生效
@@ -1009,6 +1058,9 @@ def compute_day(date: str, prior: Dict[str, Any],
 
         p1 = probs1.get(code) or _prior(prior, stage, days, 1)
         p3 = probs3.get(code) or _prior(prior, stage, days, 3)
+        # 定宽历史列投影：6 档下是恒等；11 档下按划分合并，避免 KeyError / 静默 0
+        p1_six = project_to_six(p1)
+        p3_six = project_to_six(p3)
         next1_status = ("validated" if (model1 or {}).get("gate")
                         else "experimental") if code in probs1 else "heuristic"
         next3_status = ("validated" if (model3 or {}).get("gate")
@@ -1076,19 +1128,18 @@ def compute_day(date: str, prior: Dict[str, Any],
         # (1.6%->2.7% 至 34.0%->27.4%), 最高 20% 启动率 27.4%(基线 13.4%),
         # 前后段稳定; 单独二分类反而更差(最高 20% 20.9%, 前两档高估), 故不另训模型。
         # 已在发酵/推进/高潮的概念不算新启动, 避免把状态粘性误判为启动。
-        if stage in ("ferment", "advance", "climax"):
+        if in_role(stage, "started"):
             n3_start = 0.0
             n3_start_status = "unavailable"
         else:
-            n3_start = round(float(p3.get("ferment", 0) + p3.get("advance", 0)), 4)
+            n3_start = round(prob_sum(p3, "start"), 4)
             n3_start_status = "validated" if code in probs3 else "heuristic"
         # 纯历史先验(不含 n3 实时预测), 作佐证对照
         prior_pure = _prior(prior, stage, days, 3)
-        if stage in ("ferment", "advance", "climax"):
+        if in_role(stage, "started"):
             prior_start = 0.0
         else:
-            prior_start = round(float(prior_pure.get("ferment", 0)
-                                      + prior_pure.get("advance", 0)), 4)
+            prior_start = round(prob_sum(prior_pure, "start"), 4)
         # 旧实现 max 合成值, 仅供对照, 不参与页面排序
         p_next3 = round(max(ml_p, ferment_sig, n3_start), 4)
         # 主口径 = n3 导出; 旧 ML 5 日(收益标签)降为佐证
@@ -1098,7 +1149,7 @@ def compute_day(date: str, prior: Dict[str, Any],
         if e1_hit:
             start_state = "confirmed"
         elif tier in ("T1", "T2") \
-                or (n3_start >= 0.20 and stage not in ("ferment", "advance", "climax")) \
+                or (n3_start >= 0.20 and not in_role(stage, "started")) \
                 or p_now >= 0.30:
             start_state = "suspected"
         else:
@@ -1148,17 +1199,17 @@ def compute_day(date: str, prior: Dict[str, Any],
         # 退潮 13.0%, 最低 20% 0.8%, 区分 12.2pp(2.7 倍); 阶段x风险条件先验 9.1pp;
         # 10 日先验在 advance 上方向相反(高先验组退潮率反而低 11.7pp)。
         # 事件实测: B1a 之后 3 日退潮 25.7%, B3 仅 5.0%(确认类, 不作预警)。
-        if stage == "ebb":
+        if in_role(stage, "ebb"):
             n3_ebb = 0.0
             n3_ebb_status = "unavailable"
         else:
-            n3_ebb = round(float(p3.get("ebb", 0)), 4)
+            n3_ebb = round(prob_sum(p3, "ebb"), 4)
             n3_ebb_status = "validated" if code in probs3 else "heuristic"
-        prior_ebb3 = (0.0 if stage == "ebb" else
-                      round(float(_prior(prior, stage, days, 3).get("ebb", 0)), 4))
+        prior_ebb3 = (0.0 if in_role(stage, "ebb") else
+                      round(prob_sum(_prior(prior, stage, days, 3), "ebb"), 4))
         # 历史 10 日先验保留为对照(仅登记, 不进主口径)
         p_ebb10_prior = _ebb_prior(prior, stage, days)
-        if stage == "ebb":
+        if in_role(stage, "ebb"):
             p_ebb10_primary = None
             ebb10_status = "unavailable"
         else:
@@ -1769,9 +1820,11 @@ def compute_day(date: str, prior: Dict[str, Any],
             "trade_date": date, "concept_code": code,
             "concept_name": str(r.entity_name or code),
             "current_stage": stage, "stage_days": days,
+            "current_stage_six": (getattr(r, "stage_six", None)
+                                  if HMM_MAIN else stage),
             "stage_confidence": conf, "data_quality": Json(_json(r.data_quality)),
-            **{f"p_next1_{s}": p1[s] for s in STAGES},
-            **{f"p_next3_{s}": p3[s] for s in STAGES},
+            **{f"p_next1_{s}": p1_six[s] for s in STAGES},
+            **{f"p_next3_{s}": p3_six[s] for s in STAGES},
             "state_status": state_status,
             "next1_status": next1_status, "next3_status": next3_status,
             "p_start_now": p_now, "p_start_next3": p_next3,
@@ -1927,7 +1980,8 @@ def save_day(rows: List[Dict[str, Any]], date: str) -> int:
         return 0
     ensure_table()
     fields = ["trade_date", "concept_code", "concept_name", "current_stage",
-              "stage_days", "stage_confidence", "data_quality"]
+              "current_stage_six", "stage_days", "stage_confidence",
+              "data_quality"]
     fields += [f"p_next1_{s}" for s in STAGES] + [f"p_next3_{s}" for s in STAGES]
     fields += ["state_status", "next1_status", "next3_status",
                "p_start_now", "p_start_next3",
@@ -2391,11 +2445,8 @@ def load_overview_lists(date: str, limit: int = 8) -> Dict[str, Any]:
         out = []
         for r in rows:
             b1_struct = r.get("structure") if b1_main else r.get("current_stage")
-            b1_label = (STAGE_LABELS.get(str(r.get("current_state_b1")),
-                                         r.get("current_state_b1"))
-                        if b1_main else
-                        STAGE_LABELS.get(str(r.get("current_stage")),
-                                         r.get("current_stage")))
+            b1_label = (_label(r.get("current_state_b1")) if b1_main
+                        else _label(r.get("current_stage")))
             b1_days = (r.get("state_b1_days") if b1_main
                        else r.get("stage_days"))
             b1_pending = (r.get("state_b1_pending") if b1_main
@@ -2536,10 +2587,9 @@ def load_overview_lists(date: str, limit: int = 8) -> Dict[str, Any]:
             "concept_code": str(r["concept_code"]),
             "concept_name": r.get("concept_name"),
             "prev_stage": prev_stage,
-            "prev_stage_label": STAGE_LABELS.get(str(prev_stage),
-                                                 prev_stage),
+            "prev_stage_label": _label(prev_stage),
             "stage": stage,
-            "stage_label": STAGE_LABELS.get(str(stage), stage),
+            "stage_label": _label(stage),
             "stage_days": r.get("stage_days"),
             "change_kind": _change_kind(str(prev_stage), str(stage),
                                         str(r.get("stage_5d"))),
@@ -2602,7 +2652,7 @@ def load_state_card(date: str, top_n: int = 20) -> Dict[str, Any]:
             "concept_code": str(r["concept_code"]),
             "concept_name": r.get("concept_name"),
             "current_stage": r.get("current_stage"),
-            "stage_label": STAGE_LABELS.get(str(r.get("current_stage")), r.get("current_stage")),
+            "stage_label": _label(r.get("current_stage")),
             "stage_days": r.get("stage_days"),
             "stage_confidence": (None if r.get("stage_confidence") is None
                                  else float(r["stage_confidence"])),

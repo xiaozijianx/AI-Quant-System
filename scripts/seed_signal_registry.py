@@ -56,6 +56,16 @@ SIGNALS = [
      "trade_rotation_state_base", "stage", None, "M2",
      {"m2": "有条件通过", "stage_separation": 0.4086,
       "note": "五维综合 66.77; 旧版状态, 保留对照"}),
+    # Q1 11 档主口径(2026-11-26): HMM 直接解码的状态本身
+    ("q1_state_hmm11", "Q1", "ml", "current_state", 0, "enum", "shadow", False,
+     "rotation_state_card_daily", "current_state_hmm",
+     {"state_version": "hmm11"}, "define_hmm",
+     {"note": "GaussianHMM 16 档合并 11 档 + A-B-A 平滑; 因果前向滤波, 不用未来信息",
+      "audit": "201 日 65,276 行 100% 非空; 新一轮 filter 重算与 viterbi 逐行一致率 95.8%; "
+               "切换率 32.4%, 条件熵 1.70bit(6 档 0.70bit); 停留均值 1.9~4.2 天",
+      "role": "主口径: 状态本身, 不再做结构×趋势的二次合成",
+      "known_issue": "state_prob 后验饱和(中位 0.9999), 不可当置信度; "
+                     "主升/高潮要求 20/60/250 日同时在高位, 深跌后可能数月不触发"}),
     ("q1_event_stage", "Q1", "event", "current_stage", 0, "enum", "shadow", False,
      "rotation_signal_daily", "value_text", {"signal_key": "q1_event_stage"}, "state_card",
      {"note": "E1/E4 -> 发酵, B3/B1a -> 退潮, 只作阶段佐证"}),
@@ -557,6 +567,19 @@ def main() -> None:
                 cur.execute(
                     f"UPDATE {REGISTRY_TABLE} SET role = 'corroborate', "
                     "status = %s WHERE signal_key = %s", (status, key))
+            # Q1 主口径: 默认 B1 复合状态; ROTATION_STATE=hmm11 时切到 11 档状态本身。
+            q1_main_key = "q1_state_hmm11" if is_hmm() else "q1_state_b1"
+            for key in ("q1_state_b1", "q1_state_hmm11"):
+                if key == q1_main_key:
+                    continue
+                cur.execute(
+                    f"UPDATE {REGISTRY_TABLE} SET is_primary = FALSE, "
+                    "role = 'corroborate', status = 'shadow' "
+                    "WHERE signal_key = %s", (key,))
+            cur.execute(
+                f"UPDATE {REGISTRY_TABLE} SET is_primary = TRUE, role = 'primary', "
+                "version = 'v1', status = 'validated' WHERE signal_key = %s",
+                (q1_main_key,))
             # Q6 主口径: 默认 evt_v6(六档事件); ROTATION_STATE=hmm11 时切到
             # evt_v7(11 档事件契约, 触发不变, 靶子按样本外验证重定)。
             q6_main_key = "q6_event_evt_v7" if is_hmm() else "q6_event_evt_v6"

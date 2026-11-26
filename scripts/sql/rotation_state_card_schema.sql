@@ -4,6 +4,9 @@ CREATE TABLE IF NOT EXISTS rotation_state_card_daily (
     concept_code      varchar(32) NOT NULL,
     concept_name      varchar(64),
     current_stage     varchar(16) NOT NULL,
+    -- 主口径切到 11 档时 current_stage 存 11 档, 六档生命周期值留在这里;
+    -- 默认口径下两者相同, 老代码读 current_stage 行为不变。
+    current_stage_six varchar(16),
     stage_days        integer,
     stage_confidence  numeric(6,4),
     data_quality      jsonb,

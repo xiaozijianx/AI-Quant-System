@@ -14,6 +14,39 @@ from services.rotation_state.model import (
     STAGE_LABELS,
     STAGE_PRIORITY,
 )
+from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
+from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
+from services.rotation_state.state_roles import PROJECTION_11_TO_6
+from services.rotation_state.versions import is_hmm
+
+# 11 档口径: 档名/样式/排序都按 11 档给, 但 CSS class 复用 6 档投影后的样式,
+# 这样前端样式表不用跟着档位数量改。
+HMM_MAIN = is_hmm()
+HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
+HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
+HMM_PRIORITY = {k: n for n, k in enumerate(HMM_ORDER)}
+
+
+def _label_of(stage: str) -> str:
+    if HMM_MAIN:
+        return HMM_LABELS.get(stage, stage)
+    return STAGE_LABELS.get(stage, stage)
+
+
+def _class_of(stage: str) -> str:
+    key = PROJECTION_11_TO_6.get(stage, stage) if HMM_MAIN else stage
+    return STAGE_CLASS.get(key, "stage-diverge")
+
+
+def _priority_of(stage: str) -> int:
+    if HMM_MAIN:
+        return HMM_PRIORITY.get(stage, -1)
+    return STAGE_PRIORITY.get(stage, 0)
+
+
+def stage_priority(stage: str) -> int:
+    """对外暴露的档位排序权重（6 档 / 11 档自适应）。"""
+    return _priority_of(str(stage or ""))
 
 
 def f(v: Any) -> Optional[float]:
@@ -104,12 +137,12 @@ def normalize_state(row: Dict[str, Any]) -> Dict[str, Any]:
         "sentiment_score": sentiment,
         "sentiment_pct": round(sentiment * 100, 1) if sentiment is not None else None,
         "stage": stage,
-        "stage_label": STAGE_LABELS.get(stage, stage),
+        "stage_label": _label_of(stage),
         "stage_label_v2": row.get("stage_label_v2"),
         "strength_band": row.get("strength_band"),
         "trend_axis": row.get("trend_axis"),
-        "stage_class": STAGE_CLASS.get(stage, "stage-diverge"),
-        "stage_priority": STAGE_PRIORITY.get(stage, 0),
+        "stage_class": _class_of(stage),
+        "stage_priority": _priority_of(stage),
         "stage_reason": row.get("stage_reason"),
         "stage_days": i(row.get("stage_days")),
         "crowding_pct": f(row.get("crowding_pct")),
@@ -248,7 +281,7 @@ def rank_pct(composite_rank: int, universe_count: int) -> Optional[float]:
 def sort_stage_rows(rows: List[Dict[str, Any]], reverse: bool = True) -> List[Dict[str, Any]]:
     return sorted(
         rows,
-        key=lambda r: (STAGE_PRIORITY.get(r.get("stage") or "", 0),
+        key=lambda r: (_priority_of(r.get("stage") or ""),
                        f(r.get("sentiment_score")) or 0,
                        i(r.get("limit_up_count")),
                        r.get("entity_name") or ""),

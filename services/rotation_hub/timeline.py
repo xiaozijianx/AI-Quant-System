@@ -11,6 +11,10 @@ from services.rotation.rotation_core import execute_query
 from services.rotation.rotation_store import CONCEPT_STORE
 from services.rotation.table_router import rotation_table
 from services.rotation_state.model import STAGE_LABELS, STAGE_PRIORITY
+from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
+from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
+from services.rotation_state.state_roles import PROJECTION_11_TO_6
+from services.rotation_state.versions import HMM_VERSION, is_hmm
 from services.rotation_state.store import (
     get_available_dates,
     load_snapshot,
@@ -22,7 +26,18 @@ from .burst_quality import attach as attach_burst_quality
 from .state_label import attach_stage_label
 from .structure import load_day as load_structure_day
 from .structure import load_panel as load_structure_panel
-from .utils import f, i, merge_state_into_rotation, normalize_rotation, normalize_state, rank_pct
+from .utils import (
+    f,
+    i,
+    merge_state_into_rotation,
+    normalize_rotation,
+    normalize_state,
+    rank_pct,
+    stage_priority,
+)
+
+HMM_MAIN = is_hmm()
+HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
 
 
 def _universe_counts(dates: List[str]) -> Dict[str, int]:
@@ -38,6 +53,34 @@ def _universe_counts(dates: List[str]) -> Dict[str, int]:
         (tuple(dates),),
     )
     return {str(r["trade_date"]): int(r["n"]) for r in rows}
+
+
+def _hmm_state_map(dates: List[str]) -> Dict[tuple, Dict[str, Any]]:
+    """读取 11 档状态: 主口径切到 hmm11 时, 矩阵阶段取状态表的 hmm11 版本."""
+    if not dates or not HMM_MAIN:
+        return {}
+    rows = execute_query(
+        """
+        SELECT trade_date::text AS d, entity_key AS concept_code,
+               stage, stage_days, stage_label
+        FROM trade_rotation_state_stage_v2
+        WHERE state_version = %s AND entity_type = 'concept'
+          AND trade_date IN %s
+        """,
+        (HMM_VERSION, tuple(dates)),
+    )
+    return {(str(r["d"])[:10], str(r["concept_code"])): r for r in rows}
+
+
+def _apply_hmm(item: Dict[str, Any], row: Optional[Dict[str, Any]]) -> None:
+    """用 11 档覆盖阶段字段; 档名/样式/排序都按 11 档给."""
+    if not row:
+        return
+    stage = str(row.get("stage") or "unknown")
+    item["stage"] = stage
+    item["stage_label"] = HMM_LABELS.get(stage, stage)
+    item["stage_class"] = "stage-" + PROJECTION_11_TO_6.get(stage, stage)
+    item["stage_days"] = i(row.get("stage_days"))
 
 
 def _b1_state_map(dates: List[str]) -> Dict[tuple, Dict[str, Any]]:
@@ -154,6 +197,8 @@ def build_concept_strength(days: int = 20,
             state_map[(str(r["trade_date"])[:10], str(r["entity_key"]))] = normalize_state(r)
     # 阶段统一取 B1 的结构轴: 旧 7 类状态含"启动", 与 B1 的 6 类结构不一致
     b1_map = _b1_state_map(dates)
+    # 主口径切到 11 档时, 后面的 _apply_hmm 会覆盖 B1 覆盖过的字段
+    hmm_map = _hmm_state_map(dates)
 
     def make_cell(row: Dict[str, Any]) -> Dict[str, Any]:
         d = str(row["trade_date"])
@@ -195,6 +240,7 @@ def build_concept_strength(days: int = 20,
                               else st.get("highest_board", 0)),
         }
         _apply_b1(cell, b1_map.get((d, code)))
+        _apply_hmm(cell, hmm_map.get((d, code)))
         return cell
 
     cells = [make_cell(row) for row in rows]
@@ -229,6 +275,7 @@ def build_concept_strength(days: int = 20,
     # 最新日表格的阶段也切到 B1 结构轴
     for r in table:
         _apply_b1(r, b1_map.get((latest, str(r.get("concept_code")))))
+        _apply_hmm(r, hmm_map.get((latest, str(r.get("concept_code")))))
     latest_universe = universe.get(latest) or len(rotation)
     for r in table:
         rk = r.get("unified_rank") or r.get("composite_rank")
@@ -291,7 +338,7 @@ def build_concept_sentiment(days: int = 20,
     # 选入矩阵的概念: 阶段优先 + 情绪分
     ordered = sorted(
         [r for r in snapshot if str(r["entity_key"]) in rotation_by_code],
-        key=lambda r: (STAGE_PRIORITY.get(r.get("stage") or "", 0),
+        key=lambda r: (stage_priority(r.get("stage") or ""),
                        f(r.get("sentiment_score")) or 0,
                        _lu(r.get("entity_key"), i(r.get("limit_up_count"))),
                        r.get("entity_name") or ""),

@@ -902,7 +902,8 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
             1 for r in state_rows
             if (struct_day.get(str(r["entity_key"])) or {}).get(
                 "limit_up_count", i(r.get("limit_up_count"))) > 0),
-        "stage_counts": {STAGE_LABELS.get(k, k): v for k, v in stage_counts.items()},
+        "stage_counts": {(HMM_LABELS if HMM_MAIN else STAGE_LABELS).get(k, k): v
+                         for k, v in stage_counts.items()},
     }
 
     recent_ebb = load_recent_ebb_events(trade_date)

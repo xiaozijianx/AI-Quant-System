@@ -391,7 +391,8 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                q3b_b1, q4b_b1, q5c_b1, b1_status,
                p_opportunity_5d, opportunity_status, opportunity_source,
                current_state_hmm, state_prob_hmm, state_days_hmm,
-               p_next1_hmm, p_next3_hmm, p_next1_hmm_prior, p_next3_hmm_prior
+               p_next1_hmm, p_next3_hmm, p_next1_hmm_prior, p_next3_hmm_prior,
+               current_stage_six
         FROM rotation_state_card_daily
         WHERE trade_date = %s AND concept_code = %s
         """, (actual_date, entity_key))
@@ -480,9 +481,11 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
             d1 = _dist11(c.get("p_next1_hmm"))
             d3 = _dist11(c.get("p_next3_hmm"))
             if hmm_state and (d1 or d3):
-                detail["stage_six"] = c.get("current_stage")
+                detail["stage_six"] = (c.get("current_stage_six")
+                                       or c.get("current_stage"))
                 detail["stage_label_six"] = STAGE_LABELS.get(
-                    str(c.get("current_stage") or ""), None)
+                    str(c.get("current_stage_six")
+                        or c.get("current_stage") or ""), None)
                 detail["stage"] = hmm_state
                 detail["stage_label"] = HMM_LABELS.get(hmm_state, hmm_state)
                 detail["stage_days"] = i(c.get("state_days_hmm"))
