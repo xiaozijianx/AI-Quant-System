@@ -1321,11 +1321,16 @@ def compute_day(date: str, prior: Dict[str, Any],
              "evidence": {"tier": tier,
                           "ppos": None if ppos_v is None else round(ppos_v, 4),
                           "role": "佐证: 低位点火"}},
-            # Q3b 主口径(2026-11-13): Q2 n3 的 P(发酵)+P(推进)
+            # Q3b: n3 分布上的启动概率。6 档 = P(发酵)+P(推进) 固定集合;
+            # 11 档 = P(进入比自己强且属向上动的档), 目标随当前档变化, 故 target
+            # 标成 rise_rank, 并把本次的 from/to 一起留下——跨档的数值不可比。
             {"signal_key": "q3b_n3_start", "value": round(n3_start, 4),
              "status": n3_start_status,
              "evidence": {"horizon": 3, "target": Q3B_TARGET,
-                          "from": "state_model_n3", "role": "主口径: 未来启动概率"}},
+                          "from": ("state_model_n3" if not HMM_MAIN else stage),
+                          "to": (None if not HMM_MAIN else list(start_targets_now)),
+                          "role": ("主口径: 未来启动概率" if not HMM_MAIN
+                                   else "未来 3 日走高(11 档相对口径)")}},
             {"signal_key": "q3b_prior_3d", "value": round(prior_start, 4),
              "status": "heuristic" if prior_start > 0 else "unavailable",
              "evidence": {"horizon": 3, "stage": ("up_move" if HMM_MAIN else "ferment+advance"),
@@ -1342,11 +1347,15 @@ def compute_day(date: str, prior: Dict[str, Any],
              "status": "heuristic" if p3 else "unavailable",
              "evidence": {"horizon": 3, "distribution": p3,
                           "method": "历史阶段转移众数"}},
-            # Q4b 主口径(2026-11-13): n3 的 3 日退潮概率
+            # Q4b: n3 分布上的退潮概率。6 档 = P(ebb); 11 档 = P(进入更弱的档),
+            # 目标随当前档变化, 跨档不可比。
             {"signal_key": "q4b_n3_ebb", "value": round(n3_ebb, 4),
              "status": n3_ebb_status,
              "evidence": {"horizon": 3, "target": Q4B_TARGET,
-                          "from": "state_model_n3", "role": "主口径: 3 日退潮概率"}},
+                          "from": ("state_model_n3" if not HMM_MAIN else stage),
+                          "to": (None if not HMM_MAIN else list(ebb_targets_now)),
+                          "role": ("主口径: 3 日退潮概率" if not HMM_MAIN
+                                   else "未来 3 日走低(11 档相对口径)")}},
             {"signal_key": "q4b_prior_ebb_3d", "value": prior_ebb3,
              "status": ("heuristic" if ebb_eligible else "unavailable"),
              "evidence": {"horizon": 3, "target": Q4B_TARGET,
@@ -1847,33 +1856,6 @@ def compute_day(date: str, prior: Dict[str, Any],
             f"强度{(strength if strength is not None else 0):.0%}；"
             f"覆盖{(coverage if coverage is not None else 0):.0%}"
         )
-
-        # 11 档专用口径(2026-11-26): 走高/走低是相对当前档的, 与 6 档的
-        # "发酵+推进/ebb"不是同一个量, 单独开 signal_key 免得两种口径共用一个键。
-        if HMM_MAIN:
-            signals.append({
-                "signal_key": "q3b_hmm_start",
-                "value": None if not start_eligible else round(n3_start, 4),
-                "status": n3_start_status,
-                "evidence": {
-                    "horizon": 3, "target": "rise_rank",
-                    "from": stage, "to": list(start_targets_now),
-                    "ladder": "ice<low_shift<low_start<mid_shrink<mid_diverge"
-                              "<mid_limit<high_stall<high_flat<advance"
-                              "<high_spike<climax",
-                    "role": "主口径: 未来 3 日走高(进入更强的向上动档)",
-                },
-            })
-            signals.append({
-                "signal_key": "q4b_hmm_ebb",
-                "value": None if not ebb_eligible else round(n3_ebb, 4),
-                "status": n3_ebb_status,
-                "evidence": {
-                    "horizon": 3, "target": "lower_weak",
-                    "from": stage, "to": list(ebb_targets_now),
-                    "role": "主口径: 未来 3 日走低(进入更弱的档)",
-                },
-            })
 
         rows.append({
             "trade_date": date, "concept_code": code,
