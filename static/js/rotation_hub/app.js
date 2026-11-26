@@ -13,6 +13,24 @@
     { key: 'ebb',     label: '退潮', color: '#4fc3f7' },
   ];
 
+  // 11 档配色 (P4-2): 与 6 档并存, 按 低/中/强/高 四块给同色系深浅,
+  // 这样不看名字也能从颜色判断位置, 复用 6 档的四个主色作锚点。
+  const HMM_STAGES = [
+    { key: 'ice',         label: '冰点',     color: '#1f4e79' },
+    { key: 'low_shift',   label: '低位异动', color: '#3b6ea5' },
+    { key: 'low_start',   label: '低位启动', color: '#5b8ec7' },
+    { key: 'mid_shrink',  label: '中位缩量', color: '#9ccf9c' },
+    { key: 'mid_diverge', label: '中位分歧', color: '#f7d774' },
+    { key: 'mid_limit',   label: '中位涨停', color: '#d9b949' },
+    { key: 'advance',     label: '主升',     color: '#f57c00' },
+    { key: 'climax',      label: '高潮',     color: '#e53935' },
+    { key: 'high_stall',  label: '高位滞涨', color: '#8e6bbf' },
+    { key: 'high_flat',   label: '高位横盘', color: '#b39ddb' },
+    { key: 'high_spike',  label: '高位冲高', color: '#6a1b9a' },
+  ];
+  // 颜色/标签查找表: 两套并集, 页面无需知道当前是哪一套
+  const STAGE_LOOKUP = STAGES.concat(HMM_STAGES);
+
   // 非数值列的语义排序: 数值越小越靠前, 避免按字符串字典序出现"疲软→领先→滞后"这类怪顺序
   const TREND_SORT_RANK = {
     '领先': 0, '改善': 1, '疲软': 2, '滞后': 3,
@@ -318,6 +336,14 @@
             market_table: (tbl && tbl.market_table) || [],
           };
           this.marketPage = 0;
+          // 图例由后端给(6 档或 11 档), 页面不写死; 缺失时回落到 6 档
+          if (Array.isArray(this.overview.stage_legend)
+              && this.overview.stage_legend.length) {
+            this.stageLegend = this.overview.stage_legend.map(s => ({
+              ...s,
+              color: this.stageColor(s.key),
+            }));
+          }
           this.section3Loaded = false;
           this.section3Loading = false;
           // 概念强度/生命周期只在当前视图需要时加载
@@ -1781,7 +1807,7 @@
       },
 
       stageColor(stage) {
-        const s = STAGES.find(x => x.key === stage);
+        const s = STAGE_LOOKUP.find(x => x.key === stage);
         return s ? s.color : '#cbd5e1';
       },
 
@@ -1845,7 +1871,7 @@
           return;
         }
 
-        const traces = STAGES.map(s => {
+        const traces = STAGE_LOOKUP.map(s => {
           const group = points.filter(p => p.stage === s.key);
           if (!group.length) return null;
           return {
@@ -2263,7 +2289,7 @@
       },
 
       stageName(k) {
-        const hit = STAGES.find(x => x.key === k);
+        const hit = STAGE_LOOKUP.find(x => x.key === k);
         return hit ? hit.label : (k || '-');
       },
 

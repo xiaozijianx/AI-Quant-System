@@ -304,7 +304,12 @@ def run_steps(start: str, end: str, event_start: str,
                 written = gap.get("rows")
             stg = stage_hmm.run(dates[0], end)
             st = stage_stats.run(hmm_state.SAMPLE_START, end)
-            card = sync_hmm_card(end)
+            # P0-1 settle 会把昨日重算一遍, 卡也要同步那几天, 否则卡上留的是
+            # "待确认"时的旧档(与 stage 表不一致)。
+            card = {"updated": 0}
+            for d in dates:
+                cr = sync_hmm_card(d)
+                card["updated"] += int(cr.get("updated") or 0)
             q2 = {"updated": 0}
             if is_hmm():
                 # 模型推理要覆盖写到卡上的每日, 且窗口需向前多取几日供路径特征

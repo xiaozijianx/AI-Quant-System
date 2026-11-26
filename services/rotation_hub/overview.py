@@ -17,11 +17,14 @@ from services.rotation_ml.serving import attach_ml_signal
 from services.rotation_state.compute import compute_market_sentiment
 from services.rotation_state.model import STAGES as _STAGE_DEFS
 from services.rotation_state.model import STAGE_LABELS, STAGE_PRIORITY
+from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
+from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
 from services.rotation_state.store import (
     get_latest_date as state_latest_date,
     load_snapshot,
 )
 from services.rotation_state.versions import MAIN as STATE_VERSION
+from services.rotation_state.versions import is_hmm
 
 from .day_strength import attach as attach_day_strength
 from .burst_quality import attach as attach_burst_quality
@@ -153,6 +156,12 @@ def compact_overview(data: Dict[str, Any], section: Optional[str]) -> Dict[str, 
 
 # 状态卡 p_next3_* 的六类阶段键, 顺序与状态枚举一致
 STAGES = tuple(s["key"] for s in _STAGE_DEFS)
+# P4-2(2026-11-26): 11 档口径。顺序与中文名都取 stage_hmm, 这里不再维护第二份枚举;
+# HMM_MAIN 在导入时定版(与 versions.MAIN 同源), 主口径切回 6 档时整组字段自动置空。
+HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
+# stage_hmm 的两张表是按 state_id 编号的, 页面用英文键取值, 这里翻一次
+HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
+HMM_MAIN = is_hmm()
 # B1 复合状态展示顺序: 结构生命周期在前, 趋势确认分支紧跟同结构
 B1_ORDER = (
     "ice", "领先未扩散", "ebb", "结构退潮·趋势未弱",
@@ -167,6 +176,28 @@ def _b1_text(label: Any) -> Optional[str]:
     if not label:
         return None
     return STAGE_LABELS.get(str(label), str(label))
+
+
+def _dist_from(raw: Any, order: tuple) -> Dict[str, Any]:
+    """jsonb 概率分布转展示字典; 缺列或空值时返回空字典, 由调用方回退到 6 档定宽列."""
+    if not isinstance(raw, dict):
+        return {}
+    return {k: f(raw.get(k)) for k in order}
+
+
+# 11 档按位置分四块: 图例分组、色阶、排序都以它为准, 与 stage_hmm 的语义一致
+_HMM_BLOCK = {
+    "ice": "low", "low_shift": "low", "low_start": "low",
+    "mid_shrink": "mid", "mid_diverge": "mid", "mid_limit": "mid",
+    "advance": "strong", "climax": "strong",
+    "high_stall": "high", "high_flat": "high", "high_spike": "high",
+}
+
+
+def _stage_legend() -> List[Dict[str, str]]:
+    """11 档图例: key/label 取 stage_hmm, block 供页面按 低/中/强/高 分块着色。"""
+    return [{"key": k, "label": HMM_LABELS.get(k, k),
+             "block": _HMM_BLOCK.get(k, "")} for k in HMM_ORDER]
 
 
 def _signal_meta() -> Dict[str, Any]:
@@ -402,10 +433,14 @@ def _market_table(rotation: List[Dict[str, Any]],
         # 涨停明细缺失日不能把 0 家当成转弱, 当日爆发置为未覆盖
         ds = ds_by_code.get(code) or {"score": None, "tier": "unavailable",
                                       "label": "-"}
-        # 未来 3 日最可能阶段: B1 主口径取结构头 6 类, v2 保留为对照
+        # 未来 3 日最可能阶段: 11 档取状态卡 jsonb, B1 取结构头 6 类, v2 取定宽列
         p_struct = (c.get("p_structure_b1")
                     if isinstance(c.get("p_structure_b1"), dict) else {})
-        if b1_main:
+        hmm_next1 = _dist_from(c.get("p_next1_hmm"), HMM_ORDER) if HMM_MAIN else {}
+        hmm_next3 = _dist_from(c.get("p_next3_hmm"), HMM_ORDER) if HMM_MAIN else {}
+        if hmm_next3:
+            next3 = hmm_next3
+        elif b1_main:
             next3 = {st: f(p_struct.get(st)) for st in STAGES}
         else:
             next3 = {st: f(c.get(f"p_next3_{st}")) for st in STAGES}
@@ -415,6 +450,13 @@ def _market_table(rotation: List[Dict[str, Any]],
             top_prob = valid_next3[top_stage]
         else:
             top_stage, top_prob = None, None
+        top_label = ((HMM_LABELS if HMM_MAIN else STAGE_LABELS)
+                     .get(str(top_stage), top_stage))
+        # 11 档: 次日留档概率直接给"可能换档"的风险值, 页面不解释状态名也能用
+        hmm_state = str(c.get("current_state_hmm") or "") if HMM_MAIN else ""
+        hmm_stay = hmm_next1.get(hmm_state) if hmm_state else None
+        hmm_flip = (round(1 - float(hmm_stay), 4)
+                    if hmm_stay is not None else None)
         # Q2 佐证: v2 n3 的 6 类分布 top1, 只在 B1 主口径下作为对照
         v2_next3 = {st: f(c.get(f"p_next3_{st}")) for st in STAGES}
         v2_valid = {k: v for k, v in v2_next3.items() if v is not None}
@@ -445,7 +487,10 @@ def _market_table(rotation: List[Dict[str, Any]],
             "strength_direction": ((sd_map or {}).get(code) or {}).get("direction"),
             "unified_rank": i(item.get("unified_rank")),
             "stage": s.get("stage"),
-            "stage_label": item.get("stage_label"),
+            # 11 档: stage 来自 stage_v2(hmm11 版), 但 normalize_state 的中文名表只有
+            # 6 档, 这里统一用 stage_hmm 的名字重写, 避免页面显示英文键
+            "stage_label": (HMM_LABELS.get(str(s.get("stage")), s.get("stage"))
+                            if HMM_MAIN else item.get("stage_label")),
             "stage_raw": s.get("stage_raw"),
             "stage_pending": (c.get("state_b1_pending") if b1_main
                               else s.get("stage_pending")),
@@ -505,12 +550,19 @@ def _market_table(rotation: List[Dict[str, Any]],
             "burst_3d_v2": f(c.get("p_burst_3d")),
             "climax_next3": f(c.get("p_climax_next3")),
             "next3_top_stage": top_stage,
-            "next3_top_label": STAGE_LABELS.get(str(top_stage), top_stage),
+            "next3_top_label": top_label,
             "next3_top_prob": top_prob,
             "next3_top_v2_label": STAGE_LABELS.get(str(v2_top_stage),
                                                     v2_top_stage),
             "next3_top_v2_prob": v2_top_prob,
             "next3_dist": next3,
+            # P4-2(2026-11-26): 11 档行内字段。未切 hmm 时整组为空, 页面无需分支;
+            # flip_risk 是"次日留档概率"的补数, 比看 11 个概率更直观。
+            "state_hmm": hmm_state or None,
+            "state_hmm_label": (HMM_LABELS.get(hmm_state) if hmm_state else None),
+            "state_hmm_days": (i(c.get("state_days_hmm")) if HMM_MAIN else None),
+            "next1_dist": (hmm_next1 or None),
+            "flip_risk": hmm_flip,
             "risk_flags": s.get("risk_flags") or [],
             "risk_labels": item.get("risk_labels") or [],
             # 三分: S 即统一分分位, O 为机会分位, R 为规则风险分位;
@@ -906,7 +958,8 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
                p_opportunity_5d, opportunity_status, opportunity_source,
                start_state, start_evidence, p_climax_next3,
                p_next3_advance, p_next3_climax, p_next3_diverge,
-               p_next3_ebb, p_next3_ferment, p_next3_ice
+               p_next3_ebb, p_next3_ferment, p_next3_ice,
+               current_state_hmm, state_days_hmm, p_next1_hmm, p_next3_hmm
         FROM rotation_state_card_daily WHERE trade_date = %s
         """, (trade_date,))
     # Q7 主口径(2026-11-15): 分组卡片的机会同步取状态卡事件门控值;
@@ -966,6 +1019,9 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
         "market_state": market_state,
         "market_regime_xsec": _market_regime_xsec(trade_date),
         "counts": counts,
+        # P4-2(2026-11-26): 11 档时由后端给出图例(带 block 便于分块着色);
+        # 6 档模式下不出现这个键, 前端继续用自己那份配色, 行为不变。
+        **({"stage_legend": _stage_legend()} if HMM_MAIN else {}),
         "strong": strong,
         "ferment": ferment,
         "ebb": ebb,

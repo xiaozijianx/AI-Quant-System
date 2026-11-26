@@ -13,8 +13,11 @@ from services.rotation.rotation_core import execute_query
 from services.rotation.rotation_store import CONCEPT_STORE
 from services.rotation.table_router import rotation_table, state_table
 from services.rotation_state.model import STAGE_LABELS
+from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
+from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
 from services.rotation_state.store import get_detail, load_entity_history
 from services.rotation_state.versions import MAIN as STATE_VERSION
+from services.rotation_state.versions import is_hmm
 
 from .contract import (
     Q_RISK_DRAWDOWN, Q_RISK_EBB, Q_START_NEXT3, Q_START_NOW,
@@ -31,11 +34,32 @@ from .strength_direction import compute as strength_direction
 from .state_label import attach_single
 from .utils import clean_dict, f, i, normalize_rotation, normalize_state
 
+# P4-2(2026-11-26): 11 档口径。顺序与中文名取 stage_hmm, 不维护第二份枚举;
+# HMM_MAIN 导入时定版, 主口径切回 6 档时 11 档字段整组不出现。
+HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
+# stage_hmm 的两张表按 state_id 编号, 页面用英文键, 这里翻一次
+HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
+HMM_MAIN = is_hmm()
+
+
+def _dist11(raw: Any) -> Dict[str, Optional[float]]:
+    """jsonb 概率分布转展示字典; 缺列返回空字典, 调用方回退 6 档列。"""
+    if not isinstance(raw, dict):
+        return {}
+    return {k: f(raw.get(k)) for k in HMM_ORDER}
+
+
 
 @lru_cache(maxsize=4)
 def _prior_cached(end: str) -> Dict[str, Any]:
     """Q2 佐证: 阶段+天数桶先验按截止日缓存, 避免详情每次请求全量重算."""
     return build_prior("2026-01-26", end)
+
+
+def _label_of(stage: str) -> str:
+    """阶段键转展示名: 11 档优先, 回落到 6 档, 都没有就原样返回."""
+    key = str(stage or "")
+    return (HMM_LABELS.get(key) if HMM_MAIN else None) or STAGE_LABELS.get(key, key)
 
 
 def _switch_target(dist: Dict[str, Optional[float]],
@@ -51,10 +75,10 @@ def _switch_target(dist: Dict[str, Optional[float]],
     order = sorted(rest.items(), key=lambda x: -x[1])[:2]
     return {"from": current,
             "top1_stage": order[0][0],
-            "top1_label": STAGE_LABELS.get(order[0][0], order[0][0]),
+            "top1_label": _label_of(order[0][0]),
             "top1_p": round(order[0][1], 4),
             "top2_stage": order[1][0],
-            "top2_label": STAGE_LABELS.get(order[1][0], order[1][0]),
+            "top2_label": _label_of(order[1][0]),
             "top2_p": round(order[1][1], 4)}
 
 
@@ -247,7 +271,8 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
         v2_stage = str(v2_rows[0]["stage"])
         detail["stage"] = v2_stage
         detail["stage_label"] = ("未识别" if v2_stage == "unknown"
-                                 else STAGE_LABELS.get(v2_stage, v2_stage))
+                                 else (HMM_LABELS if HMM_MAIN else STAGE_LABELS)
+                                 .get(v2_stage, v2_stage))
         detail["stage_days"] = v2_rows[0]["stage_days"]
     # B1 主口径(2026-11-18): 详情状态改用复合标签, 结构/趋势档作子字段;
     # v2 的 stage/stage_label 被覆盖前先保留一份 stage_v2 供对照。
@@ -363,7 +388,9 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                current_state_b1, structure, trend_band, trend_dir,
                state_b1_pending, state_b1_days, p_next3_b1, p_structure_b1,
                q3b_b1, q4b_b1, q5c_b1, b1_status,
-               p_opportunity_5d, opportunity_status, opportunity_source
+               p_opportunity_5d, opportunity_status, opportunity_source,
+               current_state_hmm, state_prob_hmm, state_days_hmm,
+               p_next1_hmm, p_next3_hmm, p_next1_hmm_prior, p_next3_hmm_prior
         FROM rotation_state_card_daily
         WHERE trade_date = %s AND concept_code = %s
         """, (actual_date, entity_key))
@@ -444,6 +471,40 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
             detail["p_burst_3d"] = f(c.get("q5c_b1"))
             detail["burst_3d_status"] = (
                 "experimental" if c.get("q5c_b1") is not None else "unavailable")
+        # P4-2(2026-11-26): 11 档主口径。状态卡由 sync_hmm_card / sync_q2_hmm 每日写入:
+        # current_state_hmm=当日档位, p_next1_hmm/p_next3_hmm=Q2 模型分布,
+        # p_next*_hmm_prior=转移先验(佐证)。6 档字段整体改名保留作对照, 前端契约不变。
+        if HMM_MAIN:
+            hmm_state = str(c.get("current_state_hmm") or "")
+            d1 = _dist11(c.get("p_next1_hmm"))
+            d3 = _dist11(c.get("p_next3_hmm"))
+            if hmm_state and (d1 or d3):
+                detail["stage_six"] = c.get("current_stage")
+                detail["stage_label_six"] = STAGE_LABELS.get(
+                    str(c.get("current_stage") or ""), None)
+                detail["stage"] = hmm_state
+                detail["stage_label"] = HMM_LABELS.get(hmm_state, hmm_state)
+                detail["stage_days"] = i(c.get("state_days_hmm"))
+                detail["state_hmm"] = hmm_state
+                detail["state_hmm_label"] = HMM_LABELS.get(hmm_state, hmm_state)
+                detail["state_prob_hmm"] = f(c.get("state_prob_hmm"))
+                if d1:
+                    detail["p_next1_dist_six"] = detail.get("p_next1_dist")
+                    detail["p_next1_dist"] = d1
+                    stay = d1.get(hmm_state)
+                    # 换档风险 = 1 - 留档概率; 11 档切换率 32%, 0.3 以上就值得看
+                    detail["flip_risk"] = (round(1 - float(stay), 4)
+                                           if stay is not None else None)
+                    detail["next1_switch"] = _switch_target(d1, hmm_state)
+                if d3:
+                    detail["p_next3_dist_six"] = detail.get("p_next3_dist")
+                    detail["p_next3_dist"] = d3
+                    detail["next3_switch"] = _switch_target(d3, hmm_state)
+                prior3 = _dist11(c.get("p_next3_hmm_prior"))
+                if prior3:
+                    detail["prior3_dist"] = {k: round(float(v), 4)
+                                             for k, v in prior3.items()
+                                             if v is not None}
     # Q4c 佐证(2026-11-14): 波动+拥挤复合分桶的历史命中率, 只落长表
     # Q4c 主口径字段: 按注册表解析, 避免主口径切 V2 后详情仍读 V1
     vc_rows = execute_query(
