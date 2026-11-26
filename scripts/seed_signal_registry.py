@@ -169,6 +169,18 @@ SIGNALS = [
       "audit": "2026-09-07~11-16 OOS: AUC 0.8278 对 v2 0.8308, Top10 39.92% 对 38.51%, lift 4.68 对 4.51",
       "plain": "挑出的最高 10% 里约 39.9% 在 3 日内启动, 全市场基线约 8.6%",
       "note": "已在发酵/推进/高潮的结构不计入新启动"}),
+    # Q3b 主口径(2026-11-26, 11 档): 走高概率(相对当前档)
+    ("q3b_hmm_start", "Q3b", "ml", "start_probability", 3, "probability", "validated", False,
+     "rotation_signal_daily", "value", {"signal_key": "q3b_hmm_start"}, "define_hmm",
+     {"formula": "P(未来 3 日进入更强且向上动的档 | 当前为静档)",
+      "role": "主口径(11 档)", "direction": "同向",
+      "audit": ("2025-01-13~2026-11-24: 静档 70,349 行; 第 3 日走高 冰点 0.304 / "
+                "中位分歧 0.333 / 高位横盘 0.204 / 中位缩量 0.156 "
+                "(3 日内首达: 0.404 / 0.477 / 0.299 / 0.257); "
+                "冰点落点 低位异动 0.223 > 低位启动 0.200 > 中位涨停 0.028"),
+      "plain": "低位异动的概念, 三日内有约 40% 会往上走到有涨停梯队的档",
+      "note": ("信号取自 n3 模型分布, 语义是\"第 3 日处在更高档\"(与 6 档 n3 口径一致), "
+               "不是\"3 日内曾经走高\"; 首达口径的基率更高, 见 audit")}),
     ("q3b_n3_start", "Q3b", "ml", "start_probability", 3, "probability", "shadow", False,
      "rotation_signal_daily", "value", {"signal_key": "q3b_n3_start"}, "state_model_n3",
      {"formula": "P(ferment)+P(advance) from state_model n3",
@@ -245,6 +257,18 @@ SIGNALS = [
       "audit": "未退潮子集 58,183 行: 3 日基线 4.8%; 最高 20% 实际退潮 13.0%, 最低 20% 0.8%, 差 12.2pp(2.7 倍)",
       "plain": "它挑出的最可能退潮的 20% 里, 实际 13% 退了; 全市场平均只有 4.8%",
       "note": "视野 3 日; 5 日视野下区分 17.4pp 更强, 但版面按短周期取 3 日"}),
+    # Q4b 主口径(2026-11-26, 11 档): 走低概率(相对当前档)
+    ("q4b_hmm_ebb", "Q4b", "ml", "stage_ebb", 3, "probability", "validated", False,
+     "rotation_signal_daily", "value", {"signal_key": "q4b_hmm_ebb"}, "define_hmm",
+     {"formula": "P(未来 3 日进入更弱且无涨停梯队的档 | 当前在中位涨停或高位档)",
+      "role": "主口径(11 档)", "direction": "同向",
+      "audit": ("2025-01-13~2026-11-24: 第 3 日走低 中位涨停 0.207 / 高位横盘 0.210 / "
+                "高位滞涨 0.155 / 主升 0.097 / 高位冲高 0.084 / 高潮 0.050 "
+                "(3 日内首达: 0.317 / 0.266 / 0.242 / 0.158 / 0.117 / 0.069); "
+                "落点 中位分歧 0.137 > 中位缩量 0.092 > 冰点 0.020(首达)"),
+      "plain": "高位横盘的概念, 三日内有约 21% 会掉进更弱的一档",
+      "note": ("中位缩量/中位分歧本身已在退潮途中, 不作起点; 落点不含中位涨停(仍在上行); "
+               "信号取自 n3 模型分布, 语义是\"第 3 日处在更弱档\"")}),
     ("q4b_prior_ebb_3d", "Q4b", "prior", "stage_ebb", 3, "probability", "heuristic", False,
      "rotation_signal_daily", "value", {"signal_key": "q4b_prior_ebb_3d"}, "state_card",
      {"method": "阶段+天数桶历史频率", "role": "佐证", "direction": "同向",
@@ -580,6 +604,23 @@ def main() -> None:
                 f"UPDATE {REGISTRY_TABLE} SET is_primary = TRUE, role = 'primary', "
                 "version = 'v1', status = 'validated' WHERE signal_key = %s",
                 (q1_main_key,))
+            # Q3b/Q4b 主口径: 默认 B1 结构头(6 档语义); ROTATION_STATE=hmm11 时
+            # 切到 11 档的"走高/走低"条件概率(随当前档变化, 不是固定集合)。
+            for q, b1_key, hmm_key in (
+                    ("Q3b", "q3b_b1_start", "q3b_hmm_start"),
+                    ("Q4b", "q4b_b1_ebb", "q4b_hmm_ebb")):
+                main_key = hmm_key if is_hmm() else b1_key
+                for key in (b1_key, hmm_key):
+                    if key == main_key:
+                        continue
+                    cur.execute(
+                        f"UPDATE {REGISTRY_TABLE} SET is_primary = FALSE, "
+                        "role = 'corroborate', status = 'shadow' "
+                        "WHERE signal_key = %s", (key,))
+                cur.execute(
+                    f"UPDATE {REGISTRY_TABLE} SET is_primary = TRUE, role = 'primary', "
+                    "version = 'v1', status = 'validated' WHERE signal_key = %s",
+                    (main_key,))
             # Q6 主口径: 默认 evt_v6(六档事件); ROTATION_STATE=hmm11 时切到
             # evt_v7(11 档事件契约, 触发不变, 靶子按样本外验证重定)。
             q6_main_key = "q6_event_evt_v7" if is_hmm() else "q6_event_evt_v6"

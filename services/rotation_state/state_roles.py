@@ -103,6 +103,81 @@ def prob_sum(dist: Mapping[str, float], role: str,
     return total
 
 
+# --- 11 档的方向语义(2026-11-26 定稿) -------------------------------------
+# 口径: 启动 = 走高, 退潮 = 走低。强弱序由特征画像排出, 位置为主, 同段内
+# 有涨停梯队的更强; 高位三档按趋势排 high_stall < high_flat < advance(主升)
+# < high_spike(冲高) < climax(高潮) —— 冲高在位置与广度上都高于主升。
+HMM_LADDER: Tuple[str, ...] = (
+    "ice", "low_shift", "low_start",          # 低位
+    "mid_shrink", "mid_diverge", "mid_limit",  # 中位
+    "high_stall", "high_flat", "advance", "high_spike", "climax",  # 高位
+)
+HMM_RANK: Dict[str, int] = {k: i for i, k in enumerate(HMM_LADDER)}
+# 向上动: 当日有涨停梯队(lu_log 1.09~1.37); 静档只有 noise 级涨停(0.04~0.09)
+HMM_UP: Tuple[str, ...] = (
+    "low_shift", "low_start", "mid_limit", "high_stall", "high_spike",
+    "advance", "climax",
+)
+# 弱势档: 无涨停梯队且位置不高, 是走低时"变弱"的落点
+HMM_WEAK: Tuple[str, ...] = ("ice", "mid_shrink", "mid_diverge")
+# 启动起点(静档)。中位缩量/分歧本身已在退潮途中, 但仍算启动的起点(用户 11-26 定)。
+HMM_START_SRC: Tuple[str, ...] = ("ice", "mid_shrink", "mid_diverge", "high_flat")
+# 退潮起点: 语义向上、相对高位的档。中位缩量/分歧已在退潮过程中, 不作起点(用户 11-26 定)。
+HMM_EBB_SRC: Tuple[str, ...] = (
+    "mid_limit", "advance", "climax", "high_stall", "high_flat", "high_spike",
+)
+
+
+def rank_of(stage: str):
+    """档位的强弱序位次; 未知档返回 None(不猜)。"""
+    return HMM_RANK.get(str(stage))
+
+
+def start_targets(stage: str) -> Tuple[str, ...]:
+    """从该档"走高"能到达的向上动档; 起点不是静档则返回空(不算新启动)。"""
+    if str(stage) not in HMM_START_SRC:
+        return ()
+    r = HMM_RANK[str(stage)]
+    return tuple(k for k in HMM_UP if HMM_RANK[k] > r)
+
+
+def ebb_targets(stage: str) -> Tuple[str, ...]:
+    """从该档"走低"能到达的弱势档; 起点不在退潮起点集合则返回空。"""
+    if str(stage) not in HMM_EBB_SRC:
+        return ()
+    r = HMM_RANK[str(stage)]
+    return tuple(k for k in HMM_WEAK if HMM_RANK[k] < r)
+
+
+def _sum_keys(dist: Mapping[str, float], keys: Iterable[str]) -> float:
+    total = 0.0
+    for k in keys:
+        v = (dist or {}).get(k)
+        if v is None:
+            continue
+        try:
+            total += float(v)
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+def start_prob(dist: Mapping[str, float], stage: str):
+    """Q3b: 走高概率。返回 (概率, 目标档); 起点不是静档时返回 (None, ())."""
+    targets = start_targets(stage)
+    if not targets:
+        return None, ()
+    return _sum_keys(dist, targets), targets
+
+
+def ebb_prob(dist: Mapping[str, float], stage: str):
+    """Q4b: 走低概率。返回 (概率, 目标档); 起点不在退潮起点时返回 (None, ())."""
+    targets = ebb_targets(stage)
+    if not targets:
+        return None, ()
+    return _sum_keys(dist, targets), targets
+
+
 def project_to_six(dist: Mapping[str, float],
                    keys: Iterable[str] = SIX_KEYS) -> Dict[str, float]:
     """把 11 档分布投影到 6 档定宽列；已经吻合的键原样保留。"""
