@@ -104,8 +104,13 @@ def _top_rows(rows: List[Dict[str, Any]], key: str, n: int = 6,
               secondary: Optional[str] = None) -> List[Dict[str, Any]]:
     """第三段 Top 列表: 后端一次算好, 主表接口不再携带预测列."""
     valid = [r for r in rows if r.get(key) is not None]
-    valid.sort(key=lambda r: (r[key],
-                              r.get(secondary) if secondary else 0),
+
+    def _num(v: Any) -> float:
+        # 次要排序键可能为 None(如 11 档下 burst_3d 不适用), 直接比较会抛 TypeError
+        return -1e18 if v is None else float(v)
+
+    valid.sort(key=lambda r: (float(r[key]),
+                              _num(r.get(secondary) if secondary else 0)),
                reverse=True)
     tie = {}
     for r in valid:

@@ -20,6 +20,7 @@ from services.rotation.rotation_core import (
     member_set_mode,
 )
 from services.rotation.table_router import rotation_table, state_table
+from services.rotation_state.versions import is_hmm
 
 # 指数口径 -> 展示标签
 _INDEX_LABELS = {
@@ -28,7 +29,7 @@ _INDEX_LABELS = {
     "corrected_v2": "概念日线(修正 civ2)",
     "corrected_v3": "概念日线(修正 civ3)",
 }
-EVENT_VERSION = "evt_v6"
+EVENT_VERSION = "evt_v7" if is_hmm() else "evt_v6"
 
 # 健康检查要扫多张大表 (原始行情/涨停/成员/事件), 单次约 8-9 秒。
 # 页面首屏不等待它; 这里保留 5 分钟 TTL, 采集后页面能自动换新。

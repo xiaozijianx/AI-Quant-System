@@ -23,6 +23,10 @@ if str(ROOT) not in sys.path:
 
 from services.rotation.rotation_core import execute_query, get_connection  # noqa: E402
 from services.rotation_state.versions import MAIN as STATE_VERSION  # noqa: E402
+from services.rotation_state.versions import is_hmm  # noqa: E402
+
+# 事件口径随状态口径走: hmm11 下读 evt_v7(11 档靶子), 否则 evt_v6
+EVENT_VERSION = "evt_v7" if is_hmm() else "evt_v6"
 
 SIGNAL_KEYS = ("q1_structure_conflict", "q4a_micro_fragility",
                "q6_event_quality", "q3b_evidence_3d", "q5c_struct_3d")
@@ -126,9 +130,9 @@ def _events(date: str) -> Dict[str, str]:
     rows = execute_query(
         """
         SELECT concept_code, event_type FROM rotation_event_label
-        WHERE trade_date = %s AND event_version = 'evt_v6'
+        WHERE trade_date = %s AND event_version = %s
           AND event_type = ANY(%s)
-        """, (date, list(EVENT_TYPES)))
+        """, (date, EVENT_VERSION, list(EVENT_TYPES)))
     return {str(r["concept_code"]): str(r["event_type"]) for r in rows}
 
 

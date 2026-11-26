@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """Q7/Q8 事件输入桥: 从 evt_v6 与点火直接写 ML 事件信号.
 
 背景:
@@ -32,8 +32,11 @@ if str(ROOT) not in sys.path:
 
 from services.rotation.rotation_core import execute_query, get_connection  # noqa: E402
 from services.rotation_state.versions import MAIN as STATE_VERSION  # noqa: E402
+from services.rotation_state.versions import is_hmm  # noqa: E402
 
-MODEL_VERSION = "evt_v6_bridge_v1"
+# 事件口径随状态口径走: hmm11 下读 evt_v7, 否则 evt_v6
+EVENT_VERSION = "evt_v7" if is_hmm() else "evt_v6"
+MODEL_VERSION = "evt_v7_bridge_v1" if is_hmm() else "evt_v6_bridge_v1"
 SIGNAL_TYPES = ("event_E1", "event_E4", "event_B2", "ignition")
 E1_RANGE = 0.40
 WATCH_RANK = 0.30
@@ -99,9 +102,9 @@ def _build_rows(date: str) -> List[Tuple]:
         """
         SELECT concept_code, event_type
         FROM rotation_event_label
-        WHERE trade_date = %s AND event_version = 'evt_v6'
+        WHERE trade_date = %s AND event_version = %s
           AND event_type IN ('E1', 'E4', 'B2')
-        """, (date,))
+        """, (date, EVENT_VERSION))
     ppos_map = _load_ppos(date)
     ignition = execute_query(
         """
@@ -119,12 +122,12 @@ def _build_rows(date: str) -> List[Tuple]:
             ppos = ppos_map.get(code)
             rows.append((
                 date, code, "event_E1", MODEL_VERSION, 1.0, _e1_rank(ppos),
-                _e1_grade(ppos), Json({"source": "evt_v6", "ppos": ppos,
+                _e1_grade(ppos), Json({"source": EVENT_VERSION, "ppos": ppos,
                                        "rule": "E1 rank = ppos / 0.40"})))
         else:
             rows.append((
                 date, code, f"event_{etype}", MODEL_VERSION, 1.0, WATCH_RANK,
-                etype, Json({"source": "evt_v6", "rule": "watch event"})))
+                etype, Json({"source": EVENT_VERSION, "rule": "watch event"})))
     for r in ignition:
         code = str(r["concept_code"])
         rows.append((

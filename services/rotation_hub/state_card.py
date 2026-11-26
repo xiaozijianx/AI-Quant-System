@@ -79,6 +79,26 @@ Q4C_VOL_BUFFER_DAYS = 45
 # 取 1e-4 后相邻名次差约 1e-7 可区分; 对概率本身的影响 <= 0.01pp, 显示精度不变。
 Q4C_TIE_W = 1e-4
 
+# Q4c 佐证基线(11 档, 2026-11-26 重估): 阶段 x 天数桶 的 5 日累计 -8% 回撤率。
+# 窗口 2025-01-13~2026-11-24, filter 口径 147,322 行, 每格样本 >= 2,000。
+# 与 6 档表**不可比**:"高位=高回撤"的直觉在 11 档不成立——风险集中在低位与分歧
+# (冰点 8.6% / 低位启动 7.3% / 中位分歧 5.5%), 高位横盘与高潮反而最低(1.4% / 1.7%)。
+# 重新生成: .tmp\probe_q4c_stage.py 与 .tmp\q4c_overall.py。
+Q4C_STAGE_RATE_HMM = {
+    "ice": (0.094, 0.107, 0.047),
+    "low_shift": (0.048, 0.045, 0.048),
+    "low_start": (0.066, 0.099, 0.051),
+    "mid_shrink": (0.025, 0.029, 0.009),
+    "mid_diverge": (0.056, 0.045, 0.039),
+    "mid_limit": (0.029, 0.022, 0.011),
+    "high_stall": (0.028, 0.024, 0.020),
+    "high_flat": (0.016, 0.014, 0.005),
+    "advance": (0.025, 0.018, 0.030),
+    "high_spike": (0.031, 0.028, 0.025),
+    "climax": (0.011, 0.021, 0.030),
+}
+Q4C_STAGE_RATE_HMM_FALLBACK = 0.038
+
 # Q5c 未来爆发(2026-11-14 定口径): 未来 3 个交易日内任一日达到 burst 档。
 # 主口径用"当日档位 x 阶段桶"16 格的历史发生率, 扩张窗口, 标签 3 日到期才可用;
 # 每格至少 100 个成熟样本, 不做逐级回退, 样本不足直接 unavailable。
@@ -127,11 +147,19 @@ def b1_main_enabled() -> bool:
 
 
 HMM_MAIN = STATE_VERSION == HMM_VERSION
+# 全档位集合: 6 档定宽列用 STAGES, 11 档分布用 ALPHABET。
+# _dist 的兜底如果仍按 STAGES 建键, 11 档下的先验会整片归零(静默错)。
+ALPHABET = (tuple(HMM_KEYS[k] for k in sorted(HMM_KEYS)) if HMM_MAIN else STAGES)
 
 # Q3b/Q4b 的目标名：11 档下不再是固定集合，而是"相对当前档的走高/走低"，
 # 证据里用参数名标注，避免把 6 档的"发酵+推进"文案带到 11 档。
 Q3B_TARGET = "rise_rank" if HMM_MAIN else "enter_ferment_or_advance"
 Q4B_TARGET = "lower_weak" if HMM_MAIN else "enter_ebb"
+
+# Q3a 主口径 = 当日启动事件。6 档下只有 E1(低位异动);
+# 11 档下"启动"按走高定义, E1 与 E5(破位反转) 都指向 low_shift, 二者合并即当期启动。
+CARD_EVENT_VERSION = "evt_v7" if HMM_MAIN else "evt_v6"
+CARD_START_EVENTS = ("E1", "E5") if HMM_MAIN else ("E1",)
 
 
 def _label(stage: Any) -> Any:
@@ -245,12 +273,12 @@ def _dist(counts: Dict[Tuple[str, str, str], int],
           counts_stage: Dict[Tuple[str, str], int],
           counts_global: Dict[str, int],
           stage: str, bucket: str) -> Dict[str, float]:
-    base = {s: counts.get((stage, bucket, s), 0) for s in STAGES}
+    base = {s: counts.get((stage, bucket, s), 0) for s in ALPHABET}
     if sum(base.values()) < 20:
-        base = {s: counts_stage.get((stage, s), 0) for s in STAGES}
+        base = {s: counts_stage.get((stage, s), 0) for s in ALPHABET}
     if sum(base.values()) < 50:
-        base = {s: counts_global.get(s, 0) for s in STAGES}
-    vals = {s: base[s] + 0.5 for s in STAGES}
+        base = {s: counts_global.get(s, 0) for s in ALPHABET}
+    vals = {s: base[s] + 0.5 for s in ALPHABET}
     total = sum(vals.values())
     return {s: round(v / total, 4) for s, v in vals.items()}
 
@@ -359,7 +387,7 @@ def build_prior_series(start: str, end: str) -> Dict[str, Dict[str, Any]]:
 def _prior(prior: Dict[str, Any], stage: str, stage_days: Optional[float],
            horizon: int) -> Dict[str, float]:
     if not prior or "h1" not in prior:
-        return {s: round(1.0 / len(STAGES), 4) for s in STAGES}
+        return {s: round(1.0 / len(ALPHABET), 4) for s in ALPHABET}
     if horizon == 1:
         return _dist(prior["h1"], prior["h1_stage"], prior["h1_global"],
                      stage, _bucket(stage_days))
@@ -756,8 +784,13 @@ def build_q5c_series(start: str, end: str) -> Dict[str, Dict[str, Any]]:
 
 
 def _q4c_stage_rate(stage: str, stage_days: Optional[float]) -> float:
-    """Q4c 佐证: 阶段 x 天数 的 5 日 -8% 回撤实测基线 (2026-11-13)."""
+    """Q4c 佐证: 阶段 x 天数 的 5 日 -8% 回撤实测基线."""
     d = 0 if stage_days is None else int(stage_days)
+    if HMM_MAIN:
+        row = Q4C_STAGE_RATE_HMM.get(stage)
+        if row is None:
+            return Q4C_STAGE_RATE_HMM_FALLBACK
+        return row[0] if d <= 3 else (row[1] if d <= 7 else row[2])
     if stage == "advance":
         return 0.065 if d <= 3 else (0.054 if d <= 7 else 0.036)
     if stage == "climax":
@@ -836,22 +869,23 @@ def _load_parts(date: str) -> Dict[str, Any]:
         """, (date, list(P5_VERSIONS)))
     e1 = execute_query(
         """
-        SELECT concept_code FROM rotation_event_label
-        WHERE trade_date = %s AND event_version = 'evt_v6' AND event_type = 'E1'
-        """, (date,))
-    # 当日全部事件 (evt_v6), 供 Q1/Q2/Q3b/Q4b/Q4c/Q5b/Q9 的事件格使用
+        SELECT concept_code, event_type FROM rotation_event_label
+        WHERE trade_date = %s AND event_version = %s
+          AND event_type = ANY(%s)
+        """, (date, CARD_EVENT_VERSION, list(CARD_START_EVENTS)))
+    # 当日全部事件 (当前口径), 供 Q1/Q2/Q3b/Q4b/Q4c/Q5b/Q9 的事件格使用
     events = execute_query(
         """
         SELECT concept_code, event_type
         FROM rotation_event_label
-        WHERE trade_date = %s AND event_version = 'evt_v6'
-        """, (date,))
-    # Q3a 佐证: evt_v6 的 E4, 与主口径 E1 同源, 目标发酵
+        WHERE trade_date = %s AND event_version = %s
+        """, (date, CARD_EVENT_VERSION))
+    # Q3a 佐证: E4, 与主口径 E1 同源, 目标中位分歧
     e4 = execute_query(
         """
         SELECT concept_code FROM rotation_event_label
-        WHERE trade_date = %s AND event_version = 'evt_v6' AND event_type = 'E4'
-        """, (date,))
+        WHERE trade_date = %s AND event_version = %s AND event_type = 'E4'
+        """, (date, CARD_EVENT_VERSION))
     return {"state": state, "scores": scores, "ignition": ignition,
             "start": start_sig, "stage": stage_sig, "p5": p5, "e1": e1,
             "events": events, "e4": e4}
@@ -937,6 +971,10 @@ def compute_day(date: str, prior: Dict[str, Any],
     if not p5.empty:
         p5["concept_code"] = p5["concept_code"].astype(str)
     e1_codes = {str(r["concept_code"]) for r in parts["e1"]}
+    # 11 档下 E1/E5 都算当期启动, 记下具体命中的是哪一个, 写进 evidence
+    e1_names: Dict[str, set] = {}
+    for r in parts["e1"]:
+        e1_names.setdefault(str(r["concept_code"]), set()).add(str(r["event_type"]))
     e4_codes = {str(r["concept_code"]) for r in parts["e4"]}
     # Q3a 位置口径: 取 state_v2 的 ppos, 供位置分级与点火启动型使用
     ppos_map: Dict[str, float] = {}
@@ -1145,7 +1183,10 @@ def compute_day(date: str, prior: Dict[str, Any],
             start_targets_now = ()
             start_eligible = not in_role(stage, "started")
         if not start_eligible:
-            n3_start = 0.0
+            # 已经在向上动的档里 → "启动概率"没有定义域。
+            # 这里必须写 NULL 而不是 0: 0 会被下游当成"启动概率为零"参与排序与均值,
+            # 和"不适用"完全不是一回事(2026-11-26 修正)。
+            n3_start = None
             n3_start_status = "unavailable"
         else:
             n3_start = round(_sp if HMM_MAIN else prob_sum(p3, "start"), 4)
@@ -1153,13 +1194,15 @@ def compute_day(date: str, prior: Dict[str, Any],
         # 纯历史先验(不含 n3 实时预测), 作佐证对照
         prior_pure = _prior(prior, stage, days, 3)
         if not start_eligible:
-            prior_start = 0.0
+            prior_start = None
         elif HMM_MAIN:
             prior_start = round(start_prob(prior_pure, stage)[0] or 0.0, 4)
         else:
             prior_start = round(prob_sum(prior_pure, "start"), 4)
+        # 内部打分需要数值: 不适用时按 0 参与 max/阈值判断, 但落库值仍是 None
+        n3_num = 0.0 if n3_start is None else n3_start
         # 旧实现 max 合成值, 仅供对照, 不参与页面排序
-        p_next3 = round(max(ml_p, ferment_sig, n3_start), 4)
+        p_next3 = round(max(ml_p, ferment_sig, n3_num), 4)
         # 主口径 = n3 导出; 旧 ML 5 日(收益标签)降为佐证
         p_next3_primary = n3_start
         start_next3_status = n3_start_status
@@ -1167,7 +1210,7 @@ def compute_day(date: str, prior: Dict[str, Any],
         if e1_hit:
             start_state = "confirmed"
         elif tier in ("T1", "T2") \
-                or (n3_start >= 0.20 and start_eligible) \
+                or (n3_num >= 0.20 and start_eligible) \
                 or p_now >= 0.30:
             start_state = "suspected"
         else:
@@ -1186,8 +1229,9 @@ def compute_day(date: str, prior: Dict[str, Any],
             "start_model": round(ml_p, 4),
             "stage_ferment_3d": round(ferment_sig, 4),
             "stage_ebb_3d": round(ebb_sig, 4),
-            "prior_3d_ferment_advance": round(prior_start, 4),
-            "n3_ferment_advance": round(n3_start, 4),
+            "prior_3d_ferment_advance": None if prior_start is None else round(prior_start, 4),
+            "n3_ferment_advance": None if n3_start is None else round(n3_start, 4),
+            "start_applicable": start_eligible,
             # 视野标注: Q3a 为当期确认(0 日), Q3b 为未来 3 日阶段口径, 不得互相比较
             "now_target": "start_now", "now_horizon": 0,
             "next3_target": Q3B_TARGET, "next3_horizon": 3,
@@ -1199,7 +1243,8 @@ def compute_day(date: str, prior: Dict[str, Any],
             # 旧实现 max 合成值, 仅供对照, 不参与页面排序
             "legacy_start_now": round(max(tier_p, e1_p, ml_p), 4),
             "legacy_start_next3": round(
-                max(max(tier_p, e1_p, ml_p), ferment_sig, prior_start), 4),
+                max(max(tier_p, e1_p, ml_p), ferment_sig,
+                    0.0 if prior_start is None else prior_start), 4),
             "core_ret5": (None if code not in ig_map else
                           (None if pd.isna(ig_map[code].core_ret5)
                            else float(ig_map[code].core_ret5))),
@@ -1227,14 +1272,15 @@ def compute_day(date: str, prior: Dict[str, Any],
             ebb_targets_now = ()
             ebb_eligible = not in_role(stage, "ebb")
         if not ebb_eligible:
-            n3_ebb = 0.0
+            # 同 Q3b: 已经在弱档里, "退潮概率"没有定义域, 写 NULL 不写 0
+            n3_ebb = None
             n3_ebb_status = "unavailable"
         else:
             n3_ebb = round(_ep if HMM_MAIN else prob_sum(p3, "ebb"), 4)
             n3_ebb_status = "validated" if code in probs3 else "heuristic"
         _prior_ebb = _prior(prior, stage, days, 3)
         if not ebb_eligible:
-            prior_ebb3 = 0.0
+            prior_ebb3 = None
         elif HMM_MAIN:
             prior_ebb3 = round(ebb_prob(_prior_ebb, stage)[0] or 0.0, 4)
         else:
@@ -1298,9 +1344,12 @@ def compute_day(date: str, prior: Dict[str, Any],
                           "role": "佐证: 加速确认, 非启动"}},
             {"signal_key": "q3a_event_now",
              "value": 1.0 if e1_hit else 0.0,
-             "value_text": "E1" if e1_hit else None,
+             "value_text": ("+".join(sorted(e1_names.get(code) or ()))
+                            if e1_hit else None),
              "status": "shadow" if e1_hit else "unavailable",
-             "evidence": {"event": "E1", "version": "evt_v6",
+             "evidence": {"event": ("+".join(CARD_START_EVENTS) if HMM_MAIN
+                                    else "E1"),
+                          "version": CARD_EVENT_VERSION,
                           "role": "主口径: 当期启动"}},
             {"signal_key": "q3a_e1_grade",
              "value": None,
@@ -1312,8 +1361,8 @@ def compute_day(date: str, prior: Dict[str, Any],
              "value": 1.0 if code in e4_codes else 0.0,
              "value_text": "E4" if code in e4_codes else None,
              "status": "shadow" if code in e4_codes else "unavailable",
-             "evidence": {"event": "E4", "version": "evt_v6",
-                          "role": "佐证: 目标发酵的预警事件"}},
+             "evidence": {"event": "E4", "version": CARD_EVENT_VERSION,
+                          "role": "佐证: 指向中位分歧的预警事件"}},
             {"signal_key": "q3a_rule_start",
              "value": 1.0 if rule_start else 0.0,
              "value_text": tier if rule_start else None,
@@ -1324,15 +1373,16 @@ def compute_day(date: str, prior: Dict[str, Any],
             # Q3b: n3 分布上的启动概率。6 档 = P(发酵)+P(推进) 固定集合;
             # 11 档 = P(进入比自己强且属向上动的档), 目标随当前档变化, 故 target
             # 标成 rise_rank, 并把本次的 from/to 一起留下——跨档的数值不可比。
-            {"signal_key": "q3b_n3_start", "value": round(n3_start, 4),
+            {"signal_key": "q3b_n3_start", "value": n3_start,
              "status": n3_start_status,
              "evidence": {"horizon": 3, "target": Q3B_TARGET,
                           "from": ("state_model_n3" if not HMM_MAIN else stage),
                           "to": (None if not HMM_MAIN else list(start_targets_now)),
+                          "applicable": start_eligible,
                           "role": ("主口径: 未来启动概率" if not HMM_MAIN
                                    else "未来 3 日走高(11 档相对口径)")}},
-            {"signal_key": "q3b_prior_3d", "value": round(prior_start, 4),
-             "status": "heuristic" if prior_start > 0 else "unavailable",
+            {"signal_key": "q3b_prior_3d", "value": prior_start,
+             "status": "unavailable" if prior_start is None else "heuristic",
              "evidence": {"horizon": 3, "stage": ("up_move" if HMM_MAIN else "ferment+advance"),
                           "role": "佐证: 纯历史先验, 覆盖全但弱(最高 20% 16.9%)"}},
             # Q3b 主口径(2026-11-18): B1 12 类折回结构后的发酵+推进概率
@@ -1349,11 +1399,12 @@ def compute_day(date: str, prior: Dict[str, Any],
                           "method": "历史阶段转移众数"}},
             # Q4b: n3 分布上的退潮概率。6 档 = P(ebb); 11 档 = P(进入更弱的档),
             # 目标随当前档变化, 跨档不可比。
-            {"signal_key": "q4b_n3_ebb", "value": round(n3_ebb, 4),
+            {"signal_key": "q4b_n3_ebb", "value": n3_ebb,
              "status": n3_ebb_status,
              "evidence": {"horizon": 3, "target": Q4B_TARGET,
                           "from": ("state_model_n3" if not HMM_MAIN else stage),
                           "to": (None if not HMM_MAIN else list(ebb_targets_now)),
+                          "applicable": ebb_eligible,
                           "role": ("主口径: 3 日退潮概率" if not HMM_MAIN
                                    else "未来 3 日走低(11 档相对口径)")}},
             {"signal_key": "q4b_prior_ebb_3d", "value": prior_ebb3,
@@ -1588,7 +1639,7 @@ def compute_day(date: str, prior: Dict[str, Any],
             "value": 1.0 if b3_hit else 0.0,
             "value_text": "B3" if b3_hit else None,
             "status": "shadow" if b3_hit else "unavailable",
-            "evidence": {"event": "B3", "version": "evt_v6", "horizon": 10,
+            "evidence": {"event": "B3", "version": CARD_EVENT_VERSION, "horizon": 10,
                          "post_5d": 0.94, "post_10d": -2.31,
                          "role": "佐证(反向): 退潮已启动, 10 日视野"},
         })
