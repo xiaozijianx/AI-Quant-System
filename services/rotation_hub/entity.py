@@ -16,6 +16,7 @@ from services.rotation_state.model import STAGE_LABELS
 from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
 from services.rotation_state.store import get_detail, load_entity_history
+from services.rotation_state.state_roles import in_role
 from services.rotation_state.versions import MAIN as STATE_VERSION
 from services.rotation_state.versions import is_hmm
 
@@ -812,9 +813,10 @@ def _build_row_answers(detail: Dict[str, Any],
         (q0 or {}).get("status")
         or ("validated" if q0_label else "unavailable"), 0)
 
-    # Q1 当前状态: B1 主口径给复合状态 + 趋势档 + 方向, 只留一句
+    # Q1 当前状态: 主口径是 11 档时直接给 11 档语义(B1 只作佐证列);
+    # B1 主口径时给复合状态 + 趋势档 + 方向, 只留一句
     b1_label = detail.get("state_b1_label")
-    if b1_label and str(b1_label) != "unknown":
+    if b1_label and not HMM_MAIN and str(b1_label) != "unknown":
         parts = [str(b1_label)]
         band_txt = {"weak": "趋势弱", "mid": "趋势中",
                     "strong": "趋势强"}.get(str(detail.get("trend_band") or ""))
@@ -849,7 +851,7 @@ def _build_row_answers(detail: Dict[str, Any],
     top = max(valid, key=valid.get) if valid else None
     sw = detail.get("next3_switch") or {}
     if top:
-        ans = (f"3 日后最可能{STAGE_LABELS.get(top, top)}"
+        ans = (f"3 日后最可能{_label_of(top)}"
                f"（{_pct_text(valid[top])}）{q2_tag}")
         if sw.get("top1_label"):
             ans += f"；切换去{sw['top1_label']}（{_pct_text(sw.get('top1_p'))}）"
@@ -875,14 +877,17 @@ def _build_row_answers(detail: Dict[str, Any],
     if p_next is None:
         p_next = detail.get("p_start_next3_v2")
         q3b_tag = "（v2）" if p_next is not None else ""
-    if stage in ("ferment", "advance", "climax"):
-        ans = f"已在{STAGE_LABELS.get(stage, stage)}，不算新启动"
+    # "已启动" 用状态角色判定: 六档是 ferment/advance/climax, 11 档是向上动档,
+    # 写死档名在切换口径后会永远走 else 分支(显示"未来启动未覆盖")。
+    started_now = in_role(stage, "started") if stage else False
+    if started_now:
+        ans = f"已在{_label_of(stage)}，不算新启动"
     elif p_next is not None:
         ans = f"未来 3 日启动 {_pct_text(p_next)}{q3b_tag}"
     else:
         ans = "未来启动未覆盖"
     add("Q3b", "未来启动", ans,
-        ("not_applicable" if stage in ("ferment", "advance", "climax")
+        ("not_applicable" if started_now
          else ("shadow" if q3b_tag else detail.get("start_next3_status"))
          or ("shadow" if p_next is not None else "unavailable")), 3)
 

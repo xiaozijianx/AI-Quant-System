@@ -35,10 +35,10 @@ from services.rotation_eval.drawdown_prior import (
 from services.rotation_state import q4b_calib
 from services.rotation_state.model import STAGE_LABELS
 from services.rotation_state.state_roles import (
-    ebb_prob, in_role, prob_sum, project_to_six, start_prob,
+    HMM_LADDER, ebb_prob, in_role, prob_sum, project_to_six, start_prob,
 )
 from services.rotation_state.stage_hmm import STAGE_KEYS as HMM_KEYS
-from services.rotation_state.stage_hmm import STAGE_LABELS as HMM_LABELS
+from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS_BY_IDX
 from services.rotation_state.versions import HMM_VERSION, MAIN as STATE_VERSION
 from services.rotation_state.versions import b1_main_enabled as _b1_main_enabled
 
@@ -51,10 +51,20 @@ from .structure import load_panel as load_structure_panel
 
 OUT_TABLE = "rotation_state_card_daily"
 SIGNAL_TABLE = "rotation_signal_daily"
-# 读取端一律读主表(其他模块写的 q5b/q0 等仍要从这里取);
-# 写入端在影子口径下另开一张同名后缀表, 避免与主口径同键互相覆盖。
-SIGNAL_WRITE_TABLE = (SIGNAL_TABLE if STATE_VERSION == "state_v2"
-                      else f"{SIGNAL_TABLE}_{STATE_VERSION}")
+# `stage_hmm.STAGE_LABELS` 是按 int 编号(0..10)索引的, 页面要用英文键查, 先翻译一次。
+# 早期版本直接 import 过来当 {英文键: 中文} 用, 导致 11 档标签全部回落成英文键。
+HMM_LABELS = {HMM_KEYS[k]: _HMM_LABELS_BY_IDX[k] for k in HMM_KEYS}
+# 长表信号的写入目标:
+# - **主口径进程**(不带 ROTATION_SHADOW)一律写主表, 这样页面/评估的既有读取端
+#   不需要知道当前是哪个口径(全仓有 30+ 处读 `rotation_signal_daily`);
+# - **影子进程**(带 ROTATION_SHADOW=1, 例如 hmm 影子回填、切换后保留的 v2 对照)
+#   写同名后缀表, 避免与主口径同键互相覆盖。
+# 切换口径时**不需要**改读取端, 只需要把主进程的 ROTATION_STATE 换过去;
+# 早期实现按 state_version 决定写哪张表, 那是影子期的临时做法, 切换后会
+# 出现"写影子表、读主表"的错配(P6 审计发现)。
+SHADOW_RUN = os.getenv("ROTATION_SHADOW", "").strip().lower() in ("1", "true", "yes", "on")
+SIGNAL_WRITE_TABLE = ((f"{SIGNAL_TABLE}_{STATE_VERSION}" if SHADOW_RUN
+                       else SIGNAL_TABLE))
 # 6 个定宽历史列（p_next1_*/p_next3_*）的档名。
 # 11 档口径下这两个字段组由 state_roles.project_to_six 投影填充，只作向后兼容；
 # 决策与页面一律读 p_next1_hmm / p_next3_hmm 的 jsonb。
@@ -2663,7 +2673,10 @@ def load_overview_lists(date: str, limit: int = 8) -> Dict[str, Any]:
         f"SELECT climax_level, COUNT(*) AS n FROM {OUT_TABLE} "
         "WHERE trade_date = %s GROUP BY 1", (date,))}
     # 变化视图并入 Q1: 相邻交易日阶段迁移 + 形态 (正常/跳级/反复), 不单独成问题域
-    LIFECYCLE = ("ice", "ferment", "advance", "climax", "diverge", "ebb")
+    # 11 档口径下用状态角色里的强弱序, 否则所有迁移都会落到 "unknown"(6 档序里查不到 11 档键)。
+    LIFECYCLE = (tuple(HMM_LADDER) if HMM_MAIN
+                 else ("ice", "ferment", "advance", "climax", "diverge",
+                       "ebb"))
 
     def _change_kind(prev: str, cur: str, back5: str) -> str:
         if prev not in LIFECYCLE or cur not in LIFECYCLE:

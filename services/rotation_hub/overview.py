@@ -44,6 +44,8 @@ from .state_card import b1_main_enabled, load_overview_lists
 from .state_label import attach_stage_label
 from .three_axis_view import load_three_axis
 from .utils import f, i, merge_state_into_rotation, normalize_state
+from .utils import stage_priority
+from services.rotation_state.state_roles import in_role, members as role_members
 
 _RISK_RANK_ON = ("on", "1", "true", "yes")
 
@@ -320,7 +322,9 @@ def build_conclusion(market: Dict[str, Any], strong: List[Dict[str, Any]],
         t2 = ignition.get("t2_count") or 0
         names = "、".join(x["concept_name"] for x in ignition["items"][:3])
         lines.append(f"启动确认：T1 {t1} 个 / T2 {t2} 个（{names}），仅观察不生成指令。")
-    watch = [x for x in ferment if x.get("stage") in ("start", "ferment")]
+    watch = [x for x in ferment if (in_role(x.get("stage") or "", "start")
+                                    if HMM_MAIN
+                                    else x.get("stage") in ("start", "ferment"))]
     if watch:
         names = "、".join(x["concept_name"] for x in watch[:3])
         lines.append(f"观察：{names} 仍处于启动/发酵阶段，关注明日能否继续扩散。")
@@ -352,7 +356,10 @@ def _start_read(ev: Dict[str, Any], stage: str = "") -> Any:
     grade = (ev.get("q3a_e1_grade") or {}).get("value_text")
     if not grade:
         return None, None, None
-    direction = "reverse" if stage in ("advance", "climax") else "support"
+    # 已在高位时启动信号是"滞后确认": 用状态角色判定, 11 档下写死 6 档名会永远不成立
+    direction = ("reverse" if (in_role(stage, "hot") if HMM_MAIN
+                               else stage in ("advance", "climax"))
+                 else "support")
     base = "启动滞后" if direction == "reverse" else {
         "strong": "强启动", "deep": "深低位"}.get(str(grade), "普通启动")
     corr = []
@@ -762,13 +769,20 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
         for r in rotation[:8]
     ]
 
-    active_stages = ("start", "ferment", "advance")
+    # 发酵榜 = 已启动但还没走强的档; 退潮榜 = 弱势链。
+    # 11 档口径下写死 6 档键会让两个榜单恒为空, 改由状态角色给出成员。
+    if HMM_MAIN:
+        active_stages = role_members("start")
+        weak_stages = role_members("weak")
+    else:
+        active_stages = ("start", "ferment", "advance")
+        weak_stages = ("ebb", "ice")
     ferment_raw = [
         r for r in state_rows
         if (r.get("stage") in active_stages) and str(r["entity_key"]) in rotation_by_code
     ]
     ferment_raw.sort(
-        key=lambda r: (STAGE_PRIORITY.get(r.get("stage") or "", 0),
+        key=lambda r: (stage_priority(r.get("stage") or ""),
                        f(r.get("sentiment_score")) or 0,
                        _lu_of(str(r["entity_key"]), i(r.get("limit_up_count"))),
                        r.get("entity_name") or ""),
@@ -781,10 +795,10 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
 
     ebb_raw = [
         r for r in state_rows
-        if (r.get("stage") in ("ebb", "ice")) and str(r["entity_key"]) in rotation_by_code
+        if (r.get("stage") in weak_stages) and str(r["entity_key"]) in rotation_by_code
     ]
     ebb_raw.sort(
-        key=lambda r: (STAGE_PRIORITY.get(r.get("stage") or "", 0),
+        key=lambda r: (stage_priority(r.get("stage") or ""),
                         -_lu_of(str(r["entity_key"]), i(r.get("limit_up_count"))),
                         -(f(r.get("sentiment_score")) or 0)),
         reverse=True,

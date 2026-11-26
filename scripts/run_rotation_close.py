@@ -425,7 +425,7 @@ def run_steps(start: str, end: str, event_start: str,
         def _hmm_shadow():
             import json
             import subprocess
-            env = dict(os.environ, ROTATION_STATE="hmm11")
+            env = dict(os.environ, ROTATION_STATE="hmm11", ROTATION_SHADOW="1")
             tmp_dir = os.path.join(str(ROOT), "data", "tmp")
             os.makedirs(tmp_dir, exist_ok=True)
             out_path = os.path.join(tmp_dir, "hmm_shadow_result.json")

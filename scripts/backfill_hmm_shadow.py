@@ -26,6 +26,9 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 os.environ.setdefault("ROTATION_STATE", "hmm11")
+# 这是影子工具: 长表固定写后缀表(ROTATION_SHADOW=1), 不动主口径的信号行。
+# 切换主口径之后若要留 v2 对照, 把它换成 ROTATION_STATE=state_v2 再跑即可。
+os.environ.setdefault("ROTATION_SHADOW", "1")
 
 from services.rotation.rotation_core import execute_query  # noqa: E402
 from services.rotation_state import q4b_calib, versions  # noqa: E402
