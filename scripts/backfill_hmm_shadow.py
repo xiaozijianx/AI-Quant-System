@@ -50,7 +50,10 @@ def backfill(start: str, end: str) -> Dict[str, Any]:
         return {"ok": False, "message": "窗口内没有 hmm 状态行"}
 
     t0 = time.time()
-    priors = state_card.build_prior_series(dates[0], dates[-1])
+    # 先验必须用足够长的历史窗口: build_prior_series 需要前一交易日的档位来统计迁移,
+    # 只传单日窗口会退化成空表(merge on prev_date 报 dtype 错)。
+    prior_start = state_card.PRIOR_START if hasattr(state_card, "PRIOR_START") else "2026-01-26"
+    priors = state_card.build_prior_series(prior_start, dates[-1])
     m1 = predict_range(dates[0], dates[-1], 1)
     m3 = predict_range(dates[0], dates[-1], 3)
     print("prior+predict %.1fs, %d 个交易日" % (time.time() - t0, len(dates)))
@@ -78,12 +81,18 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--start", default="2026-10-27")
     ap.add_argument("--end", default=None)
+    ap.add_argument("--out", default=None, help="把结果写成 JSON(供父进程读取)")
     args = ap.parse_args()
     end = args.end or str(execute_query(
         "SELECT MAX(trade_date) AS d FROM trade_rotation_state_hmm")[0]["d"])[:10]
     print("mode=%s shadow_table=%s" % (versions.STATE_MAIN,
                                        state_card.SIGNAL_WRITE_TABLE))
-    print(backfill(args.start, end))
+    result = backfill(args.start, end)
+    print(result)
+    if args.out:
+        import json
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(result, fh, ensure_ascii=False)
     return 0
 
 

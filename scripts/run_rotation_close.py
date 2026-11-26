@@ -419,23 +419,38 @@ def run_steps(start: str, end: str, event_start: str,
         from services.rotation_hub.burst_quality import build_daily as build_burst_quality
         _do("burst_quality", lambda: build_burst_quality(end))
 
-        if "hmm_shadow" in steps:
-            # P5 影子并行: 主口径仍是默认六档, 这里用子进程按 hmm11 再算一遍,
-            # 只写 *_hmm 列与 rotation_signal_daily_hmm11, 不动主口径任何值。
-            def _hmm_shadow():
-                import subprocess
-                env = dict(os.environ, ROTATION_STATE="hmm11")
-                proc = subprocess.run(
-                    [sys.executable,
-                     os.path.join(str(ROOT), "scripts", "backfill_hmm_shadow.py"),
-                     "--start", end, "--end", end],
-                    cwd=str(ROOT), env=env, capture_output=True, text=True)
-                ok = proc.returncode == 0
-                tail = (proc.stdout or proc.stderr or "").strip().splitlines()
-                return {"ok": ok, "returncode": proc.returncode,
-                        "tail": tail[-1] if tail else "",
-                        "stdout_tail": tail[-3:]}
-            _do("hmm_shadow", _hmm_shadow)
+    if "hmm_shadow" in steps:
+        # P5 影子并行: 主口径仍是默认六档, 这里用子进程按 hmm11 再算一遍,
+        # 只写 *_hmm 列与 rotation_signal_daily_hmm11, 不动主口径任何值。
+        def _hmm_shadow():
+            import json
+            import subprocess
+            env = dict(os.environ, ROTATION_STATE="hmm11")
+            tmp_dir = os.path.join(str(ROOT), "data", "tmp")
+            os.makedirs(tmp_dir, exist_ok=True)
+            out_path = os.path.join(tmp_dir, "hmm_shadow_result.json")
+            if os.path.exists(out_path):
+                os.remove(out_path)
+            proc = subprocess.run(
+                [sys.executable,
+                 os.path.join(str(ROOT), "scripts", "backfill_hmm_shadow.py"),
+                 "--start", end, "--end", end, "--out", out_path],
+                cwd=str(ROOT), env=env, capture_output=True, text=True)
+            ok = proc.returncode == 0
+            detail = {}
+            if os.path.exists(out_path):
+                try:
+                    with open(out_path, encoding="utf-8") as fh:
+                        detail = json.load(fh)
+                except Exception:  # noqa: BLE001
+                    detail = {}
+            err = (proc.stderr or "").strip().splitlines()
+            return {"ok": ok and bool(detail.get("ok")),
+                    "returncode": proc.returncode,
+                    "rows": detail.get("signals"), "card": detail.get("card"),
+                    "q2": detail.get("q2"),
+                    "tail": err[-1] if err and not ok else ""}
+        _do("hmm_shadow", _hmm_shadow)
 
     if "q5c_shadow" in steps:
         # P3 M3: Q5c 影子模型, 只写 shadow 信号, 不进主口径
@@ -496,7 +511,7 @@ def main():
     parser.add_argument("--catchup-days", type=int, default=30,
                         help="漏跑后自动补齐的最大交易日数")
     parser.add_argument("--event-days", type=int, default=30, help="事件重算交易日数")
-    parser.add_argument("--steps", default="members,micro_features,chain,state_v2,hmm,events,ignition,event_bridge,row_evidence,ml,three_axis,p5,stage,state_card,q5c_shadow,q5c_primary,b1,catchup,observation",
+    parser.add_argument("--steps", default="members,micro_features,chain,state_v2,hmm,events,ignition,event_bridge,row_evidence,ml,three_axis,p5,stage,state_card,hmm_shadow,q5c_shadow,q5c_primary,b1,catchup,observation",
                         help="逗号分隔, 可选 members/micro_features/chain/state_v2/hmm/events/ignition/event_bridge/row_evidence/ml/three_axis/p5/stage/state_card/q5c_shadow/q5c_primary/b1/catchup/observation")
     args = parser.parse_args()
 
