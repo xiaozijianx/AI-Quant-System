@@ -32,6 +32,7 @@ from services.rotation_eval.drawdown_prior import (
     build_many as build_dd_prior,
     lookup as dd_lookup,
 )
+from services.rotation_state import q4b_calib
 from services.rotation_state.model import STAGE_LABELS
 from services.rotation_state.state_roles import (
     ebb_prob, in_role, prob_sum, project_to_six, start_prob,
@@ -1282,6 +1283,12 @@ def compute_day(date: str, prior: Dict[str, Any],
         else:
             n3_ebb = round(_ep if HMM_MAIN else prob_sum(p3, "ebb"), 4)
             n3_ebb_status = "validated" if code in probs3 else "heuristic"
+        # 水平校准(仅 11 档): 模型在下跌段系统性偏低, 用近 20 个已实现日的
+        # 实际/预测比整体缩放。只动水平不动排序, 详见 q4b_calib 模块注释。
+        q4b_mult = q4b_calib.latest_mult(date) if HMM_MAIN else 1.0
+        n3_ebb_raw = n3_ebb
+        if n3_ebb is not None and abs(q4b_mult - 1.0) > 1e-9:
+            n3_ebb = q4b_calib.calibrate(n3_ebb, q4b_mult)
         _prior_ebb = _prior(prior, stage, days, 3)
         if not ebb_eligible:
             prior_ebb3 = None
@@ -1409,8 +1416,18 @@ def compute_day(date: str, prior: Dict[str, Any],
                           "from": ("state_model_n3" if not HMM_MAIN else stage),
                           "to": (None if not HMM_MAIN else list(ebb_targets_now)),
                           "applicable": ebb_eligible,
+                          "raw": n3_ebb_raw,
+                          "calib_mult": round(q4b_mult, 4),
                           "role": ("主口径: 3 日退潮概率" if not HMM_MAIN
                                    else "未来 3 日走低(11 档相对口径)")}},
+            # 校准前的原始模型概率: 校准模块只读它, 避免用"已校准值"再算校准
+            # 形成自我反馈(那样 mult 会被自己压低, 说不清是模型还是校准在起作用)。
+            {"signal_key": "q4b_n3_ebb_raw", "value": n3_ebb_raw,
+             "status": n3_ebb_status,
+             "evidence": {"horizon": 3, "target": Q4B_TARGET,
+                          "from": ("state_model_n3" if not HMM_MAIN else stage),
+                          "applicable": ebb_eligible,
+                          "role": "校准前原始概率(仅供校准与复算)"}},
             {"signal_key": "q4b_prior_ebb_3d", "value": prior_ebb3,
              "status": ("heuristic" if ebb_eligible else "unavailable"),
              "evidence": {"horizon": 3, "target": Q4B_TARGET,
