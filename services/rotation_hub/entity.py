@@ -366,13 +366,14 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                                    or q0_rows[0].get("value"))
         detail["market_regime_date"] = str(q0_rows[0]["d"])[:10]
     # 当日事件类型: 行答案 Q6 直接列事件, 不再取信号里的强弱描述
+    from services.rotation_hub.events import EVENT_VERSION as _EV_VERSION
     ev_today = execute_query(
         """
         SELECT event_type FROM rotation_event_label
-        WHERE concept_code = %s AND event_version = 'evt_v6'
+        WHERE concept_code = %s AND event_version = %s
           AND param_set = 'default' AND trade_date = %s
         ORDER BY event_type
-        """, (entity_key, actual_date))
+        """, (entity_key, _EV_VERSION, actual_date))
     detail["event_types"] = [str(r["event_type"]) for r in ev_today]
     card_rows = execute_query(
         """

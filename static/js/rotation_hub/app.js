@@ -526,7 +526,10 @@
       },
 
       eventTypeOrder() {
-        return ['E1', 'E4', 'E2', 'E3', 'B2', 'B1a', 'B3'];
+        const order = ['E1', 'E4', 'E2', 'E3', 'B2', 'B1a', 'B3'];
+        // E5(破位反转) 只在 11 档事件口径下产生; 六档口径下不显示该筛选项
+        if (this.eventTypeCount('E5') > 0 && !order.includes('E5')) order.push('E5');
+        return order;
       },
 
       eventTypeCount(t) {
@@ -548,6 +551,7 @@
           B2: '拥挤背离（观察）',
           B1a: '首次高潮（观察）',
           B3: '退潮事件（正式）',
+          E5: '破位反转（11 档预警）',
         };
         return map[t] || t;
       },
@@ -555,7 +559,7 @@
       eventTypeClass(t) {
         if (t === 'B3') return 'bg-red-100 text-red-700';
         if (t === 'E2') return 'bg-amber-100 text-amber-700';
-        if (t === 'E1' || t === 'E4') return 'bg-emerald-50 text-emerald-700';
+        if (t === 'E1' || t === 'E4' || t === 'E5') return 'bg-emerald-50 text-emerald-700';
         return 'bg-gray-100 text-gray-600';
       },
 

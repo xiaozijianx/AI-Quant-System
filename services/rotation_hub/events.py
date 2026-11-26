@@ -16,7 +16,10 @@ from typing import Any, Dict, List, Optional
 from services.rotation.rotation_core import execute_query
 from services.rotation_ml.event_quality import load_quality_signals
 
-EVENT_VERSION = "evt_v6"
+from services.rotation_state.versions import is_hmm
+
+# 事件口径随状态口径走: hmm11 下读 evt_v7(11 档靶子), 否则 evt_v6
+EVENT_VERSION = "evt_v7" if is_hmm() else "evt_v6"
 PARAM_SET = "default"
 RECENT_EVENTS = 5
 SHADOW_PER_TYPE = 5
@@ -38,9 +41,12 @@ SHADOW_TYPES: Dict[str, Dict[str, str]] = {
            "label": "拥挤背离（size_corr 0.166, 差 0.016）"},
     "B1a": {"family": "ebb", "mode": "shadow",
            "label": "首次高潮（仅 80+ 成员概念）"},
+    # evt_v7 新增: 深跌 15% 后炸板率由 0 转正, 指向低位异动
+    "E5": {"family": "start", "mode": "warning",
+           "label": "破位反转（11 档预警: 5 日内转低位异动 +18pp）"},
 }
 SHADOW_NOTE = "未通过三项门槛, 仅只读观察, 不参与统一分与排序"
-SHADOW_ORDER = ("E1", "E4", "E2", "E3", "B2", "B1a")
+SHADOW_ORDER = ("E1", "E4", "E2", "E3", "B2", "B1a") + (("E5",) if is_hmm() else ())
 # 事件浏览抽屉: 在 shadow 类型之外补 B3 退潮(正式事件), 便于查看全部事件
 B3_META = {"family": "ebb", "mode": "formal",
            "label": "退潮事件（已过门槛）"}
@@ -134,11 +140,11 @@ def load_shadow_events(end_date: Optional[str] = None,
             SELECT trade_date, concept_code, concept_name, event_type, trigger_value, stage
             FROM rotation_event_label
             WHERE event_version = %s AND param_set = %s
-              AND event_type IN ('E1', 'E2', 'E3', 'E4', 'B1a', 'B2')
+              AND event_type = ANY(%s)
               AND trade_date BETWEEN %s AND %s
             ORDER BY trade_date DESC, event_type, concept_code
             """,
-            (EVENT_VERSION, PARAM_SET, dates[0], dates[-1]),
+            (EVENT_VERSION, PARAM_SET, list(SHADOW_ORDER), dates[0], dates[-1]),
         )
     except Exception:
         return {"enabled": True, "date": end_date, "groups": [], "total": 0,

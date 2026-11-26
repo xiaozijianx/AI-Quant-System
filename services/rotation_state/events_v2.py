@@ -18,6 +18,9 @@ import pandas as pd
 from .define_v2 import _features, _load, _stage_series
 
 COOLDOWN = 5
+EVT_V6 = "evt_v6"
+EVT_V7 = "evt_v7"
+HMM_STATE_VERSION = "hmm11"
 # 事件角色: 决定验收口径, 不影响触发条件
 EVENT_ROLE = {
     "E1": "warn", "E2": "warn", "E4": "warn",
@@ -40,8 +43,12 @@ OBSERVE_EVENTS = ("E3", "B2")
 LEAD_DAYS = 3
 
 
-def _masks(df: pd.DataFrame) -> Dict[str, pd.Series]:
-    """按概念计算各事件的布尔序列."""
+def _masks(df: pd.DataFrame, version: str = EVT_V6) -> Dict[str, pd.Series]:
+    """按概念计算各事件的布尔序列.
+
+    `version=evt_v7` 时额外产出 E5(破位反转): 该事件用 11 档新增的
+    位置维度(dd_high20)与炸板率突变, 六档契约下不注册, 保持 v6 输出不变。
+    """
     g = df.groupby("concept_code", sort=False)
     v5_s_prev = g["v5_s"].shift(1)
     v5_s_prev3 = g["v5_s"].shift(3)
@@ -51,7 +58,7 @@ def _masks(df: pd.DataFrame) -> Dict[str, pd.Series]:
         lambda s: s.rolling(10, min_periods=1).max())
     ppos_prev5 = g["ppos"].shift(5)
 
-    return {
+    masks = {
         # 启动: 低位 + 速度由负转正 + 广度回升
         "E1": ((df["ppos"] < 0.40) & (df["v5_s"] > 0)
                & (v5_s_prev <= 0)
@@ -82,6 +89,15 @@ def _masks(df: pd.DataFrame) -> Dict[str, pd.Series]:
         "B3": ((df["ppos"] >= 0.25) & (df["v5_s"] < -0.03)
                & ((df["breadth_up_ratio"] < 0.40) | (df["dd10"] > 0.12))),
     }
+    if version == EVT_V7:
+        # E5 破位反转: 距 20 日高点跌幅 ≥15%, 且炸板率由 0 转正(开始有资金试探)
+        # 口径与 hmm 的同名列一致: dd_high20 = close_idx/high20 - 1
+        dd_high20 = (df["close_idx"] / df["high20"] - 1.0).clip(-1.0, 0)
+        brk = pd.to_numeric(df.get("break_ratio"), errors="coerce").fillna(0.0)
+        brk_prev3 = brk.groupby(df["concept_code"], sort=False).shift(3)
+        masks["E5"] = ((dd_high20 <= -0.15) & (brk > 0)
+                       & (brk_prev3.fillna(0.0) == 0))
+    return masks
 
 
 def _cooldown(hits: List[Tuple[str, str, str]],
@@ -99,12 +115,13 @@ def _cooldown(hits: List[Tuple[str, str, str]],
     return out
 
 
-def build_events(start: str, end: str) -> Dict[str, Any]:
+def build_events(start: str, end: str,
+                 version: str = EVT_V6) -> Dict[str, Any]:
     df = _features(_load(start, end))
     if df.empty:
         return {"ok": False, "message": "区间无状态数据"}
     df = df.sort_values(["concept_code", "trade_date"]).reset_index(drop=True)
-    masks = _masks(df)
+    masks = _masks(df, version)
     dates = sorted(df["trade_date"].unique())
     date_pos = {d: i for i, d in enumerate(dates)}
     hits: List[Tuple[str, str, str]] = []
@@ -136,19 +153,22 @@ EVENT_TARGET = {
 #   靶子只在"两个样本外切分同号且 OOS 增量 ≥ +8pp"的迁移上保留
 #   (见替换计划 P2-0), 其余降为观察或不定靶。
 # ---------------------------------------------------------------------------
-EVT_V6 = "evt_v6"
-EVT_V7 = "evt_v7"
-HMM_STATE_VERSION = "hmm11"
+# 注: EVT_V6/EVT_V7/HMM_STATE_VERSION 已在模块顶部定义
+#     (_masks 的默认参数要在函数定义期就能取到)
 
 # 角色(决定验收口径, 不影响触发): 11 档下 E1/B0/B1b 降观察
 EVENT_ROLE_V7 = {
-    "E2": "warn", "E4": "warn", "B1a": "warn",
+    "E2": "warn", "E4": "warn", "B1a": "warn", "E5": "warn",
     "B3": "confirm",
     "E1": "observe", "B0": "observe", "B1b": "observe",
     "E3": "observe", "B2": "observe",
 }
 # 预警口径: 迁入该档前 0-3 日内出现这些事件
+# E5 是 11 档下新增的事件(2026-11-26): 深跌 15% 以上且炸板率由 0 转正,
+# 指向 low_shift —— 这是 11 档里唯一此前没有任何事件指向的上行空靶。
+# 实测(2025-01-13~2026-11-25, 同日同状态对照): 样本内 +14.4pp / 样本外 +13.6pp。
 TARGET_EVENTS_V7 = {
+    "low_shift": ("E5",),
     "mid_diverge": ("E4", "B3"),
     "mid_limit": ("B1a", "B3"),
     "high_stall": ("E2",),
@@ -164,6 +184,7 @@ EVENT_TARGET_V7 = {
     "B1a": ("mid_limit",),
     "B3": ("mid_diverge", "mid_limit"),
     "B1b": ("high_flat", "advance"),
+    "E5": ("low_shift",),
     "E1": (), "B0": (), "E3": (), "B2": (),
 }
 
@@ -240,7 +261,7 @@ def evaluate_events(start: str, end: str, horizon: int = 5,
     df["fwd_stages"] = df[stage_cols].apply(
         lambda row: set(x for x in row if isinstance(x, str)), axis=1)
 
-    ev = build_events(start, end)
+    ev = build_events(start, end, version)
     hit_map: Dict[Tuple[str, str], set] = {}
     for code, d, t in ev["events"]:
         hit_map.setdefault((code, d), set()).add(t)
@@ -312,7 +333,7 @@ def persist_events(start: str, end: str, version: str = "evt_v6",
     name_map = {(str(n["entity_key"]), str(n["d"])[:10]): n["entity_name"]
                 for n in names}
 
-    ev = build_events(start, end)
+    ev = build_events(start, end, version)
     params = []
     for code, d, t in ev["events"]:
         r = row_map.get((code, d))
@@ -380,7 +401,7 @@ def validate_events(start: str, end: str,
     observe = contract_["observe"]
     dates = sorted(df["trade_date"].unique())
     pos = {d: i for i, d in enumerate(dates)}
-    ev = build_events(start, end)
+    ev = build_events(start, end, version)
     by_code: Dict[str, List[Tuple[str, str]]] = {}
     for code, d, t in ev["events"]:
         by_code.setdefault(code, []).append((d, t))

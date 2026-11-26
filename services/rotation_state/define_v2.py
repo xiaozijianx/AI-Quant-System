@@ -44,6 +44,7 @@ def _load(start: str, end: str) -> pd.DataFrame:
         SELECT s.trade_date, s.entity_key AS concept_code, s.stage,
                s.limit_up_count, s.new_first_board, s.lianban_count,
                s.highest_board, s.promotion_rate, s.break_count,
+               s.break_ratio,
                s.breadth_up_ratio, s.breadth_ma20_ratio, s.sentiment_score,
                s.crowding_pct, s.turnover_pct, s.inputs, r.trend_state
         FROM {state_table()} s
@@ -71,6 +72,7 @@ def _load(start: str, end: str) -> pd.DataFrame:
     # 数据库 numeric 返回 Decimal, 统一转 float 后再参与计算
     for c in ("limit_up_count", "new_first_board", "lianban_count",
               "highest_board", "promotion_rate", "break_count",
+              "break_ratio",
               "breadth_up_ratio", "breadth_ma20_ratio", "sentiment_score",
               "crowding_pct", "close_idx", "high_idx"):
         if c in df.columns:
