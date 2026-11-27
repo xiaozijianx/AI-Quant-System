@@ -17,6 +17,7 @@ from psycopg2.extras import Json, execute_values
 from services.rotation.rotation_core import execute_query, get_connection
 from services.rotation.table_router import rotation_table, state_table
 from .event_eval import _load_close
+from .eval_scope import stage_source
 from .events import EVENT_VERSION
 from .event_validation import BUCKETS, _outcome_panel
 
@@ -65,9 +66,10 @@ def _py(v: Any) -> Any:
 
 
 def _load_panel(start: str, end: str) -> pd.DataFrame:
-    """状态 + 轮动价量字段 + R2 影子状态; 含 shift 派生列."""
+    """状态 + 轮动价量字段 + 当前口径的阶段序列; 含 shift 派生列."""
     y, m, d = (int(x) for x in start.split("-"))
     buffer_start = (_date(y, m, d) - timedelta(days=20)).isoformat()
+    stage_tbl, stage_ver = stage_source()
     rows = execute_query(
         f"""
         SELECT s.trade_date, s.entity_key AS concept_code, s.entity_name,
@@ -77,14 +79,14 @@ def _load_panel(start: str, end: str) -> pd.DataFrame:
         FROM {state_table()} s
         JOIN {rotation_table()} r
           ON r.trade_date = s.trade_date AND r.concept_code = s.entity_key
-        LEFT JOIN trade_rotation_state_daily_v2 v
+        LEFT JOIN {stage_tbl} v
           ON v.trade_date = s.trade_date AND v.entity_key = s.entity_key
-         AND v.state_version = 'state_v2'
+         AND v.state_version = %s
         WHERE s.entity_type = 'concept'
           AND s.trade_date >= %s AND s.trade_date <= %s
         ORDER BY s.entity_key, s.trade_date
         """,
-        (buffer_start, end),
+        (stage_ver, buffer_start, end),
     )
     df = pd.DataFrame.from_records(rows)
     if df.empty:

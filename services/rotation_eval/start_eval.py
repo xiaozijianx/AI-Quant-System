@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
@@ -122,8 +122,26 @@ def _threshold_metrics(df: pd.DataFrame, score: str, label: str,
             "precision": round(precision, 4) if precision is not None else None}
 
 
-def evaluate(start: str = "2026-01-26", end: str = "2026-10-30",
+def _latest_date() -> str:
+    """状态卡与状态表的共同最新交易日; 都不存在时退回空串。"""
+    rows = execute_query(
+        """
+        SELECT MIN(d) AS d FROM (
+          SELECT MAX(trade_date) AS d FROM rotation_state_card_daily
+          UNION ALL
+          SELECT MAX(trade_date) AS d FROM trade_rotation_state_stage_v2
+           WHERE state_version = %s
+        ) t
+        """, (STATE_VERSION,))
+    return str(rows[0]["d"])[:10] if rows and rows[0]["d"] else ""
+
+
+def evaluate(start: str = "2026-01-26", end: Optional[str] = None,
              warmup: int = 10) -> Dict[str, Any]:
+    # end 不再写死: 原来固定 2026-10-30, 页面会永远比状态表慢三周。
+    end = end or _latest_date()
+    if not end:
+        return {"ok": False, "message": "没有可用的交易日"}
     base = _load(start, end)
     card = _card(start, end)
     if base.empty or card.empty:

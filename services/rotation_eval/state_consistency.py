@@ -612,7 +612,12 @@ def _grade(score: Optional[float]) -> str:
 
 
 def _load_stage_v2(start: str, end: str) -> Optional[pd.DataFrame]:
-    """读取 R2 影子状态, 供评估按 v2 阶段重算; 影子表不存在时返回 None."""
+    """读取 R2 影子状态(state_v2 六档), 供评估做"按 v2 阶段重算"的对照.
+
+    注意: 这张表故意**不**跟随主口径 —— 它存在的意义就是把当前 hmm11 口径
+    和历史 state_v2 口径放在一起比。表已冻结在 2026-10-30, 因此对照窗口
+    也止于那天; 影子表不存在时返回 None。
+    """
     rows = execute_query(
         """
         SELECT trade_date, entity_key AS concept_code, stage

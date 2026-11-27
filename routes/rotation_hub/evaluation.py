@@ -335,13 +335,22 @@ def evaluation_risk_breakdown():
 
 @router.get("/evaluation/start")
 def evaluation_start():
-    """R5.4 启动/疑似启动组合评估报告; 只读."""
+    """R5.4 启动/疑似启动组合评估; 按当前口径实时算, 离线 json 仅作兜底."""
     try:
+        from services.rotation_eval.start_eval import evaluate as _evaluate
+        payload = _evaluate()
+        if payload.get("ok"):
+            payload["source"] = "live"
+            return _clean_nan(payload)
+        # 实时算不出来(比如状态卡还没生成)才退回离线快照, 并标明来源与截止日。
         path = (Path(__file__).resolve().parent.parent.parent
                 / "data" / "r5_4_start_eval.json")
-        if not path.exists():
-            return {"ok": False, "message": "启动评估报告不存在"}
-        return _clean_nan(json.loads(path.read_text(encoding="utf-8")))
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["source"] = "offline_snapshot"
+            data["offline_reason"] = payload.get("message")
+            return _clean_nan(data)
+        return _clean_nan({"ok": False, "message": payload.get("message") or "启动评估不可用"})
     except Exception as e:
         return _clean_nan({"ok": False, "message": f"{type(e).__name__}: {e}"})
 
