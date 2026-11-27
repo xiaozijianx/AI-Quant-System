@@ -196,6 +196,9 @@
       eventLive: null,
       eventLiveLoading: false,
       eventLiveError: '',
+      acceptance: null,
+      acceptanceLoading: false,
+      acceptanceError: '',
       riskData: null,
       riskLoading: false,
       riskError: '',
@@ -832,6 +835,7 @@
         this.eventsLoading = true;
         this.eventsError = '';
         this.loadEventLive();
+        this.loadAcceptance();
         try {
           const res = await App.get('/api/rotation-hub/evaluation/events');
           if (!res || res.ok === false) {
@@ -867,6 +871,26 @@
           this.eventLiveError = e.message || '加载失败';
         } finally {
           this.eventLiveLoading = false;
+        }
+      },
+
+      // 每日验收快照(P5 日报版): 最近 N 天滚动指标趋势
+      async loadAcceptance() {
+        this.acceptanceLoading = true;
+        this.acceptanceError = '';
+        try {
+          const res = await App.get('/api/rotation-hub/acceptance?limit=40');
+          if (!res || res.ok === false) {
+            this.acceptance = null;
+            this.acceptanceError = (res && res.error) || '验收快照加载失败';
+            return;
+          }
+          this.acceptance = res;
+        } catch (e) {
+          this.acceptance = null;
+          this.acceptanceError = e.message || '加载失败';
+        } finally {
+          this.acceptanceLoading = false;
         }
       },
 

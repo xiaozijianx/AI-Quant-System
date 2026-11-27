@@ -1900,6 +1900,52 @@
 
         <div class="card" x-show="evalTab === 'research'">
             <div class="card-header">
+                <div class="card-title">每日验收快照（P5 日报版）<span class="text-[10px] text-gray-400 ml-2"
+                    x-text="acceptance && acceptance.rows && acceptance.rows.length ? ('最近 ' + acceptance.rows.length + ' 行') : ''"></span></div>
+                <div class="card-subtitle">窗口固定最近 20 个交易日；每天一键采集后追加一行，看趋势不看单日</div>
+            </div>
+            <div x-show="acceptanceError" class="text-xs text-red-600 mt-2" x-text="acceptanceError"></div>
+            <div x-show="acceptanceLoading" class="text-xs text-gray-500 mt-2">验收快照加载中...</div>
+            <template x-if="acceptance && acceptance.ok">
+                <div class="mt-2 overflow-x-auto">
+                    <table class="text-[11px] w-full">
+                        <thead class="text-gray-500">
+                            <tr class="text-left">
+                                <th class="py-1 pr-3 font-normal">日期</th>
+                                <th class="py-1 pr-3 font-normal">换档率</th>
+                                <th class="py-1 pr-3 font-normal">Q2 top1</th>
+                                <th class="py-1 pr-3 font-normal">Q3b 预/实</th>
+                                <th class="py-1 pr-3 font-normal">Q4b 预/实</th>
+                                <th class="py-1 pr-3 font-normal">Q5c top10 / lift</th>
+                                <th class="py-1 pr-3 font-normal">耗时(s)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="r in (acceptance.rows || [])" :key="'acc-' + r.trade_date">
+                                <tr class="border-t border-gray-100">
+                                    <td class="py-1 pr-3 font-mono" x-text="r.trade_date"></td>
+                                    <td class="py-1 pr-3" x-text="fmtNum(r.metrics && r.metrics['换档率'], 3)"></td>
+                                    <td class="py-1 pr-3" x-text="fmtNum(r.metrics && r.metrics['Q2top1'], 3)"></td>
+                                    <td class="py-1 pr-3"
+                                        x-text="fmtNum(r.metrics && r.metrics['Q3b预测'], 3) + ' / ' + fmtNum(r.metrics && r.metrics['Q3b实际'], 3)
+                                               + ' (n=' + fmtNum(r.metrics && r.metrics['Q3b样本'], 0) + ')'"></td>
+                                    <td class="py-1 pr-3"
+                                        x-text="fmtNum(r.metrics && r.metrics['Q4b预测'], 3) + ' / ' + fmtNum(r.metrics && r.metrics['Q4b实际'], 3)
+                                               + ' (n=' + fmtNum(r.metrics && r.metrics['Q4b样本'], 0) + ')'"></td>
+                                    <td class="py-1 pr-3"
+                                        x-text="fmtNum(r.metrics && r.metrics['Q5ctop10'], 3) + ' / ' + fmtNum(r.metrics && r.metrics['Q5clift'], 2)"></td>
+                                    <td class="py-1 pr-3" x-text="fmtNum(r.elapsed_sec, 1)"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                    <div class="text-[10px] text-gray-400 mt-1">Q3b/Q4b 为第 3 日语义，实际频率按"严格走高/走低"统计；Q4b 样本 0 表示当期没有可退潮的高位档，不是故障</div>
+                </div>
+            </template>
+        </div>
+
+        <div class="card" x-show="evalTab === 'research'">
+            <div class="card-header">
                 <div class="card-title">三分验收（C5.2）<span class="text-[10px] text-gray-400 ml-2" x-text="'截至 ' + evalAsOf(threeAxisData)"></span></div>
                 <div class="card-subtitle">只读；Opportunity validated，Risk validated，矩阵 validated</div>
             </div>

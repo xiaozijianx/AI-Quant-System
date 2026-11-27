@@ -30,6 +30,7 @@ from services.rotation_hub.signal_registry import (
     resolve as resolve_question,
     resolve_all as resolve_all_signals,
 )
+from services.rotation_eval import acceptance as _acceptance
 from services.rotation_hub.timeline import build_timeline
 from services.rotation_state.concept_snapshot import SNAPSHOT_WORKER
 from services.rotation_state.store import get_available_dates
@@ -157,6 +158,13 @@ def signal_registry(
         return _clean_nan(resolve_all_signals())
     except Exception as e:
         return _clean_nan({"ok": False, "message": f"{type(e).__name__}: {e}"})
+
+
+@router.get("/acceptance")
+def get_acceptance(limit: int = Query(60, ge=1, le=240)):
+    """每日验收快照 (P5 日报版): 最近 N 天的四段指标趋势."""
+    res = _acceptance.load(limit)
+    return _clean_nan(res)
 
 
 @router.get("/status")

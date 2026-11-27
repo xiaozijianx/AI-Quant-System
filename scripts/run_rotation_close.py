@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -252,13 +253,16 @@ def run_steps(start: str, end: str, event_start: str,
 
     def _do(name: str, fn):
         print(f"[START] {name}", flush=True)
+        t0 = time.time()
         try:
             detail = fn()
             ok = not (isinstance(detail, dict) and detail.get("ok") is False)
-            out["steps"][name] = {"ok": ok, "detail": detail}
+            out["steps"][name] = {"ok": ok, "detail": detail,
+                                  "sec": round(time.time() - t0, 1)}
             print(f"[{'OK' if ok else 'FAIL'}] {name}: {detail}", flush=True)
         except Exception as e:
-            out["steps"][name] = {"ok": False, "error": str(e)}
+            out["steps"][name] = {"ok": False, "error": str(e),
+                                  "sec": round(time.time() - t0, 1)}
             print(f"[FAIL] {name}: {e}", flush=True)
 
     if "members" in steps:
@@ -513,6 +517,28 @@ def run_steps(start: str, end: str, event_start: str,
             st = status()
             return {"ok": bool(rec.get("ok")), "record": rec, "status": st}
         _do("observation", _observation)
+
+    if "acceptance" in steps:
+        # 每日验收快照: 20 日滚动窗口的 A/B/C/D 四段指标 + 本次链路耗时/步骤状态。
+        # 单独落一张表, 页面读它看趋势; 失败不影响主链路成败。
+        from services.rotation_eval import acceptance
+        def _acceptance():
+            summary = {k: {"ok": v.get("ok"), "sec": v.get("sec")}
+                       for k, v in out["steps"].items()}
+            return acceptance.build_and_save(
+                end, steps_summary=summary,
+                elapsed=round(sum(v.get("sec") or 0
+                                  for v in out["steps"].values()), 1))
+        _do("acceptance", _acceptance)
+        # 步骤本身耗时只有跑完才知道: 补写一次 steps/总时长
+        try:
+            total = round(sum(v.get("sec") or 0
+                              for v in out["steps"].values()), 1)
+            acceptance.patch_run(end, {k: {"ok": v.get("ok"),
+                                           "sec": v.get("sec")}
+                                       for k, v in out["steps"].items()}, total)
+        except Exception:
+            pass
 
     out["ok"] = all(v.get("ok") for v in out["steps"].values())
     return out
