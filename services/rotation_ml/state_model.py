@@ -62,7 +62,9 @@ def _feature_cols(include_pending: bool = True) -> List[str]:
     extra = (["stage_ferment"] if "ferment" in STAGES else [])
     extra += [f"st_{s}" for s in STAGES if s != "ferment"]
     extra += ["confidence"]
-    if include_pending:
+    # pending 三列只在六档有意义(2 日确认的"待确认方向"); hmm11 没有这个状态,
+    # 三列恒 0, 留着等于给模型三列常数噪声。2026-11-27 起 11 档直接不建这三列。
+    if include_pending and not is_hmm():
         extra += ["pending_up", "pending_down", "pending_unknown"]
     return base + extra
 
@@ -117,11 +119,12 @@ def prepare_frame(start: str, end: str) -> pd.DataFrame:
     df["concept_code"] = df["concept_code"].astype(str)
     df["stage"] = df["stage"].astype(str)
     pending = df["stage_pending"].fillna("").astype(str)
-    # 2 日确认滞后: 把"正在确认的方向"作为显式特征, 避免模型只看滞后阶段
-    # (hmm11 没有"待确认"概念, 这三列恒 0, 保留列名让下游不用分支)
-    df["pending_up"] = pending.isin(("start", "ferment", "advance")).astype(float)
-    df["pending_down"] = pending.isin(("ebb", "diverge", "ice")).astype(float)
-    df["pending_unknown"] = (pending == "unknown").astype(float)
+    # 2 日确认滞后: 把"正在确认的方向"作为显式特征, 避免模型只看滞后阶段。
+    # hmm11 没有"待确认"概念 —— 这三列不建, 见 _feature_cols 的说明。
+    if not is_hmm():
+        df["pending_up"] = pending.isin(("start", "ferment", "advance")).astype(float)
+        df["pending_down"] = pending.isin(("ebb", "diverge", "ice")).astype(float)
+        df["pending_unknown"] = (pending == "unknown").astype(float)
     for s in STAGES:
         if s == "ferment":
             df["stage_ferment"] = (df["stage"] == s).astype(float)

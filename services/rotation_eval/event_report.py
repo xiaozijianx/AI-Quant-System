@@ -64,9 +64,12 @@ def _baseline_name() -> str:
 
 def build_event_report() -> Dict[str, Any]:
     base = _load(_baseline_name())
-    p3 = _load("rotation_event_p3.json")
-    model = _load("rotation_event_model.json")
-    validation = _load("rotation_event_validation.json")
+    # 11 档下 p3/validation/model 三份产物是 evt_v5 + 六档语义算出来的(2026-11-05 那批),
+    # 直接不读, 免得有人把它们当成当前口径的结论; 六档回滚路径仍读。
+    stale = is_hmm()
+    p3 = {} if stale else _load("rotation_event_p3.json")
+    model = {} if stale else _load("rotation_event_model.json")
+    validation = {} if stale else _load("rotation_event_validation.json")
     if not base or not base.get("ok"):
         return {"ok": False, "message": "事件基线报告不存在, 请先运行 run_rotation_events.py"}
     valid_map = {r["event_type"]: bool(r.get("passed"))
@@ -87,9 +90,6 @@ def build_event_report() -> Dict[str, Any]:
     # 事件定义审计(definition audit)只做过 evt_v5/v6 那一版, 产物是 v5 时代的;
     # 11 档下不能拿它判 v7 事件的"定义是否通过", 否则整列会显示 invvalid 误导。
     use_definition_audit = not is_hmm()
-    # 11 档下 p3 那套产物(H1/H2/背离/退潮回撤/P4 模型)仍是 evt_v5 + 六档语义算出来的,
-    # 展示出来会被当成"当前口径的结论"; 这里置空并在页面给提示, 等它们按 v7 重算再说。
-    stale = is_hmm()
     # 只列当前产物里真实存在的类型: 老 evt_v5 基线没有 E5/B0, 强行列会出两行空表。
     present = {r["event_type"] for r in results} | set(counts)
     type_order = [t for t in ("E1", "E2", "E3", "E4", "E5", "B0",

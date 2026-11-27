@@ -150,7 +150,10 @@ def load_shadow_events(end_date: Optional[str] = None,
         return {"enabled": True, "date": end_date, "groups": [], "total": 0,
                 "note": SHADOW_NOTE, "missing_table": True}
 
-    quality = load_quality_signals(dates[0], dates[-1])
+    # 事件质量分(event_quality)是按 evt_v5 + "事件后未来超额"训练的, 而实测事件对未来
+    # 10 日超额 ≈0(v5/v6/v7 一致), 11 档下 Q7 已改用未来 3 日 burst 口径; 这里不再展示
+    # 那个分, 免得给出"质量高低"的错觉。六档回滚路径仍读。
+    quality = {} if is_hmm() else load_quality_signals(dates[0], dates[-1])
     grouped: Dict[str, List[Dict[str, Any]]] = {}
     for r in rows:
         etype = str(r.get("event_type"))
@@ -190,7 +193,10 @@ def load_shadow_events(end_date: Optional[str] = None,
             "items": items[:SHADOW_PER_TYPE],
         })
     return {"enabled": True, "date": dates[-1], "groups": groups,
-            "total": total, "note": SHADOW_NOTE}
+            "total": total, "note": SHADOW_NOTE,
+            "quality_note": ("11 档口径下不展示事件质量分: 原模型按 evt_v5 + 未来超额训练,"
+                             " 实测事件对未来 10 日超额 ≈0, 已由实时评估卡替代"
+                             if is_hmm() else "")}
 
 
 def _trigger_note(etype: str, trigger: Dict[str, Any]) -> str:
