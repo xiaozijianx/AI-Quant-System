@@ -54,6 +54,7 @@ TARGET_EVENTS_HMM: Dict[str, Tuple[str, ...]] = {
     "high_flat": ("E2", "B1b"),
     "high_spike": ("E2",),
     "advance": ("B1b",),
+    "low_shift": ("E5",),
 }
 CONFIRM_TARGET_HMM: Dict[str, Tuple[str, ...]] = {
     "B3": ("mid_diverge", "mid_limit"),
@@ -64,6 +65,7 @@ EVENT_TARGET_HMM: Dict[str, Tuple[str, ...]] = {
     "B3": ("mid_diverge", "mid_limit"),
     "E2": ("high_stall", "high_flat", "high_spike"),
     "B1b": ("high_flat", "advance"),
+    "E5": ("low_shift",),          # 破位反转(E5)唯一的靶子: 低位异动
     "E1": (),
     "B0": (),
     "E3": (),

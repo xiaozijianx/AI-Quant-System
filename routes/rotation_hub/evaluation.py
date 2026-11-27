@@ -19,6 +19,7 @@ from services.rotation_ml.regime import build_regime_report
 from services.rotation_eval.display_groups import load_display_groups
 from services.rotation_eval.ebb_risk_report import build_ebb_risk_report
 from services.rotation_eval.event_report import build_event_report
+from services.rotation_eval.event_live import build_event_live
 from services.rotation_eval.ebb_pipeline import LABEL_VERSION_V2
 from services.rotation_eval.member_filter import build_member_filter_compare
 from services.rotation_eval.member_quality import build_member_quality_report
@@ -187,6 +188,23 @@ def evaluation_events():
     """M5 事件评估: 事件数、双窗区分度、H1/H2、退潮回撤与 P4 结论."""
     try:
         return _clean_nan(build_event_report())
+    except Exception as e:
+        return _clean_nan({"ok": False, "message": f"{type(e).__name__}: {e}"})
+
+
+@router.get("/evaluation/events-live")
+def evaluation_events_live(
+    start: Optional[str] = Query(None, description="起始日 YYYY-MM-DD, 为空取最近 N 日"),
+    end: Optional[str] = Query(None, description="结束日, 为空取最新"),
+    days: int = Query(60, ge=10, le=250),
+):
+    """事件实时评估: 直接用当前口径的状态+事件现算, 不读 data/*.json 离线产物.
+
+    与 /evaluation/events 的区别: 那条读的是 2026-11-06 的离线指标表(六档 + evt_v5 时代),
+    这条按当前 `ROTATION_STATE` 口径实时计算, 窗口可指定。
+    """
+    try:
+        return _clean_nan(build_event_live(start=start or "", end=end or "", days=days))
     except Exception as e:
         return _clean_nan({"ok": False, "message": f"{type(e).__name__}: {e}"})
 
