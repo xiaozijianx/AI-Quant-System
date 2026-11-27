@@ -69,6 +69,14 @@ SIGNALS = [
     ("q1_event_stage", "Q1", "event", "current_stage", 0, "enum", "shadow", False,
      "rotation_signal_daily", "value_text", {"signal_key": "q1_event_stage"}, "state_card",
      {"note": "E1/E4 -> 发酵, B3/B1a -> 退潮, 只作阶段佐证"}),
+    # 11 档下的 Q1 佐证: 同一个 HMM 解码的"未平滑"结果(不做 A-B-A 合并)。
+    # 同口径、同问题、不同机制 —— 平滑有没有把当日判断改掉, 一眼能看出来。
+    ("q1_state_hmm11_raw", "Q1", "ml", "current_state", 0, "enum", "shadow", False,
+     "trade_rotation_state_hmm", "state_name", {"state_version": "hmm11"}, "define_hmm",
+     {"role": "佐证: 未平滑 Viterbi 档(与主口径同一次解码, 未做 A-B-A 合并)",
+      "note": "与主口径(current_state_hmm, 平滑后)不一致时说明当日落在 A-B-A 短段上, "
+              "按主口径取值; 两者都用 state_days 判断停留",
+      "state_version": "hmm11"}),
 
     ("q2_ml_stage_n3", "Q2", "ml", "stage_distribution", 3, "probability", "shadow", False,
      "rotation_state_card_daily", "p_next3_*", {"model": "state_v2_20261117_pending_3d"}, "R5.4",
@@ -688,6 +696,36 @@ def main() -> None:
                     "WHERE signal_key = 'q6_event_quality'",
                     (_json.dumps({"retired": "11 档下不展示: 原模型按 evt_v5 + 未来 10 日超额训练, "
                                              "实测事件对该口径无 edge"}, ensure_ascii=False),))
+                # 跨口径的旧佐证: 行保留(切回 B1 要能 restore), 但 hmm 下标 stale +
+                # 写明被谁替代。问题在于它们回答的是"另一套状态定义", 与主口径并排展示
+                # 等于把两个不同问题当成互相印证。
+                for old_key, new_key in (
+                        ("q1_state_b1", "q1_state_hmm11"),
+                        ("q1_state_v2", "q1_state_hmm11"),
+                        ("q1_rule_stage", "q1_state_hmm11"),
+                        ("q2_b1_structure_n3", "q2_hmm_ml_n3"),
+                        ("q2_ml_stage_n1", "q2_hmm_ml_n1"),
+                        ("q2_ml_stage_n3", "q2_hmm_ml_n3"),
+                        ("q2_prior_stage_3d", "q2_hmm_prior_n3"),
+                        ("q3b_b1_start", "q3b_n3_start"),
+                        ("q4b_b1_ebb", "q4b_n3_ebb"),
+                        ("q5c_b1_burst_3d", "q5c_hmm_ml_burst_3d"),
+                        ("q5c_ml_burst_3d", "q5c_hmm_ml_burst_3d"),
+                        ("q5c_burst_3d", "q5c_hmm_ml_burst_3d"),
+                        ("q5c_burst_3d_v2", "q5c_hmm_ml_burst_3d"),
+                        ("q6_event_evt_v5", "q6_event_evt_v7"),
+                        ("q6_event_evt_v6", "q6_event_evt_v7"),
+                        ("q8_rule_decision", "q8_rule_decision_v2")):
+                    cur.execute(
+                        f"UPDATE {REGISTRY_TABLE} SET status = 'stale', "
+                        "evidence = COALESCE(evidence, '{}'::jsonb) || %s::jsonb "
+                        "WHERE signal_key = %s",
+                        (_json.dumps({
+                            "cross_version": True,
+                            "replaced_by": new_key,
+                            "retired_reason": "旧状态口径(6 档/B1/v2), 与 hmm 11 档不是同一套定义, "
+                                              "不能作为同一问题的佐证; 切回 state_b1 时由 seeder 恢复",
+                        }, ensure_ascii=False), old_key))
             cur.execute(f"SELECT COUNT(*) AS n, "
                         f"COUNT(*) FILTER (WHERE is_primary) AS p "
                         f"FROM {REGISTRY_TABLE}")

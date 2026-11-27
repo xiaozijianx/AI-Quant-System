@@ -13,7 +13,6 @@ from services.rotation.table_router import rotation_table
 from services.rotation_state.model import STAGE_LABELS, STAGE_PRIORITY
 from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
-from services.rotation_state.state_roles import PROJECTION_11_TO_6
 from services.rotation_state.versions import HMM_VERSION, is_hmm
 from services.rotation_state.store import (
     get_available_dates,
@@ -79,7 +78,8 @@ def _apply_hmm(item: Dict[str, Any], row: Optional[Dict[str, Any]]) -> None:
     stage = str(row.get("stage") or "unknown")
     item["stage"] = stage
     item["stage_label"] = HMM_LABELS.get(stage, stage)
-    item["stage_class"] = "stage-" + PROJECTION_11_TO_6.get(stage, stage)
+    # 每档一个 CSS class(与前端色板同色相); 投影到 6 档会让低位异动穿发酵的绿
+    item["stage_class"] = (f"stage-{stage}" if stage in HMM_LABELS else "stage-na")
     item["stage_days"] = i(row.get("stage_days"))
 
 

@@ -16,11 +16,9 @@ from services.rotation_state.model import (
 )
 from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
-from services.rotation_state.state_roles import PROJECTION_11_TO_6
 from services.rotation_state.versions import is_hmm
 
-# 11 档口径: 档名/样式/排序都按 11 档给, 但 CSS class 复用 6 档投影后的样式,
-# 这样前端样式表不用跟着档位数量改。
+# 11 档口径: 档名/样式/排序都按 11 档给, 每档有自己的 CSS class(见 templates/rotation_hub.html)。
 HMM_MAIN = is_hmm()
 HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
 HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
@@ -34,8 +32,11 @@ def _label_of(stage: str) -> str:
 
 
 def _class_of(stage: str) -> str:
-    key = PROJECTION_11_TO_6.get(stage, stage) if HMM_MAIN else stage
-    return STAGE_CLASS.get(key, "stage-diverge")
+    # 11 档: 每档有自己的浅底深字样式(与前端色板同色相), 不再投影到 6 档,
+    # 否则"低位异动"会穿发酵的绿、"高位横盘"会穿高潮的红, 同一颜色两种语义。
+    if HMM_MAIN:
+        return f"stage-{stage}" if stage in HMM_LABELS else "stage-na"
+    return STAGE_CLASS.get(stage, "stage-diverge")
 
 
 def _priority_of(stage: str) -> int:

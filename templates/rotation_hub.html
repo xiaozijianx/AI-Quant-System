@@ -811,7 +811,7 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-1 text-[10px] text-gray-600 leading-5">
                     <div><b class="text-gray-800"># / 概念</b>：统一分排名（当日 unified_score 从高到低的名次）+ 概念名；按名次升序。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">状态 / 天数</b>：B1 复合状态 = 结构确认阶段 × 趋势档 × 方向；数字=当前状态已连续停留的交易日数，确认中→X=待确认的下一个 B1 状态。按 B1 顺序（冰点→退潮→分歧→发酵→主升→高潮，每个结构后紧跟趋势分支），同状态天数从长到短。12 个状态的含义见下方逐条解释。</div>
-                    <div x-show="hmmMode"><b class="text-gray-800">状态 / 天数</b>：11 档状态 = 位置（低/中/高）× 活跃度（有没有涨停梯队），由 HMM 从 20 个特征逐日解出；数字=当前档位已连续停留的交易日数。默认按强弱序（冰点→低位异动→低位启动→中位三档→高位三档→主升→高潮）排列，同状态天数从长到短。11 档的含义见下方逐条解释。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">状态 / 天数</b>：<b>主口径</b> 11 档状态 = 位置（低/中/高，看 20/60/250 日相对位置）× 活跃度（有没有涨停梯队），由 HMM 从 20 个特征逐日解出并做 A-B-A 平滑；数字 = 当前档位已连续停留的交易日数。<b>佐证</b> = 未平滑的原始 Viterbi 档（详情页「风险与预测」里可见），用来判断当日是否刚被平滑合并。<b>取值</b>：默认按强弱序（冰点→低位异动→低位启动→中位三档→高位三档→主升→高潮）排列，同状态按天数从长到短；逐档含义见下方"11 档怎么读"。</div>
                     <div class="md:col-span-2 rounded-lg border border-[#eadfce] bg-[#fdfbf7] px-3 py-2 mt-0.5" x-show="!hmmMode">
                         <div class="font-semibold text-gray-800">12 个 B1 状态怎么读</div>
                         <div class="text-gray-500 mt-0.5">结构轴 = state_v2 确认阶段；趋势档 = 统一分 3 日平滑（&lt;40 弱 / 40-70 中 / ≥70 强）；方向 = trend_state（领先、改善=向上，疲软、滞后=向下，其余=走平）。</div>
@@ -857,21 +857,21 @@
                     <div x-show="!hmmMode"><b class="text-gray-800">O 事件机会</b>：事件门控机会分位0-100，仅 E1/T1T2 事件日有值，常见45-95，>=80高；无事件显示「无」。按机会分降序。佐证：Q5b 档位门控（burst 3日爆发 8.4% vs 3.6%）。</div>
                     <div x-show="hmmMode"><b class="text-gray-800">O 事件机会</b>：11 档下门控事件 = B0/T1T2/E5，分位0-100，>=80 高；无门控事件显示「无」。佐证：该组事件未来 3 日 burst 率 0.43~0.45（市场基线 0.16），未来 10 日超额仍约 0，所以它排的是"接下来会不会爆发"，不是"能不能赚"。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">标签</b>：Q8 组合判断；按 重点观察→风险优先→待确认→事件观察→事件观察(待结构确认)→强度观察→弱势→无事件。历史（194日）：重点观察+1.96%、风险优先+1.55%、待确认+1.42%、事件观察-0.33%、待结构确认0%、强度观察+0.33%。上方筛选条可按标签筛选。</div>
-                    <div x-show="hmmMode"><b class="text-gray-800">标签</b>：Q8 组合判断（11 档版）；按 强势机会→机会观察→风险优先→强度观察→事件观察→无事件。实测（2026-10-08~11-26，28 交易日）：强势机会 3日爆发 44.3%、机会观察 22.4%、风险优先 60.6%（风险分位≥0.8 是单因子最强，属热度前置）、事件观察 9.4%、强度观察 11.9%、无事件 7.9%，市场基线 15.9%。上方筛选条可按标签筛选。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">标签</b>：<b>主口径</b> Q8 组合判断（11 档版），按 强势机会→机会观察→风险优先→强度观察→事件观察→无事件。<b>佐证</b> = 该标签下"事件门控 + 风险分位 + 统一分"三者的实际分布，用来解释它为什么被分到这一类。<b>取值</b>（2026-10-08~11-26，28 交易日）3 日爆发率：风险优先 60.6%、强势机会 44.3%、机会观察 22.4%、强度观察 11.9%、事件观察 9.4%、无事件 7.9%，市场基线 15.9%。注意风险优先排第一是"风险分位≥0.8 属热度前置"，不是看空信号。上方筛选条可按标签筛选。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">今日变化</b>：结构轴（B1 的结构分项）前值→今值；跳级/反复优先，未变化显示「—」。</div>
-                    <div x-show="hmmMode"><b class="text-gray-800">今日变化</b>：11 档档位前值→今值；按 跳级（跨≥2 档）→反复（A-B-A）→迁移（相邻档）优先，未变化显示「—」。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">今日变化</b>：<b>主口径</b> 档位前值→今值（来自同一个 11 档状态序列，已做 A-B-A 平滑）。<b>佐证</b> = 未平滑的原始 Viterbi 档（Q1 佐证行 `q1_state_hmm11_raw`）：两者一致说明当日是稳定迁移；不一致说明当天落在 A-B-A 短段上、被平滑合并，页面按平滑后的主口径显示。<b>取值</b>：跳级（跨≥2 档）→反复（A-B-A）→迁移（相邻档）优先，未变化显示「—」。</div>
                     <div><b class="text-gray-800">启动确认</b>：Q3a 当期确认，T1=强确认、T2=次强；核心5日=确认后5日核心涨幅。T1优先，未确认显示「—」。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">3 日启动</b>：Q3b 未来 3 日进入发酵/主升的概率，主值定排序；近20日 P10-P90 约 5%-32%，>30% 偏高；B1 基准 8.6%、Top10 lift 4.67。<b>第二行小字=佐证 v2 模型同日概率</b>（v2 Top10 命中 38.5%）。</div>
-                    <div x-show="hmmMode"><b class="text-gray-800">3 日启动</b>：Q3b = 未来 3 日"走高"到比自己更强的档的概率（起点白名单：冰点/中位缩量/中位分歧/高位横盘）。实测第 3 日基率：冰点 30.4%、中位分歧 33.3%、高位横盘 20.4%、中位缩量 15.6%。<b>已经在向上动档里显示「不可算」</b>（起点不在白名单），不是 0%。第二行小字=转移先验佐证。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">3 日启动</b>：<b>主口径</b> Q3b 模型概率 = 未来第 3 日"走高"到比自己更强的档的概率（起点白名单：冰点/中位缩量/中位分歧/高位横盘；已在向上动档显示「不可算」，不是 0%），主值决定排序。<b>佐证</b> = 同一档位的转移先验（马尔可夫 3 日）按同一"走高"规则算出的概率，不参与排序。<b>取值</b>：第 3 日基率 冰点 30.4% / 中位分歧 33.3% / 高位横盘 20.4% / 中位缩量 15.6%，>30% 偏高。主口径与佐证接近=常见迁移；主口径明显更高=模型认为这档当日正在加速。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">3 日结构</b>：Q2 未来 3 日最可能结构 + 概率，主值定排序；top1 概率近20日 P10-P90 约 43%-96%，>80% 较确定；B1 结构 top1 70.2%。<b>第二行小字=佐证 v2 最可能结构 + 概率</b>（阶段+天数先验 top1 64.8%）；悬停可看主口径完整 6 类分布。</div>
-                    <div x-show="hmmMode"><b class="text-gray-800">3 日结构</b>：Q2 未来 3 日最可能的 11 档 + 概率；11 档条件熵 1.70 bit（6 档仅 0.70），top1 天然偏低，实际 top1 0.66 与"猜不变"0.68 同量级，所以主指标是 log-loss（0.97，比先验低 17.4%）与换档预警 AUC（0.73）。悬停可看完整 11 类分布。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">3 日结构</b>：<b>主口径</b> Q2 模型 = 未来第 3 日最可能的 11 档 + 概率，主值定排序。<b>佐证</b> = 转移先验给出的最可能档 + 概率（不做平滑、不看当日特征，纯马尔可夫），与主口径不同属正常——模型的增量就在"当日特征把先验推到哪里"。<b>取值</b>：11 档条件熵 1.70 bit（6 档仅 0.70），top1 天然偏低；实际 top1 0.66 与"猜不变"0.68 同量级，所以主指标是 log-loss（0.97，比先验低 17.4%）与换档预警 AUC（0.73），13 个悬停后看完整 11 类分布。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">3 日退潮</b>：Q4b 未来 3 日进入退潮的概率，主值定排序；近20日 P10-P90 约 0.2%-5.7%，>6% 偏高；B1 基准 4.2%、Top10 lift 4.35。<b>第二行小字=佐证 v2 模型同日概率</b>（v2 Top10 命中 18.0%）。</div>
-                    <div x-show="hmmMode"><b class="text-gray-800">3 日退潮</b>：Q4b = 未来 3 日"走低"到更弱档（冰点/中位缩量/中位分歧）的概率，起点白名单：中位涨停/主升/高潮/高位三档。第 3 日基率：中位涨停 20.7%、高位横盘 21.0%、高位滞涨 15.5%、主升 9.7%、高位冲高 8.4%、高潮 5.0%；已做过水平校准（近 15 日实际/预测比，当前乘数约 2.5）。当日无高位概念时显示「当前无高位可退潮」。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">3 日退潮</b>：<b>主口径</b> Q4b 模型 = 未来第 3 日"走低"到更弱档（冰点/中位缩量/中位分歧）的概率，起点白名单：中位涨停/主升/高潮/高位三档；已做过水平校准（近 15 日实际/预测比，当前乘数约 2.5），主值定排序。<b>佐证</b> = 转移先验按同一"走低"规则算出的概率，不参与排序。<b>取值</b>：第 3 日基率 中位涨停 20.7% / 高位横盘 21.0% / 高位滞涨 15.5% / 主升 9.7% / 高位冲高 8.4% / 高潮 5.0%，>20% 偏高。当日无高位概念时整列显示「当前无高位可退潮」——这是"没有对象"，不是"概率为 0"。</div>
                     <div><b class="text-gray-800">5 日回撤</b>：Q4c 未来 5 日 -8% 回撤概率（主口径=波动+拥挤复合分桶校准），主值定排序；近20日 P10-P90 约 2.5%-16%，>18% 偏高；基准 7.3%、lift 2.22。<b>第二行小字=佐证 Q4a 风险分箱</b>：该概念所在 R 风险档的历史回撤率（V1 分箱校准值，逐日扩张窗口）。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">3 日爆发</b>：Q5c 未来 3 日爆发概率，主值定排序；近20日 P10-P90 约 1%-27%，>30% 偏高；B1 基准 10.4%、Top10 lift 3.50。<b>第二行小字=佐证 v3 模型同日概率</b>（v3 Top10 命中 35.0%）。</div>
-                    <div x-show="hmmMode"><b class="text-gray-800">3 日爆发</b>：Q5c 未来 3 日爆发（当日档位进 burst）概率；11 档版加了位置特征，AUC 0.8849、基率 10.7%、顶 10% 命中 51.2%（lift 4.77）；平均预测偏高约 2.7pp，属偏自信，排序可用。<b>第二行小字=Q5b 结构档佐证</b>。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">3 日爆发</b>：<b>主口径</b> Q5c 模型 = 未来 3 日内出现 burst 档的概率（11 档版加了 23 个位置/派生特征），主值定排序。<b>佐证</b> = Q5b 结构档规则（爆发/走强/平稳/断板/休眠），回答"现在这一档历史上后续爆发率有多高"，不参与排序。<b>取值</b>：AUC 0.8849、基率 10.7%、顶 10% 命中 51.2%（lift 4.77）；平均预测比实际高约 2.7pp（偏自信，排序可用、绝对水平要打折）。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">关注度</b>：Q7 规则关注度 0-100 分位，>=80 高关注；只排关注顺序，不预测收益。<b>第二行小字=佐证 Q5b 档位</b>（强档 3 日爆发 8.4% vs 弱档 3.6%），显示该概念当日的 Q5b 结构档。</div>
-                    <div x-show="hmmMode"><b class="text-gray-800">关注度</b>：Q7 事件机会 0-100 分位（门控源 B0/T1T2/E5，权重 25.6/29.2/7.2，事件 3 日内衰减 1.0/0.7/0.4，并与点火取大），>=80 高关注。实测：该组事件未来 3 日爆发率 0.43~0.45（基线 0.159），但未来 10 日超额 ≈0——它排的是"接下来会不会爆发"，不是"能不能赚"。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">关注度</b>：<b>主口径</b> Q7 事件机会 0-100 分位（门控源 B0/T1T2/E5，权重 25.6/29.2/7.2，事件 3 日内按 1.0/0.7/0.4 衰减，并与点火取大）。<b>佐证</b> = Q5b 结构档位门控（burst/rising），回答"现在这一档自身有多强"。<b>取值</b>：>=80 高关注；该组事件未来 3 日爆发率 0.43~0.45（基线 0.159），但未来 10 日超额 ≈0——它排的是"接下来会不会爆发"，不是"能不能赚"。</div>
                     <div><b class="text-gray-800">列显示</b>：右上角可勾选变化/预测列；默认全部显示，取消勾选即可收起，表宽随列数自适应。</div>
                     <div><b class="text-gray-800">圆点</b>：该列主口径在信号注册表里的可信度；悬停列头可看来源与依赖。</div>
                 </div>
@@ -1089,27 +1089,27 @@
                                           x-text="'核心5日 ' + fmtPct(r.ignition_core_ret5, 1)"></span>
                                 </td>
                                 <td x-show="marketExtraCols.start_next3" class="hub-num"
-                                    :title="'主口径 ' + (r.start_next3 == null ? '-' : fmtPct(r.start_next3, 1)) + (r.start_next3_v2 == null ? '' : '；佐证 v2 ' + fmtPct(r.start_next3_v2, 1))"
+                                    :title="'主口径 ' + (r.start_next3 == null ? '-' : fmtPct(r.start_next3, 1)) + (r.start_next3_v2 == null ? '' : (hmmMode ? '；佐证(转移先验) ' : '；佐证 v2 ') + fmtPct(r.start_next3_v2, 1))"
                                     :class="r.start_next3 != null && r.start_next3 >= 0.3 ? 'text-red-700 font-semibold' : ''">
                                     <div x-text="r.start_next3 == null ? '-' : fmtPct(r.start_next3, 0)"></div>
                                     <div class="text-[9px] text-gray-400"
-                                         x-text="r.start_next3_v2 == null ? '' : '佐证v2 ' + fmtPct(r.start_next3_v2, 0)"></div>
+                                         x-text="r.start_next3_v2 == null ? '' : (hmmMode ? '先验 ' : '佐证v2 ') + fmtPct(r.start_next3_v2, 0)"></div>
                                 </td>
                                 <td x-show="marketExtraCols.next3" class="text-[10px]"
-                                    :title="'完整 6 类分布：' + next3DistText(r) + (r.next3_top_v2_label ? '；佐证 v2 最可能 ' + r.next3_top_v2_label + ' ' + fmtPct(r.next3_top_v2_prob, 0) : '')">
+                                    :title="'完整分布：' + next3DistText(r) + (r.next3_top_v2_label ? '；佐证 v2 最可能 ' + r.next3_top_v2_label + ' ' + fmtPct(r.next3_top_v2_prob, 0) : '')">
                                     <div>
                                         <span x-text="r.next3_top_label || '-'"></span>
                                         <span class="text-[9px] text-gray-500 ml-1"
                                               x-text="r.next3_top_prob == null ? '' : fmtPct(r.next3_top_prob, 0)"></span>
                                     </div>
                                     <div class="text-[9px] text-gray-400"
-                                         x-text="r.next3_top_v2_label ? '佐证v2 ' + r.next3_top_v2_label + ' ' + fmtPct(r.next3_top_v2_prob, 0) : ''"></div>
+                                         x-text="r.next3_top_v2_label ? (hmmMode ? '先验 ' : '佐证v2 ') + r.next3_top_v2_label + ' ' + fmtPct(r.next3_top_v2_prob, 0) : ''"></div>
                                 </td>
                                 <td x-show="marketExtraCols.ebb_10d" class="hub-num text-amber-700"
-                                    :title="'主口径 ' + (r.ebb_10d == null ? (r.ebb_10d_note || '-') : fmtPct(r.ebb_10d, 1)) + (r.ebb_10d_v2 == null ? '' : '；佐证 v2 ' + fmtPct(r.ebb_10d_v2, 1))">
+                                    :title="'主口径 ' + (r.ebb_10d == null ? (r.ebb_10d_note || '-') : fmtPct(r.ebb_10d, 1)) + (r.ebb_10d_v2 == null ? '' : (hmmMode ? '；佐证(转移先验) ' : '；佐证 v2 ') + fmtPct(r.ebb_10d_v2, 1))">
                                     <div x-text="r.ebb_10d == null ? (r.ebb_10d_note ? '无' : '-') : fmtPct(r.ebb_10d, 0)"></div>
                                     <div class="text-[9px] text-gray-400"
-                                         x-text="r.ebb_10d_v2 == null ? '' : '佐证v2 ' + fmtPct(r.ebb_10d_v2, 0)"></div>
+                                         x-text="r.ebb_10d_v2 == null ? '' : (hmmMode ? '先验 ' : '佐证v2 ') + fmtPct(r.ebb_10d_v2, 0)"></div>
                                 </td>
                                 <td x-show="marketExtraCols.drawdown_5d" class="hub-num text-red-600"
                                     :title="'主口径 ' + (r.drawdown_5d == null ? '-' : fmtPct(r.drawdown_5d, 1)) + (r.drawdown_5d_v1 == null ? '；佐证 Q4a 分箱暂无' : '；佐证 Q4a 风险分箱 ' + fmtPct(r.drawdown_5d_v1, 1))">
