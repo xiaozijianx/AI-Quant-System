@@ -184,6 +184,9 @@
       eventsData: null,
       eventsLoading: false,
       eventsError: '',
+      eventLive: null,
+      eventLiveLoading: false,
+      eventLiveError: '',
       riskData: null,
       riskLoading: false,
       riskError: '',
@@ -809,6 +812,7 @@
       async loadEvents() {
         this.eventsLoading = true;
         this.eventsError = '';
+        this.loadEventLive();
         try {
           const res = await App.get('/api/rotation-hub/evaluation/events');
           if (!res || res.ok === false) {
@@ -826,8 +830,28 @@
         }
       },
 
-      async loadThreeAxis() {
-        this.threeAxisLoading = true;
+      // 实时口径: 直接按当前状态口径现算, 不读 data/*.json 离线产物
+      async loadEventLive() {
+        this.eventLiveLoading = true;
+        this.eventLiveError = '';
+        try {
+          const res = await App.get('/api/rotation-hub/evaluation/events-live?days=60');
+          if (!res || res.ok === false) {
+            this.eventLive = null;
+            this.eventLiveError = (res && res.message) || '实时事件评估加载失败';
+            return;
+          }
+          this.eventLive = res;
+        } catch (e) {
+          console.error('加载实时事件评估失败:', e);
+          this.eventLive = null;
+          this.eventLiveError = e.message || '加载失败';
+        } finally {
+          this.eventLiveLoading = false;
+        }
+      },
+
+      async loadThreeAxis() {        this.threeAxisLoading = true;
         this.threeAxisError = '';
         try {
           const p = new URLSearchParams();

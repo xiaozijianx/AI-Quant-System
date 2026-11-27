@@ -1778,6 +1778,48 @@
 
         <div class="card" x-show="evalTab === 'research'">
             <div class="card-header">
+                <div class="card-title">事件实时评估（当前口径）</div>
+                <div class="card-subtitle">按当前状态口径现算，不读 data/*.json 离线指标表；领先覆盖 = 事件后 3 日内进入其目标档，增量 = 事件组 5 日进入率 − 同档对照</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <button class="btn btn-sm btn-secondary" :disabled="eventLiveLoading"
+                        @click="loadEventLive()">刷新</button>
+                <span class="text-xs text-gray-500" x-show="eventLiveLoading">实时评估计算中...</span>
+                <span class="text-xs text-gray-500" x-show="eventLive && eventLive.scope"
+                      x-text="'状态 ' + (eventLive?.scope?.state_version || '-') + ' · 事件 ' + (eventLive?.scope?.event_version || '-') + ' · ' + ((eventLive?.scope?.window || []).join(' ~ ')) + ' · ' + fmtNum(eventLive?.scope?.days, 0) + ' 个交易日'"></span>
+            </div>
+            <div x-show="eventLiveError" class="text-xs text-red-600 mt-2" x-text="eventLiveError"></div>
+            <template x-if="eventLive && eventLive.ok">
+                <div class="mt-3 overflow-auto">
+                    <table class="hub-table">
+                        <thead><tr>
+                            <th>事件</th><th>目标档</th><th>条数</th><th>3 日覆盖</th><th>平均领先</th>
+                            <th>当日已在档</th><th>5 日进入</th><th>同档对照</th><th>增量</th>
+                        </tr></thead>
+                        <tbody>
+                            <template x-for="x in (eventLive.results || [])" :key="'live-' + x.event_type">
+                                <tr>
+                                    <td class="font-medium" x-text="x.event_type"></td>
+                                    <td class="text-[11px] text-gray-500" x-text="(x.targets || []).length ? x.targets.join('/') : '无靶子（观察类）'"></td>
+                                    <td class="hub-num" x-text="fmtNum(x.episodes, 0)"></td>
+                                    <td class="hub-num" x-text="x.lead_rate == null ? '-' : fmtPct(x.lead_rate)"></td>
+                                    <td class="hub-num" x-text="x.lead_mean == null ? '-' : (x.lead_mean + ' 天')"></td>
+                                    <td class="hub-num" x-text="x.same_day_rate == null ? '-' : fmtPct(x.same_day_rate)"></td>
+                                    <td class="hub-num" x-text="x.hit_5d == null ? '-' : (x.hit_5d + '%')"></td>
+                                    <td class="hub-num" x-text="x.control_rate == null ? '-' : fmtPct(x.control_rate)"></td>
+                                    <td class="hub-num" :class="x.increment_pp == null ? '' : (x.increment_pp >= 8 ? 'text-emerald-600 font-semibold' : (x.increment_pp >= 0 ? '' : 'text-red-600'))"
+                                        x-text="x.increment_pp == null ? '-' : (x.increment_pp > 0 ? '+' : '') + x.increment_pp + 'pp'"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                    <div class="text-[10px] text-gray-400 mt-1">增量 ≥ +8pp 标绿（P2-0 验收线）；E1/E3/B0/B2 为观察类，无靶子</div>
+                </div>
+            </template>
+        </div>
+
+        <div class="card" x-show="evalTab === 'research'">
+            <div class="card-header">
                 <div class="card-title">三分验收（C5.2）<span class="text-[10px] text-gray-400 ml-2" x-text="'截至 ' + evalAsOf(threeAxisData)"></span></div>
                 <div class="card-subtitle">只读；Opportunity validated，Risk validated，矩阵 validated</div>
             </div>
