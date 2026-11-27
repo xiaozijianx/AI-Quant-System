@@ -20,7 +20,9 @@ from services.rotation.rotation_core import (
     member_set_eval_start,
 )
 from services.rotation.table_router import rotation_table, state_table
-from .events import EVENT_FAMILY, EVENT_VERSION, PARAM_SET, SIGNAL_START, load_events
+from .eval_scope import stage_expr, state_source
+from .events import (EVENT_FAMILY, PARAM_SET, PRODUCTION_EVENT_VERSION, SIGNAL_START,
+                     load_events)
 
 HORIZONS = (5, 10, 20)
 TOP_N = 20
@@ -76,10 +78,10 @@ def _load_signal_panel(start: str, end: str) -> pd.DataFrame:
         f"""
         SELECT s.trade_date, s.entity_key AS concept_code,
                s.breadth_up_ratio, s.breadth_ma20_ratio, s.crowding_pct,
-               s.sentiment_score, s.turnover_pct, s.stage,
+               s.sentiment_score, s.turnover_pct, {stage_expr('s')} AS stage,
                r.unified_score, r.strength_pct, r.trend_score, r.trend_state,
                s.limit_up_count, s.new_first_board
-        FROM {state_table()} s
+        FROM {state_source('s')}
         JOIN {rotation_table()} r
           ON r.trade_date = s.trade_date AND r.concept_code = s.entity_key
         WHERE s.trade_date BETWEEN %s AND %s AND s.entity_type = 'concept'
@@ -307,7 +309,7 @@ def _evaluate_type(etype: str, events: pd.DataFrame, horizon: int,
 def evaluate_baseline(signal_start: str = SIGNAL_START, signal_end: Optional[str] = None,
                       end: Optional[str] = None,
                       horizons: Tuple[int, ...] = HORIZONS,
-                      version: str = EVENT_VERSION, param_set: str = PARAM_SET,
+                      version: str = PRODUCTION_EVENT_VERSION, param_set: str = PARAM_SET,
                       events: Optional[pd.DataFrame] = None,
                       event_family: Optional[Dict[str, str]] = None,
                       eval_starts: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -369,7 +371,7 @@ def _latest_date() -> str:
 def evaluate_split(diagnosis_start: str, split_end: str,
                    validation_start: str, data_end: str,
                    horizons: Tuple[int, ...] = HORIZONS,
-                   version: str = EVENT_VERSION,
+                   version: str = PRODUCTION_EVENT_VERSION,
                    param_set: str = PARAM_SET,
                    event_family: Optional[Dict[str, str]] = None,
                    eval_starts: Optional[Dict[str, str]] = None) -> Dict[str, Any]:

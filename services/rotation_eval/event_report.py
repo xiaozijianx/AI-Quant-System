@@ -62,14 +62,26 @@ def _baseline_name() -> str:
     return name if (DATA / name).exists() else "rotation_event_baseline.json"
 
 
+def _artifact(prefix: str) -> Dict[str, Any]:
+    """研究产物按口径取: 11 档读 *_v7.json(2026-11-27 按 evt_v7 + stage_v2 重算),
+    没有 v7 版才回落到 evt_v5 时代的旧文件(并会被标成 stale)。"""
+    if is_hmm():
+        v7 = _load(f"{prefix}_v7.json")
+        if v7:
+            return v7
+    return _load(f"{prefix}.json")
+
+
 def build_event_report() -> Dict[str, Any]:
     base = _load(_baseline_name())
-    # 11 档下 p3/validation/model 三份产物是 evt_v5 + 六档语义算出来的(2026-11-05 那批),
-    # 直接不读, 免得有人把它们当成当前口径的结论; 六档回滚路径仍读。
-    stale = is_hmm()
-    p3 = {} if stale else _load("rotation_event_p3.json")
-    model = {} if stale else _load("rotation_event_model.json")
-    validation = {} if stale else _load("rotation_event_validation.json")
+    hmm = is_hmm()
+    # p3 = H1/H2 阶段与广度滞后 + 背离 + 退潮回撤; model = P4 事件模型基线。
+    p3 = _artifact("rotation_event_p3")
+    model = _artifact("rotation_event_model")
+    # 定义审计只做过 evt_v5/v6 那一版, 11 档下不读(见 use_definition_audit)。
+    validation = {} if hmm else _load("rotation_event_validation.json")
+    # 11 档但 v7 产物缺失时, 才把这四段标成 stale 并隐藏。
+    stale = hmm and not (p3 or model)
     if not base or not base.get("ok"):
         return {"ok": False, "message": "事件基线报告不存在, 请先运行 run_rotation_events.py"}
     valid_map = {r["event_type"]: bool(r.get("passed"))
@@ -184,9 +196,17 @@ def build_event_report() -> Dict[str, Any]:
                           if not stale else []),
         "stale_sections": (["h1", "h2", "divergence", "ebb_avoidance", "model"]
                            if stale else []),
-        "stale_note": ("H1/H2/背离/退潮回撤/P4 模型这几段仍来自 evt_v5 时代的 p3 产物, "
-                       "11 档下语义已变, 暂不展示; 请以上方实时评估卡片的数字为准。"
+        "stale_note": ("H1/H2/背离/退潮回撤/P4 模型这几段还没有按当前口径重算的产物"
+                       "(data/rotation_event_p3_v7.json / rotation_event_model_v7.json), "
+                       "暂不展示; 请以上方实时评估卡片的数字为准。"
                        if stale else ""),
+        "sections_scope": {
+            "h1": "stage_v2(%s) 的阶段滞后" % state_version(),
+            "h2": "stage_v2(%s) 的广度锚定" % state_version(),
+            "divergence": "stage_v2(%s) 的价量背离" % state_version(),
+            "ebb_avoidance": "evt_v7 退潮前的回撤规避",
+            "model": "evt_v7 事件模型基线(h=10)",
+        } if not stale else {},
         "model": {
             "horizon": 10, "gate_pass": bool(model_10 and model_10.get("gate_pass")),
             "full_pr": (model_10 or {}).get("models", {}).get("full", {}).get("pr_auc"),

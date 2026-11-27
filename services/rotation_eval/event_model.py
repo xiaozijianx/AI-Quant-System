@@ -19,7 +19,7 @@ from sklearn.preprocessing import StandardScaler
 
 from services.rotation.rotation_core import execute_query
 from services.rotation.table_router import state_table
-from .events import EVENT_VERSION, PARAM_SET, load_events
+from .events import PARAM_SET, PRODUCTION_EVENT_VERSION, load_events
 from .event_eval import SIGNAL_START, _load_close, _load_signal_panel, _event_window
 
 EVENT_TYPE = "E1"
@@ -42,7 +42,7 @@ def _build_dataset(horizon: int, start: str = "2026-07-03",
     close = _load_close(close_start, end)
     dates = [str(x) for x in close.index if start <= str(x) <= end]
     concepts = [str(c) for c in close.columns]
-    events = load_events(EVENT_VERSION, PARAM_SET, start, end)
+    events = load_events(PRODUCTION_EVENT_VERSION, PARAM_SET, start, end)
     events = events[events["event_type"] == EVENT_TYPE]
     win = _event_window(events, EVENT_TYPE, dates, concepts, horizon)
     # 末尾 horizon 日标签不完整, 剔除

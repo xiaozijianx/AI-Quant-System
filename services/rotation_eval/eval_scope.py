@@ -90,6 +90,32 @@ def stage_source() -> Tuple[str, str]:
     return "trade_rotation_state_daily_v2", "state_v2"
 
 
+def state_source(alias: str = "s") -> str:
+    """可直接拼在 FROM 后面的状态源（带别名）。
+
+    11 档: `trade_rotation_state_base` 提供广度/换手/拥挤等数值列, 再 JOIN
+    stage_v2(该 state_version) 取 HMM 档位——研究链路要的是"11 档 stage + 六档同源数值";
+    六档: 仍是人工规则 base 表。
+    """
+    table, ver = stage_source()
+    if table == "trade_rotation_state_stage_v2":
+        return (
+            f"trade_rotation_state_base {alias} JOIN ("
+            f"SELECT trade_date, entity_type, entity_key, stage, stage_days "
+            f"FROM {table} WHERE state_version = '{ver}') sv "
+            f"ON sv.trade_date = {alias}.trade_date "
+            f"AND sv.entity_key = {alias}.entity_key "
+            f"AND sv.entity_type = {alias}.entity_type"
+        )
+    return f"{table} {alias}"
+
+
+def stage_expr(alias: str = "s") -> str:
+    """状态列在 FROM 之后该写 s.stage 还是 sv.stage（配合 state_source）。"""
+    table, _ = stage_source()
+    return "sv.stage" if table == "trade_rotation_state_stage_v2" else f"{alias}.stage"
+
+
 def event_version() -> str:
     """事件表的 event_version; 与生产 events 步骤写的版本一致。"""
     return "evt_v7" if is_hmm() else "evt_v6"

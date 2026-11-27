@@ -1797,6 +1797,8 @@
                             </tbody>
                         </table>
                     </div>
+                    <div class="text-[11px] text-gray-500 mb-1" x-show="!(eventsData.stale_sections || []).length"
+                         x-text="'下面四段按当前口径重算：' + (eventsData.sections_scope?.h1 || '') + '；' + (eventsData.sections_scope?.ebb_avoidance || '') + '；' + (eventsData.sections_scope?.model || '')"></div>
                     <div class="grid grid-cols-1 xl:grid-cols-2 gap-3" x-show="!(eventsData.stale_sections || []).length">
                         <div class="card p-2">
                             <div class="text-xs font-medium text-gray-700 mb-1">H1 阶段滞后（锚点 E1/E4）</div>

@@ -13,7 +13,9 @@ import pandas as pd
 
 from services.rotation.rotation_core import concept_index_table, execute_query
 from services.rotation.table_router import state_table
-from .events import EVENT_FAMILY, EVENT_VERSION, PARAM_SET, SIGNAL_START, load_events
+from .eval_scope import stage_expr, state_source
+from .events import (EVENT_FAMILY, PARAM_SET, PRODUCTION_EVENT_VERSION, SIGNAL_START,
+                     load_events)
 
 LOOKAHEAD = 10
 
@@ -21,10 +23,11 @@ LOOKAHEAD = 10
 def _load_panel(start: str, end: str) -> pd.DataFrame:
     rows = execute_query(
         f"""
-        SELECT trade_date, entity_key AS concept_code, stage, breadth_up_ratio
-        FROM {state_table()}
-        WHERE trade_date BETWEEN %s AND %s AND entity_type = 'concept'
-        ORDER BY entity_key, trade_date
+        SELECT s.trade_date, s.entity_key AS concept_code,
+               {stage_expr('s')} AS stage, s.breadth_up_ratio
+        FROM {state_source('s')}
+        WHERE s.trade_date BETWEEN %s AND %s AND s.entity_type = 'concept'
+        ORDER BY s.entity_key, s.trade_date
         """,
         (start, end),
     )
@@ -207,7 +210,7 @@ def _divergence_precision(events: pd.DataFrame, breadth: Dict[str, pd.Series],
 
 
 def diagnose(signal_start: str = SIGNAL_START, end: Optional[str] = None,
-             version: str = EVENT_VERSION, param_set: str = PARAM_SET) -> Dict[str, Any]:
+             version: str = PRODUCTION_EVENT_VERSION, param_set: str = PARAM_SET) -> Dict[str, Any]:
     end = end or _latest_event_date()
     start_buf = _shift_days(signal_start, -30)
     events = load_events(version, param_set, signal_start, end)
