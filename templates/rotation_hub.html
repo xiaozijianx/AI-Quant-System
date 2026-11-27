@@ -874,6 +874,27 @@
                     <div x-show="hmmMode"><b class="text-gray-800">关注度</b>：<b>主口径</b> Q7 事件机会 0-100 分位（门控源 B0/T1T2/E5，权重 25.6/29.2/7.2，事件 3 日内按 1.0/0.7/0.4 衰减，并与点火取大）。<b>佐证</b> = Q5b 结构档位门控（burst/rising），回答"现在这一档自身有多强"。<b>取值</b>：>=80 高关注；该组事件未来 3 日爆发率 0.43~0.45（基线 0.159），但未来 10 日超额 ≈0——它排的是"接下来会不会爆发"，不是"能不能赚"。</div>
                     <div><b class="text-gray-800">列显示</b>：右上角可勾选变化/预测列；默认全部显示，取消勾选即可收起，表宽随列数自适应。</div>
                     <div><b class="text-gray-800">圆点</b>：该列主口径在信号注册表里的可信度；悬停列头可看来源与依赖。</div>
+                    <div class="md:col-span-2 rounded-lg border border-[#e3e8ef] bg-[#fbfcfe] px-3 py-2 mt-1" x-show="hmmMode">
+                        <div class="font-semibold text-gray-800 mb-1">问题域：主口径 / 佐证对照（11 档）</div>
+                        <div class="text-[11px] text-gray-600 mb-1">佐证的定义是「同一个问题、换一种机制再算一遍」；跨口径（六档/B1/v2 模型）的旧佐证已标 stale，不再参与展示。</div>
+                        <table class="text-[11px] text-gray-700 w-full">
+                            <thead class="text-gray-500"><tr>
+                                <th class="text-left font-normal py-0.5">问题</th>
+                                <th class="text-left font-normal">主口径（决定排序）</th>
+                                <th class="text-left font-normal">佐证（另一机制，不参与排序）</th>
+                                <th class="text-left font-normal">两者不一致怎么读</th>
+                            </tr></thead>
+                            <tbody>
+                                <tr><td class="py-0.5">Q1 现在是什么状态</td><td>HMM 11 档，A-B-A 平滑后</td><td>未平滑 Viterbi 档</td><td>不一致=当天被平滑合并（A-B-A 短段），按主口径取值</td></tr>
+                                <tr><td>Q2 下一步分布</td><td>Q2 模型（98 特征，位置+路径）</td><td>转移先验（档位×停留桶的马尔可夫）</td><td>模型 = 先验 + 当日特征修正；差得越多说明当日特征越强</td></tr>
+                                <tr><td>Q3b 3 日启动</td><td>Q3b 模型：三日走高到更强档</td><td>转移先验同规则 + Q5b 档位规则</td><td>模型明显高于先验 = 这档当日正在加速</td></tr>
+                                <tr><td>Q4b 3 日退潮</td><td>Q4b 模型（已做水平校准）</td><td>转移先验同规则 + 位置分位</td><td>校准乘数≈2.5 表示当前行情比历史更容易退潮</td></tr>
+                                <tr><td>Q5c 3 日爆发</td><td>Q5c 模型（状态特征 + 23 个位置特征）</td><td>点火率 / Q5b 档位的历史爆发率</td><td>规则版只看"现在这一档"，模型还看位置与路径</td></tr>
+                                <tr><td>Q7 事件机会</td><td>事件门控分位（B0/T1T2/E5）</td><td>Q5b 档位门控 + 复合规则分</td><td>事件 vs 结构；两者都只答"会不会爆发"，不答收益</td></tr>
+                                <tr><td>Q8 标签</td><td>规则组合（机会 × 强度 × 风险）</td><td>Q5b 档位标记</td><td>标签是离散分档，佐证是连续档位，用于解释分档理由</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </details>
             <div class="overflow-auto" style="max-height: min(66vh, 720px);">

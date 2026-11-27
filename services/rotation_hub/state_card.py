@@ -43,6 +43,8 @@ from services.rotation_state.stage_hmm import STAGE_KEYS as HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS_BY_IDX
 from services.rotation_state.versions import HMM_VERSION, MAIN as STATE_VERSION
 from services.rotation_state.versions import b1_main_enabled as _b1_main_enabled
+# Q1 的事件佐证在 11 档下要用"事件靶子表"把事件翻译成档位(6 档时是写死的发酵/退潮)
+from services.rotation_eval.eval_scope import event_target  # noqa: E402
 
 from .day_strength import compute as compute_day_strength
 from .day_strength import compute_panel as compute_day_panel
@@ -1695,17 +1697,31 @@ def compute_day(date: str, prior: Dict[str, Any],
                          "post_5d": 0.94, "post_10d": -2.31,
                          "role": "佐证(反向): 退潮已启动, 10 日视野"},
         })
-        # Q1 × EVENT: 事件映射阶段 (E1/E4 -> 发酵, B3/B1a -> 退潮)
+        # Q1 × EVENT: 事件暗示的档位 (11 档下用事件靶子表, 6 档下沿用发酵/退潮)
+        # 只在有事件的日子给值; 它回答的是"事件指向哪个档", 不是"现在真的是哪个档"。
         event_stage = None
-        for et in ("E1", "E4", "B3", "B1a"):
-            if et in ev_types:
-                event_stage = "ebb" if et in ("B3", "B1a") else "ferment"
-                break
+        implied_stages = []
+        if HMM_MAIN:
+            _targets = event_target()
+            implied_stages = sorted({s for et in ev_types
+                                     for s in (_targets.get(et) or ())})
+            if implied_stages:
+                event_stage = ",".join(HMM_LABELS.get(s, s) for s in implied_stages)
+        else:
+            for et in ("E1", "E4", "B3", "B1a"):
+                if et in ev_types:
+                    event_stage = "ebb" if et in ("B3", "B1a") else "ferment"
+                    break
         signals.append({
             "signal_key": "q1_event_stage", "value": None,
             "value_text": event_stage,
             "status": "shadow" if event_stage else "unavailable",
-            "evidence": {"events": ev_text},
+            "evidence": {"events": ev_text,
+                         "implied_stages": implied_stages or None,
+                         "role": ("佐证: 今日事件指向的档位(事件靶子表), "
+                                  "与主口径状态对照看事件是否走在状态前面"
+                                  if HMM_MAIN else
+                                  "E1/E4 -> 发酵, B3/B1a -> 退潮, 只作阶段佐证")},
         })
         # Q2 × EVENT: 事件后 3 日路径 (粗映射, 标注未校准)
         if "E1" in ev_types or "E4" in ev_types:
