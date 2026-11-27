@@ -453,6 +453,19 @@
 .rotation-hub .stage-advance { background: #f6ddc6; color: #98500b; }
 .rotation-hub .stage-na      { background: #eeeae2; color: #9a9286; }
 .rotation-hub .stage-muted   { background: #f3efe6; color: #b3aa9c; }
+/* 11 档色: 与 app.js 的 HMM_STAGES 同色相, 纸感浅底 + 深字。
+   色相=位置(灰蓝低→钢蓝→琥珀橙中→红强→紫高), 深浅=活跃(静档更淡/更灰)。 */
+.rotation-hub .stage-ice         { background: #e4e7ea; color: #3d4954; }
+.rotation-hub .stage-low_shift   { background: #e0eaf2; color: #27546f; }
+.rotation-hub .stage-low_start   { background: #dbeaf6; color: #1f5f8a; }
+.rotation-hub .stage-mid_shrink  { background: #f0ebdc; color: #6b5c2f; }
+.rotation-hub .stage-mid_diverge { background: #f8ecd6; color: #8a5b12; }
+.rotation-hub .stage-mid_limit   { background: #f9e2cd; color: #94470c; }
+.rotation-hub .stage-advance     { background: #f6dcd6; color: #9c3320; }
+.rotation-hub .stage-climax      { background: #f0cfcf; color: #7d1414; }
+.rotation-hub .stage-high_stall  { background: #e9e2f4; color: #5b3f86; }
+.rotation-hub .stage-high_flat   { background: #e3ddf1; color: #4a3780; }
+.rotation-hub .stage-high_spike  { background: #ded4ef; color: #35105e; }
 /* 趋势标签: 与阶段色同一套纸感配色 */
 .rotation-hub .trend-leading   { background: #d9e8dc; color: #2f6b5a; }
 .rotation-hub .trend-weakening { background: #f4e3bf; color: #87611a; }
@@ -797,8 +810,9 @@
                 </summary>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-1 text-[10px] text-gray-600 leading-5">
                     <div><b class="text-gray-800"># / 概念</b>：统一分排名（当日 unified_score 从高到低的名次）+ 概念名；按名次升序。</div>
-                    <div><b class="text-gray-800">状态 / 天数</b>：B1 复合状态 = 结构确认阶段 × 趋势档 × 方向；数字=当前状态已连续停留的交易日数，确认中→X=待确认的下一个 B1 状态。按 B1 顺序（冰点→退潮→分歧→发酵→主升→高潮，每个结构后紧跟趋势分支），同状态天数从长到短。12 个状态的含义见下方逐条解释。</div>
-                    <div class="md:col-span-2 rounded-lg border border-[#eadfce] bg-[#fdfbf7] px-3 py-2 mt-0.5">
+                    <div x-show="!hmmMode"><b class="text-gray-800">状态 / 天数</b>：B1 复合状态 = 结构确认阶段 × 趋势档 × 方向；数字=当前状态已连续停留的交易日数，确认中→X=待确认的下一个 B1 状态。按 B1 顺序（冰点→退潮→分歧→发酵→主升→高潮，每个结构后紧跟趋势分支），同状态天数从长到短。12 个状态的含义见下方逐条解释。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">状态 / 天数</b>：11 档状态 = 位置（低/中/高）× 活跃度（有没有涨停梯队），由 HMM 从 20 个特征逐日解出；数字=当前档位已连续停留的交易日数。默认按强弱序（冰点→低位异动→低位启动→中位三档→高位三档→主升→高潮）排列，同状态天数从长到短。11 档的含义见下方逐条解释。</div>
+                    <div class="md:col-span-2 rounded-lg border border-[#eadfce] bg-[#fdfbf7] px-3 py-2 mt-0.5" x-show="!hmmMode">
                         <div class="font-semibold text-gray-800">12 个 B1 状态怎么读</div>
                         <div class="text-gray-500 mt-0.5">结构轴 = state_v2 确认阶段；趋势档 = 统一分 3 日平滑（&lt;40 弱 / 40-70 中 / ≥70 强）；方向 = trend_state（领先、改善=向上，疲软、滞后=向下，其余=走平）。</div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-x-5 mt-1">
@@ -816,6 +830,23 @@
                             <div><b class="text-gray-800">结构高潮·趋势背离</b>：结构高潮，但趋势档只有弱/中。结构到顶而趋势不跟，优先防退潮。</div>
                         </div>
                     </div>
+                    <div class="md:col-span-2 rounded-lg border border-[#eadfce] bg-[#fdfbf7] px-3 py-2 mt-0.5" x-show="hmmMode">
+                        <div class="font-semibold text-gray-800">11 档怎么读</div>
+                        <div class="text-gray-500 mt-0.5">两个维度：位置 = 20/60/250 日相对高位（低 &lt;0.30 / 中 0.40-0.60 / 高 &gt;0.85）；活跃 = 有没有涨停梯队（静：涨停≈0 / 动：普遍有涨停）。同日所有概念互斥，只有一档。</div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-x-5 mt-1">
+                            <div><b class="text-gray-800">冰点</b>：低位 + 静。三个周期都在低位、没有涨停，跌透后的真空期。</div>
+                            <div><b class="text-gray-800">低位异动</b>：低位 + 动。位置还低，但开始出现涨停梯队，最早的异动信号。</div>
+                            <div><b class="text-gray-800">低位启动</b>：低位偏中 + 动。60 日线已抬到中位，涨停梯队持续，位置在往上修。</div>
+                            <div><b class="text-gray-800">中位缩量</b>：中位 + 静。热度退下去、成交缩小，多数是高位下来后的第一站。</div>
+                            <div><b class="text-gray-800">中位分歧</b>：中位 + 静但换手高。有人走有人接，方向未定。</div>
+                            <div><b class="text-gray-800">中位涨停</b>：中位 + 动。涨停梯队成型、位置还不算高，是启动与退潮都会经过的枢纽档。</div>
+                            <div><b class="text-gray-800">主升</b>：高 + 动。20/60/250 日同时高位且涨停密集，最强的共振段。</div>
+                            <div><b class="text-gray-800">高潮</b>：很高 + 动。三周期接近 1.0、涨停与换手都在顶，风险在同一时间累积。</div>
+                            <div><b class="text-gray-800">高位滞涨</b>：20 日高、60 日已掉。还有涨停但中期已转弱，典型的冲高回落途中。</div>
+                            <div><b class="text-gray-800">高位横盘</b>：高位 + 静。热度没了、位置还在，是高位向下的唯一下行口。</div>
+                            <div><b class="text-gray-800">高位冲高</b>：20 日很高、60/250 日中等 + 动。刚加速脱离底部，位置高但根基还没跟上。</div>
+                        </div>
+                    </div>
                     <div><b class="text-gray-800">S 统一分</b>：统一分0-100，当日截面常见20-65，>70偏强；该分数决定左侧 # 名次；箭头=近3日方向（↑走强/↓走弱/→持平）；小字=同结构内分位；按统一分降序。</div>
                     <div><b class="text-gray-800">当日爆发</b>：结构档（爆发>走强>平稳>断板>休眠）+结构分0-100（有涨停时常见1-45，>60偏强）+爆发质量；先按档位，同档按分数。佐证：质量强/中/弱的3日再爆发率83.4%/69.1%/55.3%。</div>
                     <div><b class="text-gray-800">趋势</b>：RRG 位置，领先/改善偏强，疲软/滞后偏弱；按 领先→改善→疲软→滞后 排序。</div>
@@ -823,16 +854,24 @@
                     <div><b class="text-gray-800">龙头</b>：概念内最高连板股 + 板数；0=无连板，2板以上偏强；按最高板数排序。</div>
                     <div><b class="text-gray-800">R 风险</b>：风险分位0-100，>=80为高风险；按分位降序。佐证：右侧风险原因标签（高位分歧/成交拥挤/断板/高位板/广度偏弱）。</div>
                     <div><b class="text-gray-800">风险原因</b>：M8 风险标签；按严重度加权（高位分歧4/成交拥挤3/断板2/高位板1/广度偏弱1），同分按 R 风险。</div>
-                    <div><b class="text-gray-800">O 事件机会</b>：事件门控机会分位0-100，仅 E1/T1T2 事件日有值，常见45-95，>=80高；无事件显示「无」。按机会分降序。佐证：Q5b 档位门控（burst 3日爆发 8.4% vs 3.6%）。</div>
-                    <div><b class="text-gray-800">标签</b>：Q8 组合判断；按 重点观察→风险优先→待确认→事件观察→事件观察(待结构确认)→强度观察→弱势→无事件。历史（194日）：重点观察+1.96%、风险优先+1.55%、待确认+1.42%、事件观察-0.33%、待结构确认0%、强度观察+0.33%。上方筛选条可按标签筛选。</div>
-                    <div><b class="text-gray-800">今日变化</b>：结构轴（B1 的结构分项）前值→今值；跳级/反复优先，未变化显示「—」。</div>
+                    <div x-show="!hmmMode"><b class="text-gray-800">O 事件机会</b>：事件门控机会分位0-100，仅 E1/T1T2 事件日有值，常见45-95，>=80高；无事件显示「无」。按机会分降序。佐证：Q5b 档位门控（burst 3日爆发 8.4% vs 3.6%）。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">O 事件机会</b>：11 档下门控事件 = B0/T1T2/E5，分位0-100，>=80 高；无门控事件显示「无」。佐证：该组事件未来 3 日 burst 率 0.43~0.45（市场基线 0.16），未来 10 日超额仍约 0，所以它排的是"接下来会不会爆发"，不是"能不能赚"。</div>
+                    <div x-show="!hmmMode"><b class="text-gray-800">标签</b>：Q8 组合判断；按 重点观察→风险优先→待确认→事件观察→事件观察(待结构确认)→强度观察→弱势→无事件。历史（194日）：重点观察+1.96%、风险优先+1.55%、待确认+1.42%、事件观察-0.33%、待结构确认0%、强度观察+0.33%。上方筛选条可按标签筛选。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">标签</b>：Q8 组合判断（11 档版）；按 强势机会→机会观察→风险优先→强度观察→事件观察→无事件。实测（2026-10-08~11-26，28 交易日）：强势机会 3日爆发 44.3%、机会观察 22.4%、风险优先 60.6%（风险分位≥0.8 是单因子最强，属热度前置）、事件观察 9.4%、强度观察 11.9%、无事件 7.9%，市场基线 15.9%。上方筛选条可按标签筛选。</div>
+                    <div x-show="!hmmMode"><b class="text-gray-800">今日变化</b>：结构轴（B1 的结构分项）前值→今值；跳级/反复优先，未变化显示「—」。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">今日变化</b>：11 档档位前值→今值；按 跳级（跨≥2 档）→反复（A-B-A）→迁移（相邻档）优先，未变化显示「—」。</div>
                     <div><b class="text-gray-800">启动确认</b>：Q3a 当期确认，T1=强确认、T2=次强；核心5日=确认后5日核心涨幅。T1优先，未确认显示「—」。</div>
-                    <div><b class="text-gray-800">3 日启动</b>：Q3b 未来 3 日进入发酵/主升的概率，主值定排序；近20日 P10-P90 约 5%-32%，>30% 偏高；B1 基准 8.6%、Top10 lift 4.67。<b>第二行小字=佐证 v2 模型同日概率</b>（v2 Top10 命中 38.5%）。</div>
-                    <div><b class="text-gray-800">3 日结构</b>：Q2 未来 3 日最可能结构 + 概率，主值定排序；top1 概率近20日 P10-P90 约 43%-96%，>80% 较确定；B1 结构 top1 70.2%。<b>第二行小字=佐证 v2 最可能结构 + 概率</b>（阶段+天数先验 top1 64.8%）；悬停可看主口径完整 6 类分布。</div>
-                    <div><b class="text-gray-800">3 日退潮</b>：Q4b 未来 3 日进入退潮的概率，主值定排序；近20日 P10-P90 约 0.2%-5.7%，>6% 偏高；B1 基准 4.2%、Top10 lift 4.35。<b>第二行小字=佐证 v2 模型同日概率</b>（v2 Top10 命中 18.0%）。</div>
+                    <div x-show="!hmmMode"><b class="text-gray-800">3 日启动</b>：Q3b 未来 3 日进入发酵/主升的概率，主值定排序；近20日 P10-P90 约 5%-32%，>30% 偏高；B1 基准 8.6%、Top10 lift 4.67。<b>第二行小字=佐证 v2 模型同日概率</b>（v2 Top10 命中 38.5%）。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">3 日启动</b>：Q3b = 未来 3 日"走高"到比自己更强的档的概率（起点白名单：冰点/中位缩量/中位分歧/高位横盘）。实测第 3 日基率：冰点 30.4%、中位分歧 33.3%、高位横盘 20.4%、中位缩量 15.6%。<b>已经在向上动档里显示「不可算」</b>（起点不在白名单），不是 0%。第二行小字=转移先验佐证。</div>
+                    <div x-show="!hmmMode"><b class="text-gray-800">3 日结构</b>：Q2 未来 3 日最可能结构 + 概率，主值定排序；top1 概率近20日 P10-P90 约 43%-96%，>80% 较确定；B1 结构 top1 70.2%。<b>第二行小字=佐证 v2 最可能结构 + 概率</b>（阶段+天数先验 top1 64.8%）；悬停可看主口径完整 6 类分布。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">3 日结构</b>：Q2 未来 3 日最可能的 11 档 + 概率；11 档条件熵 1.70 bit（6 档仅 0.70），top1 天然偏低，实际 top1 0.66 与"猜不变"0.68 同量级，所以主指标是 log-loss（0.97，比先验低 17.4%）与换档预警 AUC（0.73）。悬停可看完整 11 类分布。</div>
+                    <div x-show="!hmmMode"><b class="text-gray-800">3 日退潮</b>：Q4b 未来 3 日进入退潮的概率，主值定排序；近20日 P10-P90 约 0.2%-5.7%，>6% 偏高；B1 基准 4.2%、Top10 lift 4.35。<b>第二行小字=佐证 v2 模型同日概率</b>（v2 Top10 命中 18.0%）。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">3 日退潮</b>：Q4b = 未来 3 日"走低"到更弱档（冰点/中位缩量/中位分歧）的概率，起点白名单：中位涨停/主升/高潮/高位三档。第 3 日基率：中位涨停 20.7%、高位横盘 21.0%、高位滞涨 15.5%、主升 9.7%、高位冲高 8.4%、高潮 5.0%；已做过水平校准（近 15 日实际/预测比，当前乘数约 2.5）。当日无高位概念时显示「当前无高位可退潮」。</div>
                     <div><b class="text-gray-800">5 日回撤</b>：Q4c 未来 5 日 -8% 回撤概率（主口径=波动+拥挤复合分桶校准），主值定排序；近20日 P10-P90 约 2.5%-16%，>18% 偏高；基准 7.3%、lift 2.22。<b>第二行小字=佐证 Q4a 风险分箱</b>：该概念所在 R 风险档的历史回撤率（V1 分箱校准值，逐日扩张窗口）。</div>
-                    <div><b class="text-gray-800">3 日爆发</b>：Q5c 未来 3 日爆发概率，主值定排序；近20日 P10-P90 约 1%-27%，>30% 偏高；B1 基准 10.4%、Top10 lift 3.50。<b>第二行小字=佐证 v3 模型同日概率</b>（v3 Top10 命中 35.0%）。</div>
-                    <div><b class="text-gray-800">关注度</b>：Q7 规则关注度 0-100 分位，>=80 高关注；只排关注顺序，不预测收益。<b>第二行小字=佐证 Q5b 档位</b>（强档 3 日爆发 8.4% vs 弱档 3.6%），显示该概念当日的 Q5b 结构档。</div>
+                    <div x-show="!hmmMode"><b class="text-gray-800">3 日爆发</b>：Q5c 未来 3 日爆发概率，主值定排序；近20日 P10-P90 约 1%-27%，>30% 偏高；B1 基准 10.4%、Top10 lift 3.50。<b>第二行小字=佐证 v3 模型同日概率</b>（v3 Top10 命中 35.0%）。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">3 日爆发</b>：Q5c 未来 3 日爆发（当日档位进 burst）概率；11 档版加了位置特征，AUC 0.8849、基率 10.7%、顶 10% 命中 51.2%（lift 4.77）；平均预测偏高约 2.7pp，属偏自信，排序可用。<b>第二行小字=Q5b 结构档佐证</b>。</div>
+                    <div x-show="!hmmMode"><b class="text-gray-800">关注度</b>：Q7 规则关注度 0-100 分位，>=80 高关注；只排关注顺序，不预测收益。<b>第二行小字=佐证 Q5b 档位</b>（强档 3 日爆发 8.4% vs 弱档 3.6%），显示该概念当日的 Q5b 结构档。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">关注度</b>：Q7 事件机会 0-100 分位（门控源 B0/T1T2/E5，权重 25.6/29.2/7.2，事件 3 日内衰减 1.0/0.7/0.4，并与点火取大），>=80 高关注。实测：该组事件未来 3 日爆发率 0.43~0.45（基线 0.159），但未来 10 日超额 ≈0——它排的是"接下来会不会爆发"，不是"能不能赚"。</div>
                     <div><b class="text-gray-800">列显示</b>：右上角可勾选变化/预测列；默认全部显示，取消勾选即可收起，表宽随列数自适应。</div>
                     <div><b class="text-gray-800">圆点</b>：该列主口径在信号注册表里的可信度；悬停列头可看来源与依赖。</div>
                 </div>
@@ -853,7 +892,9 @@
                         </tr>
                         <tr>
                             <th class="border-l border-gray-200 cursor-pointer"
-                                title="B1 复合状态 = 结构确认阶段 × 趋势档 × 方向；数字=当前状态停留天数，确认中→X=待确认的下个状态；按 B1 顺序，同状态天数从长到短。&#10;结构轴=state_v2 确认阶段；趋势档=统一分3日平滑（&lt;40弱 / 40-70中 / ≥70强）；方向=领先、改善向上，疲软、滞后向下，其余走平。&#10;【12 个状态】&#10;冰点：结构冰点+趋势弱，无扩散。&#10;领先未扩散：结构冰点+趋势中/强，趋势先于结构转暖。&#10;退潮：结构退潮+趋势弱或方向向下，退潮已确认。&#10;结构退潮·趋势未弱：结构退潮，但趋势中/强且方向未向下，可能只是换挡。&#10;分歧：结构分歧+趋势中/强，观察能否转发酵。&#10;弱分歧：结构分歧+趋势弱，转退潮风险高。&#10;发酵：结构发酵+趋势中/强+方向向上，结构趋势同向。&#10;结构发酵·趋势不跟：结构发酵，但趋势弱或方向不向上，持续性存疑。&#10;主升：结构主升+趋势强，结构趋势共振。&#10;结构强·趋势弱：结构已主升但趋势只有弱/中，防冲高回落。&#10;高潮：结构高潮+趋势强，强但风险开始累积。&#10;结构高潮·趋势背离：结构高潮但趋势只有弱/中，优先防退潮。"
+                                :title="hmmMode
+                                    ? ('11 档状态 = 位置（20/60/250 日相对高位）× 活跃度（有没有涨停梯队），HMM 逐日解出；数字=当前档位停留天数；按强弱序（冰点→低位异动→低位启动→中位三档→高位三档→主升→高潮），同档时长从长到短。&#10;【11 档】' + '冰点：低位+静，跌透真空。低位异动：低位+动，最早异动。低位启动：位置抬到中位+动。中位缩量：热度退去、缩量。中位分歧：中位+换手高，方向未定。中位涨停：中位+涨停梯队，枢纽档。主升：三周期高位共振。高潮：位置与情绪双顶。高位滞涨：20 日高、60 日已掉。高位横盘：高位+静，唯一下行口。高位冲高：刚加速脱离底部。')
+                                    : 'B1 复合状态 = 结构确认阶段 × 趋势档 × 方向；数字=当前状态停留天数，确认中→X=待确认的下个状态；按 B1 顺序，同状态天数从长到短。&#10;结构轴=state_v2 确认阶段；趋势档=统一分3日平滑（&lt;40弱 / 40-70中 / ≥70强）；方向=领先、改善向上，疲软、滞后向下，其余走平。&#10;【12 个状态】&#10;冰点：结构冰点+趋势弱，无扩散。&#10;领先未扩散：结构冰点+趋势中/强，趋势先于结构转暖。&#10;退潮：结构退潮+趋势弱或方向向下，退潮已确认。&#10;结构退潮·趋势未弱：结构退潮，但趋势中/强且方向未向下，可能只是换挡。&#10;分歧：结构分歧+趋势中/强，观察能否转发酵。&#10;弱分歧：结构分歧+趋势弱，转退潮风险高。&#10;发酵：结构发酵+趋势中/强+方向向上，结构趋势同向。&#10;结构发酵·趋势不跟：结构发酵，但趋势弱或方向不向上，持续性存疑。&#10;主升：结构主升+趋势强，结构趋势共振。&#10;结构强·趋势弱：结构已主升但趋势只有弱/中，防冲高回落。&#10;高潮：结构高潮+趋势强，强但风险开始累积。&#10;结构高潮·趋势背离：结构高潮但趋势只有弱/中，优先防退潮。'"
                                 @click="setMarketSort('stage')">状态 / 天数
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q1').status || 'unavailable')"></span>
                                 <span x-text="sortMark('stage')"></span></th>
@@ -890,7 +931,9 @@
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q8').status || 'unavailable')"></span>
                                 <span x-text="sortMark('axis_tag')"></span></th>
                             <th x-show="marketExtraCols.change" class="border-l border-gray-200 cursor-pointer"
-                                title="结构轴（B1 的结构分项）前值→今值；跳级/反复优先，未变化显示「—」。按 跳级→反复→迁移。"
+                                :title="hmmMode
+                                    ? '档位迁移：前一日档位 → 今日档位；按 跳级(P6 一下跨两档以上)→反复(A-B-A)→迁移(相邻档)。'
+                                    : '结构轴（B1 的结构分项）前值→今值；跳级/反复优先，未变化显示「—」。按 跳级→反复→迁移。'"
                                 @click="setMarketSort('change')">今日变化
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q1').status || 'unavailable')"></span>
                                 <span x-text="sortMark('change')"></span></th>
@@ -900,22 +943,30 @@
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q3a').status || 'unavailable')"></span>
                                 <span x-text="sortMark('ignition')"></span></th>
                             <th x-show="marketExtraCols.start_next3" class="cursor-pointer"
-                                title="Q3b 未来3日进入发酵/主升的概率；近20日 P10-P90 约 5%-32%，>30% 偏高；按概率降序，已启动的不计。第二行小字=佐证 v2 同日概率（v2 Top10 命中 38.5%）。"
+                                :title="hmmMode
+                                    ? 'Q3b = 未来 3 日「走高」到比自己更强档的概率（目标集合随当前档变，起点白名单：冰点/中位缩量/中位分歧/高位横盘）；第 3 日基率 冰点 30.4%、中位分歧 33.3%、高位横盘 20.4%、中位缩量 15.6%；已在向上动档显示「不可算」。第二行小字=转移先验同日概率。'
+                                    : 'Q3b 未来3日进入发酵/主升的概率；近20日 P10-P90 约 5%-32%，>30% 偏高；按概率降序，已启动的不计。第二行小字=佐证 v2 同日概率（v2 Top10 命中 38.5%）。'"
                                 @click="setMarketSort('start_next3')">3日启动
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q3b').status || 'unavailable')"></span>
                                 <span x-text="sortMark('start_next3')"></span></th>
                             <th x-show="marketExtraCols.next3" class="cursor-pointer"
-                                title="Q2 未来3日最可能结构 + 概率；top1 概率近20日 P10-P90 约 43%-96%，>80% 较确定；悬停看6类分布，按最高概率降序。第二行小字=佐证 v2 最可能结构+概率（阶段+天数先验 top1 64.8%）。"
+                                :title="hmmMode
+                                    ? 'Q2 = 未来 3 日最可能的 11 档 + 概率；条件熵 1.70 bit（6 档 0.70），top1 天然偏低（实测 0.66 vs 猜不变 0.68），主指标看 log-loss 0.97（比先验低 17.4%）与换档 AUC 0.73；悬停看 11 档分布，按最高概率降序。第二行小字=转移先验最可能档+概率。'
+                                    : 'Q2 未来3日最可能结构 + 概率；top1 概率近20日 P10-P90 约 43%-96%，>80% 较确定；悬停看6类分布，按最高概率降序。第二行小字=佐证 v2 最可能结构+概率（阶段+天数先验 top1 64.8%）。'"
                                 @click="setMarketSort('next3_top_prob')">3日结构
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q2').status || 'unavailable')"></span>
                                 <span x-text="sortMark('next3_top_prob')"></span></th>
                             <th x-show="marketExtraCols.ebb_10d" class="cursor-pointer"
-                                title="Q4b 未来3日进入退潮的概率；近20日 P10-P90 约 0.2%-5.7%，>6% 偏高；按概率降序，已退潮的不计。第二行小字=佐证 v2 同日概率（v2 Top10 命中 18.0%）。"
+                                :title="hmmMode
+                                    ? 'Q4b = 未来 3 日「走低」到更弱档（冰点/中位缩量/中位分歧）的概率；起点白名单：中位涨停/主升/高潮/高位滞涨/高位横盘/高位冲高。第 3 日基率：中位涨停 20.7%、高位横盘 21.0%、高位滞涨 15.5%、主升 9.7%、高位冲高 8.4%、高潮 5.0%。已按近 15 日实际/预测比做水平校准（当前乘数约 2.5）；当前不在高点时显示「当前无高位可退潮」。第二行小字=转移先验同日概率。'
+                                    : 'Q4b 未来3日进入退潮的概率；近20日 P10-P90 约 0.2%-5.7%，>6% 偏高；按概率降序，已退潮的不计。第二行小字=佐证 v2 同日概率（v2 Top10 命中 18.0%）。'"
                                 @click="setMarketSort('ebb_10d')">3日退潮
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q4b').status || 'unavailable')"></span>
                                 <span x-text="sortMark('ebb_10d')"></span></th>
                             <th x-show="marketExtraCols.drawdown_5d" class="cursor-pointer"
-                                title="Q4c 未来5日 -8% 回撤概率；近20日 P10-P90 约 2.5%-16%，>18% 偏高；按概率降序。第二行小字=佐证 Q4a 风险分箱：当前 R 风险档位对应的历史回撤概率（最低档 0.7% → 最高档 14.1%）。"
+                                :title="hmmMode
+                                    ? 'Q4c 未来 5 日 −8% 回撤概率；主口径走波动+拥挤分桶（与状态无关），第二行小字=按 11 档状态×停留桶的历史回撤率：冰点 8.6%、低位启动 7.3%、中位分歧 5.5%、低位异动 4.7%、高位冲高 3.0%、高位横盘 1.4%（整体 3.8%）；风险集中在低位与分歧，不在高位。'
+                                    : 'Q4c 未来5日 -8% 回撤概率；近20日 P10-P90 约 2.5%-16%，>18% 偏高；按概率降序。第二行小字=佐证 Q4a 风险分箱：当前 R 风险档位对应的历史回撤概率（最低档 0.7% → 最高档 14.1%）。'"
                                 @click="setMarketSort('drawdown_5d')">5日回撤
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q4c').status || 'unavailable')"></span>
                                 <span x-text="sortMark('drawdown_5d')"></span></th>
@@ -938,9 +989,11 @@
                                     <span class="font-medium" x-text="r.concept_name"></span>
                                 </td>
                                 <td class="border-l border-gray-100"
-                                    :title="'B1 状态：' + (r.state_b1_label || '-') + (stateB1Desc(r.state_b1_label) ? '（' + stateB1Desc(r.state_b1_label) + '）' : '') + '；停留 ' + (r.state_b1_days ?? r.stage_days ?? '-') + ' 天' + (r.state_b1_pending ? '；确认中→' + r.state_b1_pending : '')">
-                                    <span class="hub-stage" :class="'stage-' + (r.structure || r.stage || 'na')" x-text="r.state_b1_label || r.stage_label || '-'"></span>
-                                    <span class="text-[9px] text-gray-400 ml-1" x-text="(r.state_b1_days ?? r.stage_days) == null ? '' : (r.state_b1_days ?? r.stage_days) + '天'"></span>
+                                    :title="hmmMode
+                                            ? ('状态：' + (r.stage_label || '-') + '；停留 ' + (r.stage_days ?? '-') + ' 天')
+                                            : ('B1 状态：' + (r.state_b1_label || '-') + (stateB1Desc(r.state_b1_label) ? '（' + stateB1Desc(r.state_b1_label) + '）' : '') + '；停留 ' + (r.state_b1_days ?? r.stage_days ?? '-') + ' 天' + (r.state_b1_pending ? '；确认中→' + r.state_b1_pending : ''))">
+                                    <span class="hub-stage" :class="hmmMode ? (r.stage_class || 'stage-na') : ('stage-' + (r.structure || r.stage || 'na'))" x-text="hmmMode ? (r.stage_label || '-') : (r.state_b1_label || r.stage_label || '-')"></span>
+                                    <span class="text-[9px] text-gray-400 ml-1" x-text="(hmmMode ? r.stage_days : (r.state_b1_days ?? r.stage_days)) == null ? '' : (hmmMode ? r.stage_days : (r.state_b1_days ?? r.stage_days)) + '天'"></span>
                                     <span class="text-[9px] text-amber-700 ml-1" x-show="divergenceLabel(r)"
                                           x-text="divergenceLabel(r)"></span>
                                 </td>
@@ -1301,7 +1354,9 @@
         <div class="card">
             <div class="card-header">
                 <div class="card-title">强度 Top 25 × 状态历史</div>
-                <div class="card-subtitle">行 = 最后交易日统一分前 25 的概念，列 = 交易日；颜色 = 当日 B1 结构，格内为结构与统一分；点击进入详情</div>
+                <div class="card-subtitle" x-text="hmmMode
+                    ? '行 = 最后交易日统一分前 25 的概念，列 = 交易日；颜色 = 当日 11 档状态，格内为状态与统一分；点击进入详情'
+                    : '行 = 最后交易日统一分前 25 的概念，列 = 交易日；颜色 = 当日 B1 结构，格内为结构与统一分；点击进入详情'"></div>
             </div>
             <div class="hub-matrix-wrap">
                 <table class="hub-matrix">
@@ -2806,7 +2861,8 @@
                           x-text="'机会 O ' + (detail?.detail?.opportunity_source === 'none' ? '无事件' : fmtPct(detail?.detail?.opportunity_pct, 0))
                                  + ' · 强度 S ' + fmtPct(detail?.detail?.strength_pct, 0)
                                  + ' · 风险 R ' + fmtPct(detail?.detail?.risk_pct, 0)
-                                 + ' · ' + (detail?.detail?.state_b1_label || detail?.detail?.stage_label || '-')"></span>
+                                 + ' · ' + (hmmMode ? (detail?.detail?.stage_label || '-')
+                                                      : (detail?.detail?.state_b1_label || detail?.detail?.stage_label || '-'))"></span>
                 </div>
             </div>
             <div class="flex items-center gap-2 shrink-0">
@@ -2827,7 +2883,7 @@
                          x-text="(detailTimeline?.date_from || '') + ' ~ ' + (detailTimeline?.date_to || '') + ' · ' + (detailTimeline?.days || 0) + ' 日 · 同一时间轴'"></div>
                 </div>
                 <div class="relative mt-1">
-                    <span class="hub-strip-label">结构</span>
+                    <span class="hub-strip-label" x-text="hmmMode ? '状态' : '结构'"></span>
                     <div class="hub-state-strip">
                         <template x-for="p in (detailTimeline?.points || [])" :key="'st-' + p.date">
                             <div class="hub-strip-cell"
@@ -2840,7 +2896,8 @@
                         </template>
                     </div>
                 </div>
-                <div class="relative">
+                <!-- 趋势/方向是 B1 复合状态的双轴概念; 11 档口径下状态条本身已含位置与活跃, 不再重复一行 -->
+                <div class="relative" x-show="!hmmMode">
                     <span class="hub-strip-label">趋势/方向</span>
                     <div class="hub-band-strip">
                         <template x-for="p in (detailTimeline?.points || [])" :key="'td-' + p.date">
@@ -2879,7 +2936,7 @@
                     <span class="inline-flex items-center gap-0.5"><span class="hub-event-dot ev-B3"></span>B3</span>
                     <span class="inline-flex items-center gap-0.5"><span class="hub-event-dot ev-B2"></span>B2</span>
                 </div>
-                <div class="flex flex-wrap items-center gap-2 text-[9px] text-gray-400 mt-0.5">
+                <div class="flex flex-wrap items-center gap-2 text-[9px] text-gray-400 mt-0.5" x-show="!hmmMode">
                     <span class="text-gray-500">方向</span>
                     <span class="inline-flex items-center gap-0.5"><span class="w-2 h-2 rounded-sm" style="background:#ef4444"></span>向上（红）</span>
                     <span class="inline-flex items-center gap-0.5"><span class="w-2 h-2 rounded-sm" style="background:#9ca3af"></span>走平（灰）</span>
@@ -2888,6 +2945,13 @@
                     <span>同一方向颜色越深 = 趋势越强</span>
                     <span class="text-gray-300">|</span>
                     <span>结构 + 趋势/方向 = B1 状态</span>
+                </div>
+                <!-- 11 档: 色相=位置(灰蓝低→钢蓝→琥珀橙中→红强→紫高), 深浅=活跃(静档更淡) -->
+                <div class="flex flex-wrap items-center gap-2 text-[9px] text-gray-400 mt-0.5" x-show="hmmMode">
+                    <span class="text-gray-500">配色</span>
+                    <span>色相 = 位置：低（蓝）→ 中（琥珀/橙）→ 强（红）→ 高（紫）</span>
+                    <span class="text-gray-300">|</span>
+                    <span>深浅 = 活跃：同位置里越淡越"静"（无涨停梯队），越浓越"动"</span>
                 </div>
                 <div id="hubIndexChart" style="height:130px;width:100%"></div>
                 <div id="hubTrackStrength" style="height:112px;width:100%"></div>
@@ -2916,11 +2980,22 @@
                 </div>
             </div>
             <details class="hub-fold" open>
-                <summary><span>状态与强度</span><span class="text-[10px] text-gray-400">B1 状态 / 统一分 / 排名</span></summary>
+                <summary><span>状态与强度</span><span class="text-[10px] text-gray-400" x-text="hmmMode ? '11 档状态 / 统一分 / 排名' : 'B1 状态 / 统一分 / 排名'"></span></summary>
                 <div class="grid grid-cols-2 md:grid-cols-3 gap-x-4">
-                    <div class="hub-kv"><span class="k">B1 状态</span><span class="v" x-text="detail?.detail?.state_b1_label || detail?.detail?.stage_label || '-'"></span></div>
-                    <div class="hub-kv"><span class="k">结构 / 趋势档 / 方向</span><span class="v" x-text="(stageName(detail?.detail?.structure) || '-') + ' / ' + bandName(detail?.detail?.trend_band) + ' / ' + dirName(detail?.detail?.trend_dir)"></span></div>
-                    <div class="hub-kv"><span class="k">状态天数 / 待确认</span><span class="v" x-text="fmtNum(detail?.detail?.state_b1_days ?? detail?.detail?.stage_days, 0) + ' 天' + (detail?.detail?.state_b1_pending ? ' · →' + detail.detail.state_b1_pending : '')"></span></div>
+                    <div class="hub-kv">
+                        <span class="k" x-text="hmmMode ? '状态' : 'B1 状态'"></span>
+                        <span class="v">
+                            <span class="hub-stage" :class="hmmMode ? (detail?.detail?.stage_class || 'stage-na') : ''"
+                                  x-show="hmmMode" x-text="detail?.detail?.stage_label || '-'"></span>
+                            <span x-show="!hmmMode" x-text="detail?.detail?.state_b1_label || detail?.detail?.stage_label || '-'"></span>
+                        </span>
+                    </div>
+                    <!-- 结构 / 趋势档 / 方向 是 B1 的双轴拆分; 11 档状态本身已含位置+活跃, 不再展示这一行 -->
+                    <div class="hub-kv" x-show="!hmmMode"><span class="k">结构 / 趋势档 / 方向</span><span class="v" x-text="(stageName(detail?.detail?.structure) || '-') + ' / ' + bandName(detail?.detail?.trend_band) + ' / ' + dirName(detail?.detail?.trend_dir)"></span></div>
+                    <div class="hub-kv">
+                        <span class="k" x-text="hmmMode ? '状态天数' : '状态天数 / 待确认'"></span>
+                        <span class="v" x-text="fmtNum(hmmMode ? detail?.detail?.stage_days : (detail?.detail?.state_b1_days ?? detail?.detail?.stage_days), 0) + ' 天' + (hmmMode ? '' : (detail?.detail?.state_b1_pending ? ' · →' + detail.detail.state_b1_pending : ''))"></span>
+                    </div>
                     <div class="hub-kv"><span class="k">统一分 / 排名</span><span class="v" x-text="fmtNum(detail?.detail?.unified_score, 2) + ' / ' + (detail?.detail?.unified_rank ?? '-')"></span></div>
                     <div class="hub-kv"><span class="k">近 3 日排名变化</span><span class="v" x-text="rankChangeText(3)"></span></div>
                     <div class="hub-kv"><span class="k">近 5 日排名变化</span><span class="v" x-text="rankChangeText(5)"></span></div>
@@ -2929,11 +3004,13 @@
                     <div class="hub-kv"><span class="k">趋势状态</span><span class="v"><span class="hub-stage" :class="detail?.detail?.trend_state_class || 'trend-na'" x-text="detail?.detail?.trend_state_label || '-'"></span></span></div>
                 </div>
                 <div class="text-[10px] text-gray-600 bg-gray-50 rounded p-2 mt-2"
-                     x-text="detail?.detail?.state_b1_label
-                            ? ('B1 状态：' + detail.detail.state_b1_label
-                               + (detail.detail.state_b1_pending ? ('；确认中→' + detail.detail.state_b1_pending) : '')
-                               + '；结构 ' + (stageName(detail.detail.structure) || '-'))
-                            : (detail?.detail?.stage_reason || '暂无状态说明')"></div>
+                     x-text="hmmMode
+                            ? (detail?.detail?.stage_reason || '暂无状态说明')
+                            : (detail?.detail?.state_b1_label
+                               ? ('B1 状态：' + detail.detail.state_b1_label
+                                  + (detail.detail.state_b1_pending ? ('；确认中→' + detail.detail.state_b1_pending) : '')
+                                  + '；结构 ' + (stageName(detail.detail.structure) || '-'))
+                               : (detail?.detail?.stage_reason || '暂无状态说明'))"></div>
             </details>
             <details class="hub-fold" open>
                 <summary><span>结构与广度</span><span class="text-[10px] text-gray-400">Q5b 输入 / 扩散质量 / 风险输入</span></summary>
@@ -2964,14 +3041,18 @@
                     <div class="hub-kv"><span class="k">3 日爆发 / 佐证 v3</span><span class="v" x-text="fmtPct(detail?.detail?.p_burst_3d, 0) + ' / ' + fmtPct(detail?.detail?.p_burst_3d_v2, 0)"></span></div>
                     <div class="hub-kv"><span class="k">状态迁移</span><span class="v" x-text="detail?.detail?.prev_stage_label ? (detail.detail.prev_stage_label + ' → ' + (detail.detail.stage_label || '-')) : '-'"></span></div>
                 </div>
-                <div class="text-[10px] text-gray-500 mt-1"
+                <div class="text-[10px] text-gray-500 mt-1" x-show="hmmMode"
+                     x-text="'3 日分布（11 档，取前 6）：' + distText(detail?.detail?.p_next3_dist, 6)"></div>
+                <div class="text-[10px] text-gray-500 mt-1" x-show="!hmmMode"
                      x-text="'3 日分布（主口径）：冰 ' + fmtPct(detail?.detail?.p_next3_dist?.ice, 0)
                             + ' · 退潮 ' + fmtPct(detail?.detail?.p_next3_dist?.ebb, 0)
                             + ' · 分歧 ' + fmtPct(detail?.detail?.p_next3_dist?.diverge, 0)
                             + ' · 高潮 ' + fmtPct(detail?.detail?.p_next3_dist?.climax, 0)
                             + ' · 发酵 ' + fmtPct(detail?.detail?.p_next3_dist?.ferment, 0)
                             + ' · 主升 ' + fmtPct(detail?.detail?.p_next3_dist?.advance, 0)"></div>
-                <div class="text-[10px] text-gray-500 mt-0.5"
+                <div class="text-[10px] text-gray-500 mt-0.5" x-show="hmmMode"
+                     x-text="'1 日分布（11 档，取前 4）：' + distText(detail?.detail?.p_next1_dist, 4)"></div>
+                <div class="text-[10px] text-gray-500 mt-0.5" x-show="!hmmMode"
                      x-text="'1 日分布（佐证）：冰 ' + fmtPct(detail?.detail?.p_next1_dist?.ice, 0)
                             + ' · 退潮 ' + fmtPct(detail?.detail?.p_next1_dist?.ebb, 0)
                             + ' · 分歧 ' + fmtPct(detail?.detail?.p_next1_dist?.diverge, 0)

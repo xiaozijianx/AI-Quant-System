@@ -13,20 +13,27 @@
     { key: 'ebb',     label: '退潮', color: '#4fc3f7' },
   ];
 
-  // 11 档配色 (P4-2): 与 6 档并存, 按 低/中/强/高 四块给同色系深浅,
-  // 这样不看名字也能从颜色判断位置, 复用 6 档的四个主色作锚点。
+  // 11 档配色 (2026-11-27 重排): 两个维度同时编码, 色条本身就是一张"位置×活跃"图。
+  //   色相 = 位置(低→中→强→高 = 灰蓝 → 钢蓝 → 琥珀橙 → 红 → 紫)
+  //   明度 = 活跃(静档压暗偏灰, 动档更亮更饱和)
+  // 这样连续几天的状态条能直接看出"往上升还是往下掉", 而不是靠记 11 个名字;
+  // 同块内用相邻色相过渡, 避免高位三档糊成一片。
   const HMM_STAGES = [
-    { key: 'ice',         label: '冰点',     color: '#1f4e79' },
-    { key: 'low_shift',   label: '低位异动', color: '#3b6ea5' },
-    { key: 'low_start',   label: '低位启动', color: '#5b8ec7' },
-    { key: 'mid_shrink',  label: '中位缩量', color: '#9ccf9c' },
-    { key: 'mid_diverge', label: '中位分歧', color: '#f7d774' },
-    { key: 'mid_limit',   label: '中位涨停', color: '#d9b949' },
-    { key: 'advance',     label: '主升',     color: '#f57c00' },
-    { key: 'climax',      label: '高潮',     color: '#e53935' },
-    { key: 'high_stall',  label: '高位滞涨', color: '#8e6bbf' },
-    { key: 'high_flat',   label: '高位横盘', color: '#b39ddb' },
-    { key: 'high_spike',  label: '高位冲高', color: '#6a1b9a' },
+    // 低位(0-2): 冷蓝, 从"没人管"到"开始有人抢"
+    { key: 'ice',         label: '冰点',     color: '#5c6b7a', block: 'low' },
+    { key: 'low_shift',   label: '低位异动', color: '#39709c', block: 'low' },
+    { key: 'low_start',   label: '低位启动', color: '#2b8fc7', block: 'low' },
+    // 中位(3-5): 土黄→琥珀→橙, 缩量是最"闷"的一档, 涨停是最热的一档
+    { key: 'mid_shrink',  label: '中位缩量', color: '#b8a06a', block: 'mid' },
+    { key: 'mid_diverge', label: '中位分歧', color: '#dfa13a', block: 'mid' },
+    { key: 'mid_limit',   label: '中位涨停', color: '#e0761c', block: 'mid' },
+    // 强势(6-7): 红, 越强越深
+    { key: 'advance',     label: '主升',     color: '#d94a2b', block: 'strong' },
+    { key: 'climax',      label: '高潮',     color: '#a21c1c', block: 'strong' },
+    // 高位(8-10): 紫, 滞涨(有涨停但60日线先掉) → 横盘(没涨停) → 冲高(加速)
+    { key: 'high_stall',  label: '高位滞涨', color: '#8e6bbf', block: 'high' },
+    { key: 'high_flat',   label: '高位横盘', color: '#6d5aa8', block: 'high' },
+    { key: 'high_spike',  label: '高位冲高', color: '#4a148c', block: 'high' },
   ];
   // 颜色/标签查找表: 两套并集, 页面无需知道当前是哪一套
   const STAGE_LOOKUP = STAGES.concat(HMM_STAGES);
@@ -147,6 +154,8 @@
       endDate: '',
       views: VIEWS,
       stageLegend: STAGES,
+      // 当前状态口径是否是 11 档(由后端 state_mode 决定): 详情里的状态条/说明按它切换展示维度
+      hmmMode: false,
 
       overview: {
         date: null,
@@ -339,13 +348,23 @@
             market_table: (tbl && tbl.market_table) || [],
           };
           this.marketPage = 0;
-          // 图例由后端给(6 档或 11 档), 页面不写死; 缺失时回落到 6 档
+          // 图例由后端给(6 档或 11 档), 页面不写死; 缺失时按 state_mode 回落到对应那套,
+          // 再不行才用内置 6 档 —— 否则 11 档数据配 6 档图例, 筛选条只剩"冰点"有计数。
+          this.hmmMode = String((this.overview && this.overview.state_mode) || '')
+            .indexOf('hmm') === 0;
           if (Array.isArray(this.overview.stage_legend)
               && this.overview.stage_legend.length) {
             this.stageLegend = this.overview.stage_legend.map(s => ({
               ...s,
               color: this.stageColor(s.key),
             }));
+          } else if (this.hmmMode) {
+            this.stageLegend = HMM_STAGES.map(s => ({
+              ...s,
+              color: this.stageColor(s.key),
+            }));
+          } else {
+            this.stageLegend = STAGES;
           }
           this.section3Loaded = false;
           this.section3Loading = false;
@@ -1461,7 +1480,12 @@
         const key = this.marketSort;
         const dir = this.marketDir === 'asc' ? 1 : -1;
         // 结构阶段兜底顺序: 冰点 → 退潮 → 分歧 → 发酵 → 主升 → 高潮
-        const stageRank = { ice: 0, ebb: 1, diverge: 2, ferment: 3, advance: 4, climax: 5 };
+        const stageRank = this.hmmMode
+          // 11 档按强弱序: 位置(低→中→高) 再按活跃度, 和状态条的色相顺序一致
+          ? { ice: 0, low_shift: 1, low_start: 2, mid_shrink: 3, mid_diverge: 4,
+              mid_limit: 5, high_stall: 6, high_flat: 7, advance: 8,
+              high_spike: 9, climax: 10 }
+          : { ice: 0, ebb: 1, diverge: 2, ferment: 3, advance: 4, climax: 5 };
         rows.sort((a, b) => {
           let va = a[key];
           let vb = b[key];
@@ -1611,15 +1635,32 @@
                 unknown: '未知'}[kind] || '';
       },
 
-      // Q2 完整 6 类结构分布, 供"3日结构"列悬停
-      next3DistText(r) {
-        const d = r.next3_dist || {};
-        const order = [['ferment', '发酵'], ['advance', '主升'],
-                       ['diverge', '分歧'], ['climax', '高潮'],
-                       ['ebb', '退潮'], ['ice', '冰点']];
-        return order.filter(([k]) => d[k] != null)
+      // 11 档/6 档的强弱序, 供分布文本与图表共用
+      stageOrderPairs() {
+        return this.hmmMode
+          ? [['ice', '冰点'], ['low_shift', '低位异动'], ['low_start', '低位启动'],
+             ['mid_shrink', '中位缩量'], ['mid_diverge', '中位分歧'],
+             ['mid_limit', '中位涨停'], ['high_stall', '高位滞涨'],
+             ['high_flat', '高位横盘'], ['advance', '主升'],
+             ['high_spike', '高位冲高'], ['climax', '高潮']]
+          : [['ferment', '发酵'], ['advance', '主升'], ['diverge', '分歧'],
+             ['climax', '高潮'], ['ebb', '退潮'], ['ice', '冰点']];
+      },
+
+      // 任意 {档位: 概率} 字典 → "档 45% · 档 20%" 文本
+      distText(dist, limit) {
+        const d = dist || {};
+        return this.stageOrderPairs()
+          .filter(([k]) => d[k] != null)
+          .sort((a, b) => (d[b[0]] || 0) - (d[a[0]] || 0))
+          .slice(0, limit || 6)
           .map(([k, label]) => label + ' ' + this.fmtPct(d[k], 0))
           .join(' · ');
+      },
+
+      // Q2 分布, 供"3日结构/下一日"列悬停; 顺序按当前口径的强弱序排
+      next3DistText(r) {
+        return this.distText(r.next3_dist, 11);
       },
 
       // 12 个 B1 状态的逐条读法: 悬停状态单元格时解释当前状态
@@ -1647,6 +1688,15 @@
         const pending = r.state_b1_pending;
         if (pending) {
           return '确认中→' + pending;
+        }
+        if (this.hmmMode) {
+          // 11 档: "低位走强"对应冰点/低位异动/低位启动, "高位风险"对应高位三档
+          if (r.stage_score_pct != null && r.stage_score_pct >= 90) {
+            if (['ice', 'low_shift', 'low_start'].includes(r.stage)) return '低位走强';
+            if (['high_stall', 'high_flat', 'high_spike', 'climax'].includes(r.stage)
+                && (r.axis_r_pct || 0) >= 0.8) return '高位风险';
+          }
+          return '';
         }
         // 回滚到 v2 时使用原始阶段的待确认项
         const pendingV2 = r.stage_pending;

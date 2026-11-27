@@ -650,6 +650,44 @@ def main() -> None:
                 f"UPDATE {REGISTRY_TABLE} SET is_primary = TRUE, role = 'primary', "
                 "version = 'v1', status = 'validated' WHERE signal_key = %s",
                 (q6_main_key,))
+            # Q7/Q8 元数据随口径走: 11 档下门控源从 E1/T1T2 换成 B0/T1T2/E5,
+            # 旧 evidence 里写的是"事件内 AUC 0.670 / 头部超额 +2.28pp"(收益口径,
+            # 实测事件对 10 日超额≈0), 必须换掉, 否则列头 tooltip 与注册表都在骗人。
+            if is_hmm():
+                import json as _json
+                cur.execute(
+                    f"UPDATE {REGISTRY_TABLE} SET source_filter = %s, evidence = %s "
+                    "WHERE signal_key = 'q7_event_opportunity'",
+                    (_json.dumps({"axis": "opportunity",
+                                  "sources": ["B0", "T1T2", "E5"]}, ensure_ascii=False),
+                     _json.dumps({
+                         "gate": ["B0", "T1T2", "E5"],
+                         "note": "11 档: 事件机会 = 门控事件 3 日内衰减加权(1.0/0.7/0.4)"
+                                 "并与点火取大, 在命中集内取分位; E2 只放权重不进闸门"
+                                 "(窗口内 −2.5pp), E1 已剔除(单窗 AUC 0.495)",
+                         "audit": "门控组未来 3 日 burst 0.43~0.45 vs 基线 0.159; "
+                                  "未来 10 日超额 ≈0(+0.46pp/-0.30pp), 属热度前置不预测收益",
+                         "state_version": "hmm11",
+                     }, ensure_ascii=False)))
+                cur.execute(
+                    f"UPDATE {REGISTRY_TABLE} SET evidence = %s "
+                    "WHERE signal_key IN ('q8_rule_decision_v2', 'q8_rule_decision')",
+                    (_json.dumps({
+                        "gate": ["B0", "T1T2", "E5"],
+                        "note": "Q8 11 档版: 强势机会/机会观察/风险优先/强度观察/事件观察/无事件",
+                        "audit": "2026-10-08~11-26 11,688 行(基线 burst 0.159): "
+                                 "风险优先 0.606 / 强势机会 0.443 / 机会观察 0.224 / "
+                                 "强度观察 0.119 / 事件观察 0.094 / 无事件 0.079",
+                        "state_version": "hmm11",
+                    }, ensure_ascii=False),))
+                # 11 档下事件质量分不参与展示(train() 已 SystemExit), 标记过期
+                # (status 枚举只有 validated/shadow/experimental/heuristic/stale/unavailable)
+                cur.execute(
+                    f"UPDATE {REGISTRY_TABLE} SET status = 'stale', "
+                    "evidence = COALESCE(evidence, '{}'::jsonb) || %s::jsonb "
+                    "WHERE signal_key = 'q6_event_quality'",
+                    (_json.dumps({"retired": "11 档下不展示: 原模型按 evt_v5 + 未来 10 日超额训练, "
+                                             "实测事件对该口径无 edge"}, ensure_ascii=False),))
             cur.execute(f"SELECT COUNT(*) AS n, "
                         f"COUNT(*) FILTER (WHERE is_primary) AS p "
                         f"FROM {REGISTRY_TABLE}")
