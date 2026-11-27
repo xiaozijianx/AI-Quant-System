@@ -1,0 +1,23 @@
+{
+  "symbol": "300750.SZ",
+  "tf": "1d",
+  "date": "2026-11-05",
+  "cycle_position": "broad_channel",
+  "direction": "bearish",
+  "detected_patterns": [
+    "ais",
+    "20gb",
+    "climax_warning"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做空",
+  "entry": 267.02,
+  "stop": 275.35,
+  "tp1": 254.55,
+  "confidence": 48,
+  "outcome": "target",
+  "r": 1.5,
+  "days": 1,
+  "lesson": "顺势入场后在 1 根内到 TP1",
+  "record_id": "2026-11-05_23-11-31_300750.SZ_1d"
+}

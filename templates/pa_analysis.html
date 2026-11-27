@@ -1,0 +1,2553 @@
+{% extends "base.html" %}
+{% block title %}价格行为分析 -- AI 量化系统{% endblock %}
+
+{% block plotly %}
+{# 本地优先：cdn.plot.ly 在部分网络下要 6s+，图表会白屏等它 #}
+<script src="/static/vendor/plotly-2.35.2.min.js"
+        onerror="this.onerror=null;this.src='https://cdn.plot.ly/plotly-2.35.2.min.js';"></script>
+{% endblock %}
+
+{% block content %}
+<style>
+    .pa-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--gray-200, #e5e7eb); margin-bottom: 12px; flex-wrap: wrap; }
+    .pa-tab { padding: 7px 12px; font-size: 13px; color: #6b7280; border: none; background: none; cursor: pointer; border-bottom: 2px solid transparent; }
+    .pa-tab:hover { color: #111827; }
+    .pa-tab.active { color: var(--primary, #2563eb); border-bottom-color: var(--primary, #2563eb); font-weight: 600; }
+    .pa-subtab { padding: 4px 10px; font-size: 12px; border-radius: 999px; border: 1px solid #e5e7eb; background: #fff; color: #4b5563; cursor: pointer; }
+    .pa-subtab.active { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600; }
+    .pa-pre { background: #0b1220; color: #d1e0ff; font-family: "Cascadia Code", Consolas, monospace; font-size: 11.5px;
+              line-height: 1.55; padding: 10px 12px; border-radius: 8px; max-height: 340px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 0; }
+    .pa-chip { display: inline-block; padding: 2px 8px; margin: 2px 4px 2px 0; border-radius: 999px; font-size: 11.5px;
+               background: #f3f4f6; color: #374151; border: 1px solid #e5e7eb; }
+    .pa-metric { background: #f9fafb; border: 1px solid #eef0f3; border-radius: 8px; padding: 8px 10px; }
+    .pa-metric .k { font-size: 11px; color: #6b7280; }
+    .pa-metric .v { font-size: 15px; font-weight: 600; color: #111827; font-family: "Cascadia Code", Consolas, monospace; }
+    .pa-log { max-height: 300px; overflow: auto; font-size: 12px; }
+    .pa-log-row { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px dashed #f1f3f5; }
+    .pa-log-row:last-child { border-bottom: none; }
+    .pa-log-ts { color: #9ca3af; font-family: "Cascadia Code", Consolas, monospace; flex: 0 0 56px; }
+    .pa-node { border-left: 2px solid #dbeafe; padding: 2px 0 10px 12px; margin-left: 6px; position: relative; }
+    .pa-node::before { content: ""; position: absolute; left: -5px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: #93c5fd; }
+    .pa-node-title { font-size: 12.5px; font-weight: 600; color: #111827; }
+    .pa-node-q { font-size: 12px; color: #4b5563; }
+    .pa-node-r { font-size: 11.5px; color: #6b7280; }
+    .pa-warn-box { border: 1px solid #fde68a; background: #fffbeb; border-radius: 8px; padding: 8px 10px; }
+    .pa-warn-title { font-size: 11.5px; font-weight: 600; color: #92400e; margin-bottom: 2px; }
+    .pa-warn-line { font-size: 11.5px; color: #92400e; line-height: 1.6; }
+    .pa-disclaimer { border: 1px solid #e5e7eb; background: #f9fafb; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
+    .pa-disclaimer-title { font-size: 12px; font-weight: 600; color: #374151; }
+    .pa-disclaimer-body { font-size: 11.5px; color: #6b7280; line-height: 1.7; margin-top: 2px; }
+    /* 决策树可视化（C6）：纯 SVG，类名由 app.js 的 drawTree() 输出 */
+    .pa-tree-wrap { background: #fbfdff; border: 1px solid #eef2f7; border-radius: 10px; padding: 6px 8px; overflow: hidden; max-height: 640px; cursor: grab; touch-action: none; }
+    .pa-tree-wrap svg { display: block; }
+    .pa-tree-node { fill: #ffffff; stroke-width: 1; transition: stroke .15s, stroke-width .15s; }
+    g[data-pa-step].is-active > .pa-tree-node { stroke: #2563eb; stroke-width: 2.4; filter: drop-shadow(0 0 6px rgba(37, 99, 235, .28)); }
+    .pa-tree-col { font-size: 12px; font-weight: 700; fill: #334155; }
+    .pa-tree-id { font-size: 10.5px; fill: #94a3b8; font-family: "Cascadia Code", Consolas, monospace; }
+    .pa-tree-q { font-size: 11.5px; fill: #1f2937; }
+    .pa-tree-ans { font-size: 11px; font-weight: 600; }
+    .pa-tree-skip { font-size: 10px; fill: #9ca3af; }
+
+    /* 顶部状态条（P1/IA）：滚动时始终可见，一行回答「在看什么、到哪一步」 */
+    .pa-statusbar {
+        position: sticky;
+        top: 0;
+        z-index: 30;
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 8px 12px;
+        margin: 8px 0 12px;
+        padding: 8px 12px;
+        background: #fff;
+        border: 1px solid #e5e7eb;
+        border-radius: 10px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, .06);
+        font-size: 12px;
+        line-height: 1.5;
+    }
+    .pa-statusbar .k { color: #6b7280; }
+    .pa-statusbar .v { font-weight: 600; color: #111827; }
+    .pa-statusbar .v-mono { font-family: "Cascadia Code", Consolas, monospace; font-weight: 600; color: #111827; }
+    .pa-statusbar .sep { width: 1px; height: 14px; background: #e5e7eb; }
+    .pa-statusbar .spacer { flex: 1 1 auto; }
+
+    /* 主干流程条（阶段 B）：把「取图 → 提交 → 阶段一 → 阶段二 → 结论」画出来。
+       颜色只区分「已完成 / 当前 / 未到」，不承载任何判定。 */
+    .pa-flow {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 6px;
+        margin: -4px 0 12px;
+        padding: 6px 10px;
+        background: #f9fafb;
+        border: 1px solid #eef0f3;
+        border-radius: 10px;
+        font-size: 11.5px;
+        color: #6b7280;
+    }
+    .pa-flow-step { display: inline-flex; align-items: center; gap: 4px; }
+    .pa-flow-dot {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        border-radius: 999px;
+        background: #e5e7eb;
+        color: #6b7280;
+        font-size: 10px;
+        line-height: 1;
+    }
+    .pa-flow-step.is-done .pa-flow-dot { background: #d1fae5; color: #047857; }
+    .pa-flow-step.is-done .pa-flow-label { color: #374151; }
+    .pa-flow-step.is-active .pa-flow-dot { background: #dbeafe; color: #1d4ed8; }
+    .pa-flow-step.is-active .pa-flow-label { color: #1d4ed8; font-weight: 600; }
+    .pa-flow-sep { color: #d1d5db; margin: 0 2px; }
+    .pa-flow-now { margin-left: 6px; color: #6b7280; }
+    .pa-flow-mode { margin-left: auto; padding: 0 7px; border-radius: 999px; font-weight: 600; font-size: 10.5px; }
+    .pa-flow-mode.is-inc { background: #eff6ff; color: #1d4ed8; }
+    .pa-flow-mode.is-full { background: #f3f4f6; color: #4b5563; }
+
+    /* 支线说明（阶段 B）：进批量/记录/追问前先讲清「会不会动当前结论」 */
+    .pa-pathnotice {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        margin: -6px 0 10px;
+        padding: 6px 10px;
+        background: #f8fafc;
+        border: 1px solid #e5e7eb;
+        border-left: 3px solid #93c5fd;
+        border-radius: 6px;
+        font-size: 11.5px;
+        color: #374151;
+    }
+
+    /* 提交前预检：把「这次会怎么跑」摊开，避免提交后才发现走了增量/全量 */
+    .pa-preflight {
+        margin: 0 0 10px;
+        padding: 8px 10px;
+        border: 1px solid #e5e7eb;
+        border-radius: 8px;
+        background: #fcfcfd;
+        font-size: 11.5px;
+        line-height: 1.7;
+    }
+    .pa-preflight-title { display: flex; align-items: center; gap: 6px; color: #374151; font-weight: 600; margin-bottom: 2px; }
+    .pa-preflight-badge { font-weight: 600; padding: 0 6px; border-radius: 999px; font-size: 10.5px; }
+    .pa-preflight-badge.is-inc { background: #eff6ff; color: #1d4ed8; }
+    .pa-preflight-badge.is-full { background: #f3f4f6; color: #4b5563; }
+    .pa-preflight-row { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+    .pa-preflight-row .k { color: #9ca3af; }
+    .pa-preflight-row .v { color: #374151; }
+
+    /* 「怎么读这一页」：折叠的术语说明，默认收起不占地方 */
+    .pa-read-help {
+        border: 1px solid #eef0f3;
+        border-radius: 8px;
+        background: #fcfcfd;
+        padding: 6px 10px;
+        font-size: 11.5px;
+        color: #4b5563;
+    }
+    .pa-read-help > summary { cursor: pointer; color: #374151; font-weight: 600; }
+    .pa-read-help-body { margin-top: 6px; display: grid; gap: 4px; line-height: 1.7; }
+
+    /* 术语提示：指标旁的小问号，hover 出 title（内容来自 app.termText） */
+    .pa-term {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 13px;
+        height: 13px;
+        margin-left: 3px;
+        border-radius: 999px;
+        border: 1px solid #d1d5db;
+        color: #9ca3af;
+        font-size: 9px;
+        line-height: 1;
+        cursor: help;
+        vertical-align: middle;
+        flex: none;
+    }
+    .pa-term:hover { border-color: #60a5fa; color: #2563eb; }
+
+    /* 「可信度与限制」：把回看/演示/降级/缺口/增量这些「要打折」的理由一次列清 */
+    .pa-trust {
+        border: 1px solid #eef0f3;
+        border-left: 3px solid #d1d5db;
+        border-radius: 8px;
+        background: #fcfcfd;
+        padding: 8px 10px;
+        font-size: 11.5px;
+        color: #4b5563;
+    }
+    .pa-trust.is-high { border-left-color: #dc2626; background: #fff7f7; }
+    .pa-trust.is-mid { border-left-color: #d97706; background: #fffdf5; }
+    .pa-trust.is-info { border-left-color: #0284c7; background: #f7fbfe; }
+    .pa-trust-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .pa-trust-title { font-weight: 600; color: #374151; }
+    .pa-trust-badge {
+        font-size: 10.5px;
+        padding: 0 6px;
+        border-radius: 999px;
+        background: #eef2f7;
+        color: #4b5563;
+    }
+    .pa-trust-item { display: flex; align-items: flex-start; gap: 6px; line-height: 1.65; padding: 1px 0; }
+    .pa-trust-dot { width: 5px; height: 5px; border-radius: 999px; margin-top: 6px; flex: none; background: #9ca3af; }
+    .pa-trust-item.is-high .pa-trust-dot { background: #dc2626; }
+    .pa-trust-item.is-mid .pa-trust-dot { background: #d97706; }
+    .pa-trust-item.is-info .pa-trust-dot { background: #0284c7; }
+    .pa-trust-item.is-ok .pa-trust-dot { background: #059669; }
+.pa-exec { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.65; margin-bottom: 10px; }
+.pa-exec-label { font-weight: 600; white-space: nowrap; }
+.pa-exec.is-block { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+.pa-exec.is-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+.pa-exec.is-ok { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+
+    /* 右栏只有 ~390px：卡片头的标题与说明改成上下排，
+       否则 flex 的 space-between 会把标题挤成一列竖排字 */
+    .pa-page .card-header { flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+    .pa-page .card-header > .card-subtitle { flex: 1 1 100%; }
+    .pa-subtab { white-space: nowrap; }
+
+    /* 窄屏：AI 助手侧栏固定占 420px，内容区比视口窄一截，
+       5:4 两栏在 1366 以下会把图表压扁，直接改单列（图在上、结论在下） */
+    @media (max-width: 1440px) {
+        .pa-statusbar { flex-wrap: wrap; }
+        .pa-statusbar .spacer { display: none; }
+    }
+    @media (max-width: 1366px) {
+        .pa-page .grid-morning { grid-template-columns: 1fr; }
+        .pa-page .grid-morning > .flex-col:last-child {
+            position: static;
+            max-height: none;
+            overflow-y: visible;
+            padding-right: 0;
+        }
+        .pa-page #pa-chart { height: 420px !important; }
+    }
+    /* 内容区再窄时（典型：1280 笔记本 + AI 侧栏），只留「标的 + 阶段 + 按钮」，
+       否则一行状态条被压成三行，比没有还难看 */
+    @media (max-width: 1200px) {
+        .pa-statusbar .pa-sb-opt { display: none; }
+        .pa-statusbar .sep { display: none; }
+        .pa-statusbar { align-items: flex-start; }
+        .pa-statusbar .shrink-0 { margin-left: auto; }
+    }
+    @media (max-width: 900px) {
+        .pa-page #pa-chart { height: 340px !important; }
+        .pa-statusbar { font-size: 11.5px; }
+    }
+        /* 扫描结果表：11 列挤在右栏 390px 里会把表头竖排成「代/码」，
+           给表格一个最小宽度，窄了就在卡片内横向滚动；首列（代码）钉住，滚动时还认得出是哪只票 */
+        .pa-scan-table { min-width: 860px; table-layout: auto; }
+        .pa-scan-table th, .pa-scan-table td { white-space: nowrap; }
+        .pa-scan-table th:first-child, .pa-scan-table td:first-child {
+            position: sticky; left: 0; z-index: 2; background: #fff; min-width: 118px;
+        }
+        .pa-scan-table thead th:first-child { background: #f9fafb; z-index: 3; }
+</style>
+
+<div x-data="paApp()" x-init="init()" x-cloak class="p-4 lg:p-6 max-w-[1800px] mx-auto pa-page">
+
+    <button class="help-btn-floating" @click="showHelp = true" title="使用说明">?</button>
+
+    {% set help_title = '价格行为分析（PA）' %}
+    {% set help_content_html %}
+        <h4>这个页面在做什么</h4>
+        <p>把 <code>third_party/智能体项目/PA_Agent</code> 的<strong>价格行为（Price Action）两阶段分析</strong>搬到 Web 端：
+        阶段一做市场诊断（周期位置 / 方向 / 闸门），阶段二在该状态命中的策略提示词下给出交易决策（限价 / 突破 / 市价 / 不下单）。
+        <strong>只做分析，不连接券商、不下单。</strong></p>
+
+        <h4>两阶段流程</h4>
+        <ol>
+            <li><b>阶段一 · 市场诊断</b>：K 线表 + 市场诊断框架 + 逐棒检查单 → 输出 <code>cycle_position</code>、<code>direction</code>、<code>gate_result</code>、<code>detected_patterns</code>、<code>gate_trace</code>。</li>
+            <li><b>闸门</b>：<code>gate_result</code> 为 wait / unknown 时<strong>直接跳过阶段二</strong>，省一次模型调用（这正是"不交易也是决策"）。</li>
+            <li><b>阶段二 · 交易决策</b>：按周期位置 + 方向 + 形态路由加载策略提示词 + 经验案例 → 输出下单类型、入场、止损、TP1/TP2、信心度、决策树。</li>
+            <li><b>校验与重试</b>：JSON 契约校验 + 一致性检查；失败时只把出错字段定向反馈给模型重试，且禁止为过校验篡改诊断结论。</li>
+        </ol>
+
+        <h4>数据从哪来</h4>
+        <ul>
+            <li>日线：优先读 PostgreSQL <code>trade_stock_daily</code>（本系统日 K 主库，11 年、前复权），
+                失败时回落 miniQMT，再回落 AkShare。</li>
+            <li>60 分钟 / 15 分钟：走 <strong>miniQMT（xtdata）</strong> 原生周期，前复权、与日线口径逐元一致；
+                miniQMT 不可用时回落 AkShare。</li>
+            <li>盘中未走完的最后一根 K 线会被丢弃，不会拿半天数据去判形态。</li>
+            <li>点「提交分析」时会把行情<strong>冻结成快照</strong>，保证模型看到的和图上画的是同一批 K 线。</li>
+        </ul>
+
+        <h4>成本提示</h4>
+        <p>阶段二需要复用阶段一全文并叠加多份策略提示词，<strong>单次约 10~16 万 input token</strong>，
+        页面右下角会显示本次实际用量。三个周期的默认根数都是 100 根（与上游口径一致），
+        可调范围 20~500 根；根数越多，K 线表越长、成本越高。想要更省成本，可先按默认值跑一轮再下调。</p>
+
+        <h4>结果怎么读</h4>
+        <ul>
+            <li><b>诊断</b>：周期位置决定后续加载哪套策略；<code>gate_result</code> 决定是否值得下单。</li>
+            <li><b>决策</b>：<code>terminal.outcome</code> 为 trade / wait / reject；价位与信心度仅供参考。</li>
+            <li><b>决策树</b>：<code>gate_trace</code> 是阶段一逐节点问答，<code>decision_trace</code> 是阶段二推理链，可回溯"为什么这么判"。</li>
+            <li><b>记录</b>：每次分析（含取消 / 失败）都会落盘，可回看历史结论与用量。</li>
+        </ul>
+    {% endset %}
+    {% include "_components/help_modal.html" %}
+
+    <div class="pa-disclaimer">
+        <div class="pa-disclaimer-title">研究参考，不构成投资建议 · 本页只做分析，不连接券商、不下单</div>
+        <div class="pa-disclaimer-body">
+            回放实测（样本内 100 例 + 样本外 100 例）：成交 73 笔，每笔 <b>+0.18R</b>，
+            t=1.26（95% CI −0.10 ~ +0.45，<b>未达统计显著</b>），且正收益集中在单一标的；
+            口径：n=200 例（样本内 100 + 样本外 100），单位为每笔 R 倍数（R = 单笔初始风险）；
+            同一份数据重复运行，方向判断 5/5 一致、周期位置仅 3/5 一致。结论存在抽样波动，下单前请自行复核。
+        </div>
+    </div>
+
+    <!-- 顶部状态条（P1/IA）：标的 / 周期 / 根数 / 数据截止 / 复权 / 阶段 + 主操作 -->
+    <div class="pa-statusbar">
+        <div class="flex flex-1 min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1.5">
+            <span class="flex items-center gap-1.5">
+                <span class="inline-block w-2 h-2 rounded-full" :class="phaseDotClass"></span>
+                <span class="v" x-text="targetText"></span>
+            </span>
+            <span class="sep"></span>
+            <span class="pa-sb-opt"><span class="k">周期</span> <span class="v" x-text="timeframeText"></span></span>
+            <span class="pa-sb-opt"><span class="k">根数</span> <span class="v" x-text="barsText"></span></span>
+            <span class="pa-sb-opt"><span class="k">截止</span> <span class="v" x-text="dataCutoffText"></span></span>
+            <span class="pa-sb-opt" x-show="summary && (summary.source || summary.adjust)">
+                <span class="k">数据</span>
+                <span class="v" x-text="[summary && summary.source, summary && summary.adjust].filter(Boolean).join(' · ')"></span>
+            </span>
+            <span class="badge" :class="frozen ? 'badge-success' : 'badge-warning'" x-show="snapshotId"
+                  :title="termText('snapshot')">
+                <span x-text="frozen ? '快照已冻结' : '未冻结'"></span>
+            </span>
+            <span class="badge badge-warning" x-show="historyView" :title="termText('playback')">回看 <span x-text="historyView"></span></span>
+            <span class="badge badge-warning" x-show="demoMode" :title="termText('demo')">演示回放</span>
+            <span x-show="phase !== 'idle'"><span class="k">阶段</span> <span class="v" x-text="phaseText"></span></span>
+        </div>
+        <div class="shrink-0 flex items-center gap-2 ml-2">
+            <button class="btn btn-secondary btn-sm" @click="openSettings()"
+                    :class="settingsOpen ? 'ring-2 ring-sky-400' : ''"
+                    title="页面设置：交互与展示参数（提示词只读）">参数</button>
+            <button class="btn btn-secondary btn-sm" @click="loadFrame(true)" :disabled="loadingFrame"
+                    title="换股 / 切周期 / 改根数会自动出图，这个按钮只是手动重取">重新取图</button>
+            <!-- 阶段 B：每个状态只有一个主按钮，其余降为次要 -->
+            <button class="btn btn-primary btn-sm" @click="runPrimary()"
+                    :disabled="phaseAction.key === 'loading' || (phaseAction.key === 'analyze' && !cfg.configured)"
+                    :title="phaseAction.note || ''"
+                    x-text="phaseAction.label"></button>
+            <button class="btn btn-danger btn-sm" x-show="(analyzing || waitRemain > 0) && phaseAction.key !== 'stop'"
+                    @click="stop()">取消</button>
+        </div>
+    </div>
+
+    <!-- 主干流程条（阶段 B）：取图 → 提交 → 阶段一 → 阶段二 → 结论。
+         只是把已有的阶段事件画出来，不改变任何判定。 -->
+    <div class="pa-flow">
+        <template x-for="(st, i) in flowSteps" :key="st.key">
+            <div class="pa-flow-step" :class="'is-' + st.state" :title="st.hint">
+                <span class="pa-flow-dot" x-text="st.state === 'done' ? '✓' : (st.state === 'active' ? '●' : i + 1)"></span>
+                <span class="pa-flow-label" x-text="st.label"></span>
+                <span class="pa-flow-sep" x-show="i < flowSteps.length - 1">›</span>
+            </div>
+        </template>
+        <span class="pa-flow-now" x-text="flowActiveText"></span>
+        <span class="pa-flow-mode" :class="preflight.mode.indexOf('增量') === 0 ? 'is-inc' : 'is-full'"
+              :title="preflight.why" x-text="'本次：' + preflight.mode"></span>
+    </div>
+
+    <!-- 支线说明：批量 / 记录 / 追问不是主干，进去不会改已有结论，但会暂时让出画面 -->
+    <div class="pa-pathnotice" x-show="pathNotice" x-cloak>
+        <span x-text="pathNotice"></span>
+        <button type="button" class="text-blue-600 hover:underline" @click="pathNotice = ''">知道了</button>
+    </div>
+
+    <div class="grid-morning">
+
+        <!-- ==================== 左：设置 + K 线 ==================== -->
+        <div class="flex-col">
+
+            <div class="card">
+                <div class="card-header" style="align-items:flex-start;">
+                    <div class="flex-1 min-w-0">
+                        <div class="card-title">分析设置</div>
+                        <div class="card-subtitle">
+                            与「AI 助手」用同一份模型配置（providers.yaml），但这里<strong>不与会话绑定</strong>：
+                            选一次就固定用它。
+                            <span x-show="!cfg.configured" class="text-amber-600">（当前模型未配置 Key）</span>
+                        </div>
+                        <!-- 从其他页面跳转带参进来时的上下文提示 -->
+                        <div x-show="originText" class="mt-2 flex items-center gap-2 text-[11px]">
+                            <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                                来自 <span x-text="originText"></span>：已带入 <span class="font-mono" x-text="form.symbol"></span>
+                                · <span x-text="form.timeframe"></span> · <span x-text="form.bars" class="font-mono"></span> 根
+                            </span>
+                            <button type="button" class="text-blue-600 hover:underline" @click="clearOrigin()">回到默认</button>
+                        </div>
+                        <div class="mt-1 text-[11px] text-gray-400" x-show="!advSettings" x-text="advSummaryText"></div>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm shrink-0 ml-3" @click="advSettings = !advSettings"
+                            title="模型 / 版本 / 分析口径 / 速度预设 / 闸门 / 一致性校验 / 经验库">
+                        <span x-show="!advSettings">高级参数 ▾</span>
+                        <span x-show="advSettings">收起 ▴</span>
+                    </button>
+                </div>
+
+                <div x-show="advSettings" x-cloak>
+                <div class="mb-3">
+                    <div class="flex items-center justify-between">
+                        <label class="text-xs text-gray-500">分析模型</label>
+                        <button type="button" class="text-[11px] text-blue-600 hover:underline"
+                                @click="refreshProviders()"
+                                title="重新读取 providers.yaml（在 AI 助手那边新加了模型后点这里）">
+                            刷新模型池
+                        </button>
+                    </div>
+                    <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                            x-model="selectedProvider" @change="onProviderChange()">
+                        <template x-for="p in (providers || [])" :key="p.alias">
+                            <option :value="p.alias" :disabled="!p.configured"
+                                    x-text="p.label + (p.configured ? '' : '（未配置 Key）')"></option>
+                        </template>
+                    </select>
+                    <div class="text-[11px] text-gray-400 mt-1">
+                        实际生效：<span x-text="providerText"></span>
+                        <span x-show="providerHint" x-text="providerHint"></span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 mb-3">
+                    <div>
+                        <label class="text-xs text-gray-500">分析版本</label>
+                        <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                                x-model="profile" @change="onProfileChange()">
+                            <template x-for="p in (profileList || [])" :key="p.id">
+                                <option :value="p.id" x-text="p.label"></option>
+                            </template>
+                        </select>
+                        <div class="text-[11px] text-gray-400 mt-1"
+                             x-text="profile === '616' ? '6.16：独立 worker 执行，记录/成本/演示按版本隔离' : '6.24：主进程内执行'"></div>
+                    </div>
+                    <div>
+                        <label class="text-xs text-gray-500">分析口径</label>
+                        <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                                x-model="alignment" @change="onAlignmentChange()">
+                            <option value="system">系统对齐（两版同宿主设置）</option>
+                            <option value="native">原生默认（6.16 exp=3/max，6.24 exp=0/high）</option>
+                            <option value="custom">自定义（沿用宿主覆盖）</option>
+                        </select>
+                        <div class="text-[11px] text-gray-400 mt-1">版本原生差异不互相移植；口径只影响经验条数与推理强度</div>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 mb-3">
+                    <span class="text-xs text-gray-500">速度预设</span>
+                    <button type="button" class="btn btn-secondary btn-sm" @click="applyAnalysisPreset('fast')"
+                            :class="analysisPreset === 'fast' ? 'ring-2 ring-sky-400' : ''"
+                            title="50 根 / 关闭 thinking / 低推理强度">快速</button>
+                    <button type="button" class="btn btn-secondary btn-sm" @click="applyAnalysisPreset('standard')"
+                            :class="analysisPreset === 'standard' ? 'ring-2 ring-sky-400' : ''"
+                            title="100 根 / 开启 thinking / 高推理强度">标准</button>
+                    <button type="button" class="btn btn-secondary btn-sm" @click="applyAnalysisPreset('deep')"
+                            :class="analysisPreset === 'deep' ? 'ring-2 ring-sky-400' : ''"
+                            title="200 根 / 开启 thinking / 最高推理强度">深度</button>
+                    <span class="text-[11px] text-gray-400"
+                          x-text="analysisPreset ? ('已套用：' + analysisPreset + '（自定义口径）') : '不改动当前参数'"></span>
+                </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="relative" @click.outside="symbolOpen = false">
+                        <label class="text-xs text-gray-500">股票代码 / 名称</label>
+                        <input class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                               x-model="form.symbol" autocomplete="off"
+                               placeholder="600519 / 茅台 / 贵州茅台"
+                               @input="onSymbolInput()" @focus="onSymbolFocus()"
+                               @keydown="onSymbolKeydown($event)" @blur="onSymbolBlur()"
+                               @change="onTargetChange()">
+                        <div x-show="symbolLoading" class="absolute right-2 top-8 text-[11px] text-gray-400">搜索中…</div>
+                        <div x-show="symbolOpen" x-cloak
+                             class="absolute left-0 right-0 z-40 mt-1 max-h-72 overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg">
+                            <template x-for="(item, idx) in symbolResults" :key="item.code + '|' + idx">
+                                <button type="button"
+                                        class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-blue-50"
+                                        :class="idx === symbolIndex ? 'bg-blue-50' : ''"
+                                        @mousedown.prevent="pickSymbol(item)"
+                                        @mouseenter="symbolIndex = idx">
+                                    <span class="font-mono text-gray-800" x-text="item.code"></span>
+                                    <span class="truncate text-gray-600" x-text="item.name"></span>
+                                    <span class="ml-auto shrink-0 text-[10px] text-gray-400" x-text="item.sector_1"></span>
+                                </button>
+                            </template>
+                        </div>
+                        <div class="mt-1 text-[11px] text-gray-400" x-show="symbolName" x-text="'已选：' + symbolName"></div>
+                        <div class="mt-1 text-[11px] text-gray-400" x-show="!symbolName">输入代码或名称，回车选第一条</div>
+                    </div>
+                    <div>
+                        <label class="text-xs text-gray-500">周期</label>
+                        <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                                x-model="form.timeframe" @change="onTimeframeChange(); onTargetChange()">
+                            <template x-for="tf in (cfg.timeframes || [])" :key="tf.value">
+                                <option :value="tf.value" x-text="tf.label"></option>
+                            </template>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="text-xs text-gray-500">K 线根数</label>
+                        <input type="number" class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                               x-model.number="form.bars" @change="onTargetChange(); analysisPreset = ''"
+                               :min="barsRange.min" :max="barsRange.max"
+                               title="根数直接决定阶段二的提示词体积，上限 500；改完自动重画图表">
+                        <span class="block mt-1 text-[10px] leading-tight text-gray-400" x-text="'范围 ' + barsRange.min + '~' + barsRange.max + '，改完自动出图'"></span>
+                    </div>
+                    <div>
+                        <label class="text-xs text-gray-500">交易倾向</label>
+                        <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm" x-model="form.stance">
+                            <template x-for="s in (cfg.stances || [])" :key="s.value">
+                                <option :value="s.value" x-text="s.label"></option>
+                            </template>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600">
+                    <b>本次输入</b>：
+                    <span class="font-mono" x-text="form.symbol || '未选标的'"></span>
+                    · <span x-text="form.timeframe"></span>
+                    · 最近 <b x-text="form.bars"></b> 根已收盘 K 线。
+                    提交后这张快照冻结；分析期间刷新图表不会改变模型实际看到的那一帧。
+                </div>
+
+                <div class="mt-2 text-xs text-gray-400" x-show="dataSourceText" x-text="dataSourceText"></div>
+                <div class="mt-1 text-xs" :class="incInfo && incInfo.available ? 'text-emerald-600' : 'text-gray-400'"
+                     x-show="incrementalText" x-text="incrementalText"></div>
+
+                <div x-show="advSettings" x-cloak class="mt-3 pt-3 border-t border-gray-100">
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                        <label class="text-xs text-gray-500">自动增量阈值（根）</label>
+                        <input type="number" min="0" max="500" step="1" class="input w-20 mt-1"
+                               x-model.number="incThreshold" @change="onThresholdChange()"
+                               title="新增已收盘 K 线不超过该值时，「提交分析」自动走增量；0 = 关闭自动增量">
+                    </div>
+                    <div class="flex flex-col justify-end">
+                        <label class="inline-flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer"
+                               title="等当前正在形成的 K 线收盘后再抓数据做分析（上游「等待最新K线收盘」开关）">
+                            <input type="checkbox" x-model="waitClose" :disabled="keepAnalysis">
+                            <span>等待最新K线收盘</span>
+                        </label>
+                        <span class="text-[10px] text-gray-400 leading-tight mt-0.5" x-show="waitClose" x-text="waitCloseHint"></span>
+                        <label class="inline-flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer mt-1.5"
+                               title="上游「持续跟踪分析」：开启后锁定等待收盘，每根新收盘 K 线自动提交一次；分析期间收盘的 K 线会在本轮结束后补跑">
+                            <input type="checkbox" x-model="keepAnalysis" @change="toggleKeepAnalysis()">
+                            <span>持续跟踪分析</span>
+                        </label>
+                        <span class="text-[10px] text-emerald-600 leading-tight mt-0.5" x-show="keepAnalysis">
+                            跟踪中：每 2 秒检查新收盘 K 线
+                        </span>
+                    </div>
+                </div>
+
+                <div class="mt-2 flex items-start gap-1.5">
+                    <label class="inline-flex items-start gap-1.5 text-xs text-gray-600 cursor-pointer"
+                           title="上游《震荡区间交易策略》要求：区间内方向为 neutral 时不下单。开启后由程序在阶段二之前拦截，不再依赖模型自觉。">
+                        <input type="checkbox" x-model="rangeGate" @change="onRangeGateChange()" class="mt-0.5">
+                        <span>执行层闸门：区间内无方向时强制不下单</span>
+                    </label>
+                </div>
+
+                <div class="mt-1 flex items-start gap-1.5">
+                    <label class="inline-flex items-start gap-1.5 text-xs text-gray-600 cursor-pointer"
+                           :title="(cfg.validation && cfg.validation.coherence_checks_note) || 'coherence 三项严格一致性校验'">
+                        <input type="checkbox" x-model="coherenceOn" @change="onCoherenceChange()" class="mt-0.5">
+                        <span>严格一致性校验（coherence 三项）</span>
+                    </label>
+                    <span class="text-[10px] text-amber-600 leading-tight mt-0.5" x-show="coherenceOn">
+                        校验更严，不通过会触发定向重试，更慢更贵
+                    </span>
+                </div>
+
+                <div class="mt-1 flex items-start gap-1.5">
+                    <label class="inline-flex items-start gap-1.5 text-xs text-gray-600 cursor-pointer"
+                           :title="(cfg.experience && cfg.experience.note) || '同一周期位置的历史成败案例'">
+                        <input type="checkbox" x-model="experienceOn" @change="onExperienceChange()" class="mt-0.5">
+                        <span>注入经验库案例</span>
+                    </label>
+                    <span class="text-[10px] leading-tight mt-0.5"
+                          :class="(cfg.experience && cfg.experience.usable) ? 'text-emerald-600' : 'text-gray-400'"
+                          x-text="experienceText"></span>
+                </div>
+                <div class="mt-1 flex items-center gap-2">
+                    <button class="btn btn-secondary btn-sm" @click="rebuildExperience()" :disabled="experienceBusy"
+                            title="只读已有记录 + PostgreSQL 日 K，用之后的真实走势结算，完全不调模型">
+                        <span x-show="!experienceBusy">重建案例库（离线）</span>
+                        <span x-show="experienceBusy">重建中…</span>
+                    </button>
+                    <span class="text-[10px] text-gray-400" x-show="lastExperienceBuild"
+                          x-text="'本次重建：' + lastExperienceBuild"></span>
+                </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-title">K 线快照</div>
+                    <div class="card-subtitle">决策价位线随结果更新；副图成交量，涨停/跌停/停牌在对应 K 线上标出</div>
+                </div>
+                <div class="relative">
+                    <div id="pa-chart" style="width:100%; height:520px;"></div>
+                    <!-- 空态/取图中文案盖在图区上：放在图下面会掉到首屏之外 -->
+                    <div class="absolute inset-0 flex items-center justify-center pointer-events-none"
+                         x-show="!candles.length">
+                        <div class="px-6 text-center text-sm text-gray-400"
+                             x-text="loadingFrame ? '正在取 K 线…' : '在上面填代码 / 选股票，图表会自动出来（不用点「拉取 K 线」）'"></div>
+                    </div>
+                </div>
+                <!-- 数据条：这一帧到底是什么行情，页面里必须看得见 -->
+                <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500 border-t pt-2"
+                     x-show="summary">
+                    <span><span class="text-gray-400">标的</span> <b x-text="summary && summary.symbol"></b></span>
+                    <span><span class="text-gray-400">周期</span> <b x-text="timeframeText"></b></span>
+                    <span><span class="text-gray-400">根数</span> <b x-text="barsText"></b></span>
+                    <span x-show="dataMetaText" x-text="dataMetaText"></span>
+                    <span class="badge badge-warning" x-show="dataDegraded" :title="dataChainText">已降级</span>
+                </div>
+                <div class="mt-1 text-[11px] text-gray-600 flex flex-wrap items-center gap-2 leading-relaxed"
+                     x-show="barReadout || chartPick">
+                    <span x-text="barReadout"></span>
+                    <span class="text-gray-400" x-show="!barReadout && chartPick">已高亮结论里的价位（左侧「结论 → 总览」里再点一次可取消）</span>
+                    <button class="text-blue-600 hover:underline" x-show="chartPick" @click="clearChartPick()">清除选中</button>
+                </div>
+                <div class="mt-1 text-[11px] text-gray-400" x-show="!chartPick && candles.length">
+                    点图上的 K 线可看这一根的开高低收；点「结论 → 总览」里的入场 / 止损 / 支撑阻力可高亮到图上。
+                </div>
+                <div class="mt-1 text-[11px] text-amber-700 flex items-center gap-2" x-show="historyText">
+                    <span x-text="historyText"></span>
+                    <button class="text-blue-600 underline" @click="exitHistory()">退出回看</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-title">操作</div>
+                    <div class="card-subtitle">先看上面那条流程，主按钮会跟着状态变；收盘等待、错误与提示也在这一块</div>
+                </div>
+
+                <!-- 提交前预检（阶段 B）：这次用哪份数据、走增量还是全量、要不要等收盘 -->
+                <div class="pa-preflight">
+                    <div class="pa-preflight-title">
+                        这次提交会发生什么
+                        <span class="pa-preflight-badge" :class="preflight.mode.indexOf('增量') === 0 ? 'is-inc' : 'is-full'"
+                              x-text="preflight.mode"></span>
+                    </div>
+                    <div class="pa-preflight-row">
+                        <span class="k">标的</span>
+                        <span class="v" x-text="preflight.symbol"></span>
+                        <span class="k">周期</span>
+                        <span class="v" x-text="preflight.timeframe"></span>
+                        <span class="k">根数</span>
+                        <span class="v" x-text="preflight.bars" :title="preflight.barsNote"></span>
+                    </div>
+                    <div class="pa-preflight-row">
+                        <span class="k">为什么</span>
+                        <span class="v" x-text="preflight.why"></span>
+                    </div>
+                    <div class="pa-preflight-row">
+                        <span class="k">等待收盘</span>
+                        <span class="v" x-text="preflight.wait"></span>
+                        <span class="k" x-show="resultStale">结论</span>
+                        <span class="v text-amber-700" x-show="resultStale">图上这份结论来自别的标的/周期，提交会重算</span>
+                    </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button class="btn btn-secondary btn-sm" @click="refreshFrame()" :disabled="loadingFrame" title="丢弃当前快照，重新取最新行情">
+                        刷新
+                    </button>
+                    <label class="flex items-center gap-1 text-xs text-gray-600 cursor-pointer" title="每 3 秒刷新最新行情；提交分析后自动冻结，避免图表与模型看到的数据错位">
+                        <input type="checkbox" x-model="liveChart" @change="toggleLiveChart()">
+                        <span>实时刷新</span>
+                    </label>
+                    <button class="btn btn-secondary btn-sm" @click="start('full')"
+                            :disabled="analyzing || !cfg.configured || !!historyView"
+                            title="忽略自动增量判定，强制跑一次全量（阶段一 + 阶段二都会重新跑）">
+                        强制全量
+                    </button>
+                    <button class="btn btn-secondary btn-sm" @click="start('force')"
+                            :disabled="analyzing || !cfg.configured || !!historyView"
+                            title="强制基于同标的/周期最近一条成功记录做增量，不受阈值限制；会复用上次结论当上下文">
+                        强制增量
+                    </button>
+                    <button class="btn btn-danger btn-sm" x-show="analyzing" @click="stop()">取消</button>
+                    <button class="btn btn-secondary btn-sm" @click="startDemo()" :disabled="analyzing"
+                            title="回放一条已保存的分析记录：不调用模型、不消耗 token，用于演示与对比">
+                        演示回放
+                    </button>
+                    <button class="btn btn-secondary btn-sm" @click="startDemoAuto()" :disabled="analyzing || demoAutoPlay"
+                            title="按记录列表自动连播，单条播完 1.4 秒后切下一条；仅回放，不调用模型">
+                        自动连播
+                    </button>
+                    <span class="text-xs text-amber-600" x-show="demoAutoPlay">
+                        连播中：<b x-text="demoIndex + 1"></b> / <b x-text="demoQueue.length"></b>
+                        <button class="text-blue-600 underline" @click="stopDemoAuto()">停止连播</button>
+                    </span>
+                    <span class="text-xs text-gray-500" x-show="analyzing">
+                        已用 <b x-text="elapsed"></b> 秒 · <span x-text="stanceText"></span>
+                    </span>
+                    <span class="text-xs text-emerald-600" x-show="analyzing && resumeMode">
+                        续跑中：只重跑阶段二，阶段一诊断直接复用
+                    </span>
+                </div>
+
+                <div class="mt-2 flex items-center gap-2 text-xs text-amber-700" x-show="waitRemainText">
+                    <span class="inline-block w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                    <span x-text="waitRemainText"></span>
+                    <span class="text-gray-400">（可点「取消」中断等待）</span>
+                </div>
+                <div class="mt-1 text-[11px] text-gray-500 leading-relaxed" x-show="waitPhaseNote" x-text="waitPhaseNote"></div>
+
+                <div class="mt-2 flex flex-wrap items-baseline gap-2 text-[11px] text-gray-500" x-show="snapshotId">
+                    <span class="text-gray-400">快照</span>
+                    <code x-text="snapshotId"></code>
+                    <span>提交分析将复用这一帧；换股或重取会换新快照</span>
+                </div>
+
+                <div x-show="notice" class="mt-2 text-xs text-sky-700" x-text="notice"></div>
+                <div x-show="error" class="mt-2 text-xs text-red-600" x-text="error"></div>
+
+                <template x-if="warns && warns.length">
+                    <div class="mt-2 pa-warn-box">
+                        <div class="pa-warn-title">数据质检告警</div>
+                        <template x-for="(w, i) in warns" :key="i">
+                            <div class="pa-warn-line" x-text="w"></div>
+                        </template>
+                    </div>
+                </template>
+
+                <div class="mt-2 text-[11px] text-gray-400 leading-relaxed">
+                    阶段二会复用阶段一全文并叠加命中的策略提示词，单次约 10~16 万 input token；
+                    阶段一闸门为 wait / unknown 时会直接跳过阶段二。
+                </div>
+                <div x-show="concurrencyText" class="mt-1 text-[11px] text-gray-400 leading-relaxed" x-text="concurrencyText"></div>
+            </div>
+
+            <div class="card" x-show="summary">
+                <div class="card-header">
+                    <div class="card-title">快照摘要</div>
+                    <div class="card-subtitle">分析时冻结该快照，保证模型与图表看到的数据一致</div>
+                </div>
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                    <div class="pa-metric"><div class="k">最新收盘</div><div class="v" x-text="fmtPrice(summary && summary.last_close)"></div></div>
+                    <div class="pa-metric"><div class="k">区间起点</div><div class="v" x-text="fmtPrice(summary && summary.first_close)"></div></div>
+                    <div class="pa-metric"><div class="k">区间最高</div><div class="v" x-text="fmtPrice(summary && summary.range_high)"></div></div>
+                    <div class="pa-metric"><div class="k">区间最低</div><div class="v" x-text="fmtPrice(summary && summary.range_low)"></div></div>
+                </div>
+                <div class="mt-2 text-[11px] text-amber-700 leading-relaxed"
+                     x-show="summary && summary.quality && summary.quality.risk">
+                    风险警示：该标的简称为「<b x-text="summary && summary.quality && summary.quality.name"></b>」，
+                    当前处于 <b x-text="summary && summary.quality && summary.quality.risk"></b> 状态，
+                    涨跌幅限制与流动性均不同于正常股票。
+                </div>
+                <div class="mt-2 text-[11px] text-amber-700 leading-relaxed"
+                     x-show="summary && summary.quality && summary.quality.suspend_bars">
+                    窗口内 <b x-text="summary && summary.quality && summary.quality.suspend_bars"></b> 根为停牌补行
+                    （占 <span x-text="fmtPct(summary && summary.quality && summary.quality.suspend_ratio)"></span>），
+                    K 线表状态列已标「停牌」，模型会按「当日无市场」而非「平台整理」解读。
+                </div>
+                <div class="mt-2 text-[11px] text-amber-700 leading-relaxed"
+                     x-show="summary && summary.quality && summary.quality.gap_days">
+                    窗口内有 <b x-text="summary && summary.quality && summary.quality.gap_days"></b> 个交易日完全缺行（停牌缺口），
+                    数据质检块会告知模型「段间不是跳空」。
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== 右：结果 ==================== -->
+        <div class="flex-col">
+            <div class="card">
+                <div class="pa-tabs">
+                    <template x-for="g in tabGroups" :key="g.key">
+                        <button class="pa-tab" :class="{ active: tabGroup === g.key }" @click="goGroup(g.key)">
+                            <span x-text="g.label"></span>
+                            <span x-show="g.key === 'conclusion' && analyzing" class="text-amber-600">·</span>
+                            <span x-show="g.key === 'conclusion' && resultReady" class="text-rose-600"
+                                  title="新结果已就绪">●</span>
+                        </button>
+                    </template>
+                </div>
+                <div class="flex flex-wrap items-center gap-1 pb-1" x-show="groupTabs.length > 1">
+                    <template x-for="t in groupTabs" :key="t.key">
+                        <button class="pa-subtab" :class="{ active: activeTab === t.key }" @click="selectTab(t.key)">
+                            <span x-text="t.label"></span>
+                            <span x-show="t.key === 'diag' && resultReady" class="text-rose-600">●</span>
+                        </button>
+                    </template>
+                </div>
+
+                <div class="mt-2 mb-1 text-xs text-amber-700 leading-relaxed"
+                     x-show="resultStale" x-text="resultStaleText"></div>
+
+                <!-- 从扫描表点进来的：给一条明确的路回去，别让人在 5 组导航里找 -->
+                <div class="mb-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800"
+             x-show="demoText" x-text="demoText"></div>
+
+        <div class="mb-2" x-show="scanReturn === 'scan'">
+                    <button class="btn btn-secondary btn-sm" @click="selectTab('scan'); scanReturn = '';"
+                            title="回到刚才那张扫描结果表（结果还在）">
+                        ← 返回批量扫描
+                    </button>
+                </div>
+
+                <!-- 实时 -->
+                <div x-show="activeTab === 'live'">
+                    <div class="card-header" style="padding:0 0 8px 0;">
+                        <div class="card-title">运行日志 / 推理流</div>
+                        <div class="card-subtitle">
+                            模型思考流实时回放（阶段一诊断 → 阶段二决策）
+                        </div>
+                    </div>
+
+                    <div id="pa-event-log" class="pa-log mb-3">
+                        <template x-for="(ev, i) in events" :key="i">
+                            <div class="pa-log-row">
+                                <span class="pa-log-ts" x-text="ev.ts"></span>
+                                <span class="text-gray-700" x-text="ev.label"></span>
+                            </div>
+                        </template>
+                        <div x-show="!events.length" class="text-xs text-gray-400 py-4 text-center">暂无事件</div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 mb-2">
+                        <button class="pa-subtab" :class="{ active: liveTab === 'log' }" @click="liveTab = 'log'">说明</button>
+                        <button class="pa-subtab" :class="{ active: liveTab === 'stage1' }" @click="liveTab = 'stage1'">阶段一 思考流</button>
+                        <button class="pa-subtab" :class="{ active: liveTab === 'stage2' }" @click="liveTab = 'stage2'">阶段二 思考流</button>
+                        <span class="text-[11px] text-gray-400 ml-auto"
+                              x-text="'输入 ' + fmtInt(usage.input) + ' / 缓存 ' + fmtInt(usage.cached) + ' / 输出 ' + fmtInt(usage.output) + ' tokens'"></span>
+                    </div>
+
+                    <!-- 上游「实时」tab 的 token 用量进度条：<80% 绿 / 80–95% 黄 / >95% 红 -->
+                    <div class="flex items-center gap-2 mb-3" x-show="usage.input > 0">
+                        <span class="text-[11px] text-gray-500 whitespace-nowrap">上下文占用</span>
+                        <div style="flex:1; height:6px; background:#f1f3f5; border-radius:999px; overflow:hidden;">
+                            <div :style="'width:' + Math.min(100, tokenPct) + '%; height:100%; background:' + tokenColor + ';'"></div>
+                        </div>
+                        <span class="text-[11px] num" :class="tokenTextClass"
+                              x-text="tokenPct.toFixed(1) + '% / ' + fmtInt(contextWindow)"></span>
+                        <button class="pa-subtab" @click="resend()" :disabled="analyzing"
+                                title="丢弃上一次的思考内容，用相同参数重新提交">重发上一条</button>
+                    </div>
+
+                    <template x-if="liveTab === 'log'">
+                        <div class="text-xs text-gray-500 leading-relaxed bg-gray-50 rounded p-3">
+                            点左侧「提交分析」后，这里按时间回放事件：
+                            <div class="mt-1">
+                                <span class="pa-chip">阶段一：市场诊断</span>
+                                <span class="pa-chip">闸门判定</span>
+                                <span class="pa-chip">阶段二：交易决策</span>
+                                <span class="pa-chip">校验 / 定向重试</span>
+                                <span class="pa-chip">记录落盘</span>
+                            </div>
+                            切到「阶段一 / 阶段二 思考流」可看模型边想边说；最终结论在「诊断 / 决策 / 决策树」。
+                        </div>
+                    </template>
+                    <template x-if="liveTab !== 'log'">
+                        <pre class="pa-pre" x-text="liveText || '（等待模型输出…）'"></pre>
+                    </template>
+                </div>
+
+                <!-- 诊断 -->
+                <!-- 结论总览（P1/IA-B）：诊断 / 决策 / 可执行性合成一屏，细节仍在各自子页 -->
+                <div x-show="activeTab === 'overview'">
+                    <template x-if="!result">
+                        <div class="py-10 text-center text-xs text-gray-400 leading-relaxed">
+                            还没有结论。<br>
+                            左侧选好标的点「提交分析」，结果会先落到这一页：<br>
+                            上面是阶段一的诊断，下面是阶段二的交易计划与 A 股可执行性。
+                        </div>
+                    </template>
+                    <template x-if="result">
+                        <div class="space-y-4">
+
+                            <!-- 怎么读这一页（阶段 B：解释性；纯文字说明，不影响任何判定） -->
+                            <details class="pa-read-help">
+                                <summary>怎么读这一页（术语与边界）</summary>
+                                <div class="pa-read-help-body">
+                                    <div><b>诊断信心度</b>是模型对自己这次判断的自评，不是历史胜率。</div>
+                                    <div><b>闸门</b>是硬性否决：触发时只出诊断、不进阶段二，不是打分扣分。</div>
+                                    <div><b>交易者方程</b>里的期望值/胜率来自历史样本，是样本内估计，不是这只票的保证。</div>
+                                    <div><b>TP1 / TP2</b>是分批减仓的两个目标位，不是两笔独立交易。</div>
+                                    <div><b>可信度与限制</b>会把当前「回看 / 演示 / 数据降级 / 缺口 / 增量」这些要打折的理由逐条列出；出现红项时先别照着价位下单。</div>
+                                    <div><b>增量分析</b>会把上一次的结论当上下文，上次判错会顺着错；拿不准就用「强制全量」。</div>
+                                    <div>A 股口径：<b>T+1</b>（今天买的最早明天卖）、<b>整手 100 股</b>、涨跌停/停牌决定「能不能成交」，都要先过一遍再看价位。</div>
+                                </div>
+                            </details>
+
+                            <!-- 可信度与限制（阶段 C）：这份结论/这张图现在有哪些地方要打折扣 -->
+                            <div class="pa-trust" :class="'is-' + (trustLevel || 'ok')">
+                                <div class="pa-trust-head">
+                                    <span class="pa-trust-title">可信度与限制</span>
+                                    <span class="pa-trust-badge" x-text="trustHeadline"></span>
+                                    <span class="text-[10px] text-gray-400">结论只在下面这些前提都成立时才可信</span>
+                                </div>
+                                <template x-for="(it, i) in trustItems" :key="it.level + '-' + it.key + '-' + i">
+                                    <div class="pa-trust-item" :class="'is-' + it.level">
+                                        <span class="pa-trust-dot"></span>
+                                        <span class="flex-1" x-text="it.text"></span>
+                                        <span class="pa-term" x-show="!!it.tip" :title="it.tip">?</span>
+                                    </div>
+                                </template>
+                                <div class="pa-trust-item is-ok" x-show="!trustItems.length">
+                                    <span class="pa-trust-dot"></span>
+                                    <span class="flex-1">数据源正常、无停牌缺口、结论与当前图表一致——剩下的风险只在样本口径（历史统计），仍不是这只票这次的保证。</span>
+                                </div>
+                            </div>
+
+                            <!-- 阶段 A：成交可得性直接写在结论开头 -->
+                            <div class="pa-exec" :class="'is-' + execTradeState.level" x-show="execTradeState.label">
+                                <span class="pa-exec-label" x-text="execTradeState.label"></span>
+                                <span class="flex-1" x-text="execTradeState.note"></span>
+                                <span class="pa-term" :title="termText('tradeable')">?</span>
+                            </div>
+
+                            <!-- ① 诊断（阶段一） -->
+                            <section>
+                                <div class="flex items-center justify-between gap-2 mb-2">
+                                    <div class="text-xs font-semibold text-gray-700">① 诊断（阶段一）</div>
+                                    <button class="text-[11px] text-blue-600 hover:underline"
+                                            @click="selectTab('diag')">完整诊断 →</button>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2 mb-2">
+                                    <div class="pa-metric">
+                                        <div class="k">周期位置</div>
+                                        <div class="v" x-text="positionLabel(s1.cycle_position)"></div>
+                                        <div class="text-[11px] text-gray-400"
+                                             x-text="s1.alternative_cycle_position ? ('备选：' + positionLabel(s1.alternative_cycle_position)) : ''"></div>
+                                    </div>
+                                    <div class="pa-metric">
+                                        <div class="k">方向</div>
+                                        <div class="v" x-text="directionLabel(s1.direction)"></div>
+                                        <div class="text-[11px] text-gray-400"
+                                             x-text="s1.spike_stage ? ('尖峰阶段：' + s1.spike_stage) : (s1.market_phase || '')"></div>
+                                    </div>
+                                </div>
+
+                                <div class="flex items-center gap-2 mb-2">
+                                    <span class="text-xs text-gray-500 whitespace-nowrap">诊断信心度<span class="pa-term" :title="termText('diagConfidence')">?</span></span>
+                                    <div class="flex-1" style="height:6px; background:#f1f3f5; border-radius:999px; overflow:hidden;">
+                                        <div :style="'width:' + Math.max(0, Math.min(100, Number(s1.diagnosis_confidence) || 0)) + '%; height:100%; background:#0ea5e9;'"></div>
+                                    </div>
+                                    <span class="text-sm font-semibold num"
+                                          x-text="s1.diagnosis_confidence === null || s1.diagnosis_confidence === undefined ? '--' : s1.diagnosis_confidence"></span>
+                                </div>
+
+                                <div class="flex flex-wrap items-center gap-2 mb-2">
+                                    <span class="text-xs text-gray-500">闸门<span class="pa-term" :title="termText('gate')">?</span></span>
+                                    <span class="badge" :class="gateClass(s1.gate_result)" x-text="gateLabel(s1.gate_result)"></span>
+                                    <span class="text-[11px] text-gray-400"
+                                          x-text="s1.gate_result === 'proceed' ? '已进入阶段二' : '未通过闸门，阶段二被跳过'"></span>
+                                </div>
+
+                                <div class="mb-1">
+                                    <span class="text-xs text-gray-500">形态</span>
+                                    <template x-for="p in patternLabels" :key="p">
+                                        <span class="pa-chip" x-text="p"></span>
+                                    </template>
+                                    <span x-show="!patternLabels.length" class="text-xs text-gray-400">无</span>
+                                </div>
+
+                                <div x-show="exception" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
+                                    分析未完整完成：<span x-text="exception && exception.message"></span>
+                                </div>
+                                <div x-show="s1.risk_warning" class="mt-1 text-xs text-amber-700 leading-relaxed">
+                                    风险提示：<span x-text="s1.risk_warning"></span>
+                                </div>
+                                <div x-show="levelList(s1.support_levels).length || levelList(s1.resistance_levels).length"
+                                     class="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-gray-600">
+                                    <span>支撑：<template x-for="(lv, i) in levelList(s1.support_levels).slice(0, 3)" :key="'sup' + i"><button type="button" class="num px-1 rounded hover:bg-green-50" :class="isPicked('support', lv) ? 'bg-green-100 text-green-700' : ''" @click="pickLevel('support', lv)" x-text="levelText(lv)"></button></template><span x-show="!levelList(s1.support_levels).length">—</span></span>
+                                    <span>阻力：<template x-for="(lv, i) in levelList(s1.resistance_levels).slice(0, 3)" :key="'res' + i"><button type="button" class="num px-1 rounded hover:bg-red-50" :class="isPicked('resistance', lv) ? 'bg-red-100 text-red-700' : ''" @click="pickLevel('resistance', lv)" x-text="levelText(lv)"></button></template><span x-show="!levelList(s1.resistance_levels).length">—</span></span>
+                                </div>
+                            </section>
+
+                            <!-- ② 交易计划（阶段二） -->
+                            <section class="pt-3 border-t border-gray-100">
+                                <div class="flex items-center justify-between gap-2 mb-2">
+                                    <div class="text-xs font-semibold text-gray-700">② 交易计划（阶段二）</div>
+                                    <button class="text-[11px] text-blue-600 hover:underline"
+                                            @click="selectTab('decision')">完整决策 →</button>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2 mb-2">
+                                    <span class="badge" :class="outcomeClass(s2.terminal_outcome)"
+                                          x-text="outcomeLabel(s2.terminal_outcome)"></span>
+                                    <span class="text-sm font-semibold" x-text="s2.order_type || '--'"></span>
+                                    <span class="text-xs text-gray-500" x-show="s2.order_direction"
+                                          x-text="'· ' + directionLabel(s2.order_direction)"></span>
+                                </div>
+                                <div class="text-xs text-gray-600 mb-2" x-show="s2.terminal_label" x-text="s2.terminal_label"></div>
+
+                                <div class="grid grid-cols-2 gap-2 mb-2">
+                                    <div class="pa-metric cursor-pointer" @click="pickLevel('entry', s2.entry_price)"
+                                         :class="chartPick && chartPick.kind === 'entry' ? 'ring-2 ring-blue-300' : ''">
+                                        <div class="k">入场</div><div class="v num" x-text="fmtPrice(s2.entry_price)"></div></div>
+                                    <div class="pa-metric cursor-pointer" @click="pickLevel('stop', s2.stop_loss_price)"
+                                         :class="chartPick && chartPick.kind === 'stop' ? 'ring-2 ring-red-300' : ''">
+                                        <div class="k">止损</div><div class="v num" x-text="fmtPrice(s2.stop_loss_price)"></div></div>
+                                    <div class="pa-metric cursor-pointer" @click="pickLevel('tp1', s2.take_profit_price)"
+                                         :class="chartPick && chartPick.kind === 'tp1' ? 'ring-2 ring-emerald-300' : ''">
+                                        <div class="k">止盈 TP1</div><div class="v num" x-text="fmtPrice(s2.take_profit_price)"></div></div>
+                                    <div class="pa-metric cursor-pointer" @click="pickLevel('tp2', s2.take_profit_price_2)"
+                                         :class="chartPick && chartPick.kind === 'tp2' ? 'ring-2 ring-emerald-300' : ''">
+                                        <div class="k">止盈 TP2</div><div class="v num" x-text="fmtPrice(s2.take_profit_price_2)"></div></div>
+                                </div>
+
+                                <div class="text-[11px] text-gray-500 mb-1" x-show="equation && equation.rr">
+                                    交易者方程<span class="pa-term" :title="termText('equation')">?</span>
+                                    <span class="text-gray-400">（样本内期望值，不是这只票这次的概率）</span>
+                                </div>
+                                <div x-show="equation && equation.rr" class="mb-2">
+                                    <div class="grid grid-cols-4 gap-2">
+                                        <div class="pa-metric"><div class="k">风险</div><div class="v num" x-text="fmtPrice(equation && equation.risk)"></div></div>
+                                        <div class="pa-metric"><div class="k">回报 TP1</div><div class="v num" x-text="fmtPrice(equation && equation.reward1)"></div></div>
+                                        <div class="pa-metric"><div class="k">R:R</div><div class="v num" x-text="((equation && Number(equation.rr)) || 0).toFixed(2) + ' : 1'"></div></div>
+                                        <div class="pa-metric"><div class="k">预估胜率</div><div class="v num"
+                                             x-text="(!equation || equation.win_rate === null || equation.win_rate === undefined) ? '--' : equation.win_rate + '%'"></div></div>
+                                    </div>
+                                    <div class="mt-1 flex items-center gap-2">
+                                        <span class="badge" :class="equation && equation.passed ? 'badge-success' : 'badge-danger'"
+                                              x-text="equation && equation.passed ? '方程通过' : '方程未通过'"></span>
+                                        <span class="text-[11px] text-gray-500" x-text="equationNote"></span>
+                                    </div>
+                                </div>
+
+                                <div class="flex items-center gap-2">
+                                    <span class="text-xs text-gray-500 whitespace-nowrap">交易信心度<span class="pa-term" :title="termText('tradeConfidence')">?</span></span>
+                                    <div class="flex-1" style="height:8px; background:#f1f3f5; border-radius:999px; overflow:hidden;">
+                                        <div :style="'width:' + Math.max(0, Math.min(100, Number(s2.trade_confidence) || 0)) + '%; height:100%; background:#2563eb;'"></div>
+                                    </div>
+                                    <span class="text-sm font-semibold num"
+                                          x-text="s2.trade_confidence === null || s2.trade_confidence === undefined ? '--' : s2.trade_confidence"></span>
+                                </div>
+                            </section>
+
+                            <!-- ③ A 股可执行性 -->
+                            <section class="pt-3 border-t border-gray-100" x-show="execEntry !== null || execLimitUp !== null">
+                                <div class="flex items-center justify-between gap-2 mb-2">
+                                    <div class="text-xs font-semibold text-gray-700">③ A 股可执行性<span class="pa-term" :title="termText('tradeable')">?</span></div>
+                                    <span class="text-[11px]" :class="execTradeState.level === 'ok' ? 'text-emerald-700' : 'text-amber-700'"
+                                          x-text="execTradeState.label"></span>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div class="pa-metric"><div class="k">最新收盘</div><div class="v num" x-text="execLastCloseText"></div></div>
+                                    <div class="pa-metric"><div class="k">涨停 / 跌停参考</div><div class="v num text-sm" x-text="execLimitText"></div></div>
+                                    <div class="pa-metric"><div class="k">实际入场价</div><div class="v num" x-text="execEntryText"></div></div>
+                                    <div class="pa-metric"><div class="k">一手所需资金</div><div class="v num" x-text="execLotCostText"></div></div>
+                                    <div class="pa-metric"><div class="k">距涨停</div><div class="v num" x-text="execToUpText"></div></div>
+                                    <div class="pa-metric"><div class="k">距跌停</div><div class="v num" x-text="execToDownText"></div></div>
+                                </div>
+                                <div class="mt-1 text-[11px] text-gray-500 leading-relaxed">
+                                    止损 / TP1 / TP2（0.01 取整）：<span class="num" x-text="execTargetsText"></span>
+                                </div>
+                                <div class="mt-1 text-[11px] text-gray-500 leading-relaxed" x-text="execT1Text"></div>
+                            </section>
+                        </div>
+                    </template>
+                </div>
+                <!-- 诊断（阶段一）详细页 -->
+                <div x-show="activeTab === 'diag'">
+                    <template x-if="!result">
+                        <div class="text-xs text-gray-400 py-8 text-center">还没有结果</div>
+                    </template>
+                    <template x-if="result">
+                        <div>
+                            <div class="grid grid-cols-2 gap-2 mb-3">
+                                <div class="pa-metric">
+                                    <div class="k">周期位置</div>
+                                    <div class="v" x-text="positionLabel(s1.cycle_position)"></div>
+                                    <div class="text-[11px] text-gray-400"
+                                         x-text="s1.alternative_cycle_position ? ('备选：' + positionLabel(s1.alternative_cycle_position)) : ''"></div>
+                                </div>
+                                <div class="pa-metric">
+                                    <div class="k">方向</div>
+                                    <div class="v" x-text="directionLabel(s1.direction)"></div>
+                                    <div class="text-[11px] text-gray-400"
+                                         x-text="s1.spike_stage ? ('尖峰阶段：' + s1.spike_stage) : (s1.market_phase || '')"></div>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center gap-2 mb-3" x-show="s1.diagnosis_confidence !== null && s1.diagnosis_confidence !== undefined">
+                                <span class="text-xs text-gray-500 whitespace-nowrap">诊断信心度</span>
+                                <div style="flex:1; height:6px; background:#f1f3f5; border-radius:999px; overflow:hidden;">
+                                    <div :style="'width:' + Math.max(0, Math.min(100, Number(s1.diagnosis_confidence) || 0)) + '%; height:100%; background:#0ea5e9;'"></div>
+                                </div>
+                                <span class="text-sm font-semibold num" x-text="s1.diagnosis_confidence"></span>
+                            </div>
+
+                            <div class="flex items-center gap-2 mb-2">
+                                <span class="text-xs text-gray-500">闸门</span>
+                                <span class="badge" :class="gateClass(s1.gate_result)" x-text="gateLabel(s1.gate_result)"></span>
+                                <span class="text-[11px] text-gray-400"
+                                      x-text="s1.gate_result === 'proceed' ? '已进入阶段二' : '未通过闸门，阶段二被跳过'"></span>
+                            </div>
+
+                            <div class="mb-3">
+                                <div class="text-xs text-gray-500 mb-1">识别到的形态</div>
+                                <template x-for="p in patternLabels" :key="p">
+                                    <span class="pa-chip" x-text="p"></span>
+                                </template>
+                                <span x-show="!patternLabels.length" class="text-xs text-gray-400">无</span>
+                            </div>
+
+                            <div x-show="exception" class="mb-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
+                                分析未完整完成（<span x-text="exception && exception.stage"></span> /
+                                <span x-text="exception && exception.category"></span>）：
+                                <span x-text="exception && exception.message"></span>
+                            </div>
+
+                            <div class="text-xs text-gray-500 mb-1">加载的策略提示词（<span x-text="strategyFiles.length"></span> 个）</div>
+                            <div class="mb-3">
+                                <template x-for="f in strategyFiles" :key="f">
+                                    <span class="pa-chip" x-text="f"></span>
+                                </template>
+                                <span x-show="!strategyFiles.length" class="text-xs text-gray-400">无（闸门未通过或未命中）</span>
+                            </div>
+
+                            <div class="text-xs text-gray-500 mb-1">经验案例（<span x-text="experienceFiles.length"></span> 条）</div>
+                            <div class="mb-3">
+                                <template x-for="f in experienceFiles" :key="f">
+                                    <span class="pa-chip" x-text="f"></span>
+                                </template>
+                                <span x-show="!experienceFiles.length" class="text-xs text-gray-400">经验库暂无对应案例</span>
+                            </div>
+
+                            <div class="flex items-center justify-between gap-2 mb-1">
+                                <div class="text-xs text-gray-500">逐棒摘要</div>
+                                <div class="flex items-center gap-2">
+                                    <span class="text-[11px] text-gray-400" x-text="rowCountText(barRows.length, barRowTotal)"></span>
+                                    <button class="btn btn-secondary btn-sm" x-show="barRowTotal > 30"
+                                            @click="toggleRows('bars')"
+                                            x-text="rowExpand.bars ? '收起' : '展开全部'"></button>
+                                </div>
+                            </div>
+                            <div class="max-h-72 overflow-auto">
+                                <table class="app-table">
+                                    <thead><tr>
+                                        <th>K 线</th><th>类型</th><th>说明</th>
+                                    </tr></thead>
+                                    <tbody>
+                                        <template x-for="(row, i) in barRows" :key="i">
+                                            <tr>
+                                                <td class="num" x-text="typeof row === 'object' ? (row.bar_range || row.bar || row.seq || '-') : row"></td>
+                                                <td x-text="typeof row === 'object' ? (row.bar_type || '-') : ''"></td>
+                                                <td class="text-xs text-gray-600"
+                                                    x-text="typeof row === 'object' ? (row.reason || row.note || row.summary || row.comment || row.description || '') : ''"></td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- 决策 -->
+                <div x-show="activeTab === 'decision'">
+                    <template x-if="!result">
+                        <div class="text-xs text-gray-400 py-8 text-center">还没有结果</div>
+                    </template>
+                    <template x-if="result">
+                        <div>
+                            <div class="flex items-center gap-2 mb-1">
+                                <span class="badge" :class="outcomeClass(s2.terminal_outcome)"
+                                      x-text="outcomeLabel(s2.terminal_outcome)"></span>
+                                <span class="text-xs text-gray-500">下单类型</span>
+                                <span class="text-sm font-semibold" x-text="s2.order_type || '--'"></span>
+                                <span class="text-xs text-gray-500" x-show="s2.order_direction">方向</span>
+                                <span class="text-sm" x-text="directionLabel(s2.order_direction)"></span>
+                            </div>
+                            <div class="text-xs text-gray-600 mb-3" x-show="s2.terminal_label" x-text="s2.terminal_label"></div>
+
+                            <!-- 闸门短路省下的成本（P1-3）：只有跳过阶段二时才显示 -->
+                            <div class="pa-warn-box" x-show="result && result.gate_saving && result.gate_saving.skipped">
+                                <div class="pa-warn-title">
+                                    <span x-text="(result && result.gate_saving && result.gate_saving.label) || '闸门短路'"></span>
+                                    ：阶段二未调用
+                                </div>
+                                <div class="pa-warn-line">
+                                    本次只花了
+                                    <b x-text="fmtInt(result && result.gate_saving && result.gate_saving.actual_input)"></b>
+                                    输入 /
+                                    <b x-text="fmtInt(result && result.gate_saving && result.gate_saving.actual_output)"></b>
+                                    输出 token
+                                </div>
+                                <div class="pa-warn-line"
+                                     x-show="result && result.gate_saving && result.gate_saving.estimated">
+                                    按最近
+                                    <b x-text="result && result.gate_saving && result.gate_saving.benchmark_n"></b>
+                                    条同周期完整分析的中位数估算，阶段二本应再花约
+                                    <b x-text="fmtInt(result && result.gate_saving && result.gate_saving.est_stage2_input)"></b>
+                                    输入 /
+                                    <b x-text="fmtInt(result && result.gate_saving && result.gate_saving.est_stage2_output)"></b>
+                                    输出
+                                </div>
+                                <div class="pa-warn-line" x-show="result && result.gate_saving && result.gate_saving.reason"
+                                     x-text="result && result.gate_saving && result.gate_saving.reason"></div>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-2 mb-3">
+                                <div class="pa-metric"><div class="k">入场</div><div class="v" x-text="fmtPrice(s2.entry_price)"></div></div>
+                                <div class="pa-metric"><div class="k">止损</div><div class="v" x-text="fmtPrice(s2.stop_loss_price)"></div></div>
+                                <div class="pa-metric"><div class="k">止盈 TP1</div><div class="v" x-text="fmtPrice(s2.take_profit_price)"></div></div>
+                                <div class="pa-metric"><div class="k">止盈 TP2</div><div class="v" x-text="fmtPrice(s2.take_profit_price_2)"></div></div>
+                            </div>
+
+                            <!-- 可执行性（P0）：只做下单前的机械换算，不改阶段二结论 -->
+                            <div class="mb-3 rounded border border-gray-200 p-2"
+                                 x-show="execEntry !== null || execLimitUp !== null">
+                                <div class="flex items-center gap-2 mb-1">
+                                    <span class="text-xs text-gray-500">可执行性<span class="pa-term" :title="termText('tradeable')">?</span></span>
+                                    <span class="text-[11px]" :class="execTradeState.level === 'ok' ? 'text-emerald-700' : 'text-amber-700'"
+                                          x-text="execTradeState.label"></span>
+                                    <span class="text-[11px] text-gray-400">整手 100 股 · 价格按 0.01 取整</span>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div class="pa-metric">
+                                        <div class="k">最新收盘</div>
+                                        <div class="v num" x-text="execLastCloseText"></div>
+                                    </div>
+                                    <div class="pa-metric">
+                                        <div class="k">涨跌停参考（涨停 / 跌停）</div>
+                                        <div class="v num text-sm" x-text="execLimitText"></div>
+                                    </div>
+                                    <div class="pa-metric">
+                                        <div class="k">实际入场价（0.01 取整）</div>
+                                        <div class="v num" x-text="execEntryText"></div>
+                                    </div>
+                                    <div class="pa-metric">
+                                        <div class="k">一手所需资金（100 股）</div>
+                                        <div class="v num" x-text="execLotCostText"></div>
+                                    </div>
+                                    <div class="pa-metric">
+                                        <div class="k">距涨停（相对入场价）</div>
+                                        <div class="v num" x-text="execToUpText"></div>
+                                    </div>
+                                    <div class="pa-metric">
+                                        <div class="k">距跌停（相对入场价）</div>
+                                        <div class="v num" x-text="execToDownText"></div>
+                                    </div>
+                                </div>
+                                <div class="mt-1 text-[11px] text-gray-500 leading-relaxed">
+                                    止损 / TP1 / TP2（0.01 取整）：<span class="num" x-text="execTargetsText"></span>
+                                </div>
+                                <div class="mt-1 text-[11px] text-gray-500 leading-relaxed" x-text="execT1Text"></div>
+                                <div class="mt-1 text-[11px] text-gray-400 leading-relaxed">
+                                    涨跌停参考按最新收盘价与板块幅度估算，非交易所公布值；缺失显示「—」。
+                                </div>
+                            </div>
+
+                            <!-- 上游「决策」面板的支撑/阻力区（阶段一 structure levels） -->
+                            <div class="grid grid-cols-2 gap-2 mb-3"
+                                 x-show="levelList(s1.support_levels).length || levelList(s1.resistance_levels).length">
+                                <div class="pa-metric">
+                                    <div class="k">支撑区</div>
+                                    <div class="v text-sm" x-text="levelList(s1.support_levels).map((lv) => levelText(lv)).filter(Boolean).join(' / ') || '—'"></div>
+                                </div>
+                                <div class="pa-metric">
+                                    <div class="k">阻力区</div>
+                                    <div class="v text-sm" x-text="levelList(s1.resistance_levels).map((lv) => levelText(lv)).filter(Boolean).join(' / ') || '—'"></div>
+                                </div>
+                            </div>
+
+                            <!-- 上游「决策」tab 的交易者方程：TP1 用于 1.0–1.5R，TP2 不参与 -->
+                            <div class="mb-3" x-show="equation && equation.rr">
+                                <div class="text-xs text-gray-500 mb-1">交易者方程（TP1 需 ≥ 1.0R）</div>
+                                <div class="grid grid-cols-4 gap-2">
+                                    <div class="pa-metric"><div class="k">风险</div><div class="v num" x-text="fmtPrice(equation && equation.risk)"></div></div>
+                                    <div class="pa-metric"><div class="k">回报 TP1</div><div class="v num" x-text="fmtPrice(equation && equation.reward1)"></div></div>
+                                    <div class="pa-metric"><div class="k">R:R</div><div class="v num" x-text="((equation && Number(equation.rr)) || 0).toFixed(2) + ' : 1'"></div></div>
+                                    <div class="pa-metric"><div class="k">预估胜率</div><div class="v num" x-text="(!equation || equation.win_rate === null || equation.win_rate === undefined) ? '--' : equation.win_rate + '%'"></div></div>
+                                </div>
+                                <div class="mt-2 flex items-center gap-2">
+                                    <span class="badge" :class="equation && equation.passed ? 'badge-success' : 'badge-danger'"
+                                          x-text="equation && equation.passed ? '方程通过' : '方程未通过'"></span>
+                                    <span class="text-[11px] text-gray-500" x-text="equationNote"></span>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center gap-2 mb-3">
+                                <span class="text-xs text-gray-500">信心度</span>
+                                <div style="flex:1; height:8px; background:#f1f3f5; border-radius:999px; overflow:hidden;">
+                                    <div :style="'width:' + Math.max(0, Math.min(100, Number(s2.trade_confidence) || 0)) + '%; height:100%; background:#2563eb;'"></div>
+                                </div>
+                                <span class="text-sm font-semibold num" x-text="s2.trade_confidence === null || s2.trade_confidence === undefined ? '--' : s2.trade_confidence"></span>
+                            </div>
+
+                            <div class="text-xs text-gray-500 mb-1">决策理由</div>
+                            <div class="text-xs text-gray-700 leading-relaxed bg-gray-50 rounded p-2 mb-3"
+                                 x-text="s2.reasoning || '（无）'"></div>
+
+                            <div x-show="(s2.key_factors || []).length" class="mb-3">
+                                <div class="text-xs text-gray-500 mb-1">关键因素</div>
+                                <template x-for="(f, i) in (s2.key_factors || [])" :key="i">
+                                    <div class="text-xs text-gray-600 py-0.5">· <span x-text="f"></span></div>
+                                </template>
+                            </div>
+
+                            <!-- P2-3：下单机会自动通知（默认关闭，显式开启后才自动外发） -->
+                            <div class="pa-warn-box mb-3">
+                                <div class="pa-warn-title">下单机会自动推送</div>
+                                <label class="flex items-center gap-2 text-xs text-gray-700 mb-2">
+                                    <input type="checkbox" x-model="tradeLogCfg.notify_enabled" @change="saveTradeLogConfig()">
+                                    <span>出现限价/突破/市价机会时，自动推送到已配置通道</span>
+                                </label>
+                                <div class="flex items-center gap-2 text-xs text-gray-600">
+                                    <span>最低信心</span>
+                                    <input type="number" min="0" max="100" class="px-2 py-1 border border-gray-300 rounded text-sm" style="width:72px;"
+                                           x-model.number="tradeLogCfg.min_confidence" @change="saveTradeLogConfig()">
+                                    <span>通道：飞书 / PushPlus（在 agent_config/pa_notify.json 配置）</span>
+                                </div>
+                            </div>
+
+                            <!-- P2-2：下单机会已落交易记录（CSV + PNG） -->
+                            <div class="pa-warn-box" x-show="result.trade_log && result.trade_log.ok">
+                                <div class="pa-warn-title">交易记录已落盘</div>
+                                <div class="pa-warn-line text-[11px] break-all" x-show="(result.trade_log || {}).csv">
+                                    CSV：<span x-text="(result.trade_log || {}).csv"></span>
+                                </div>
+                                <div class="pa-warn-line text-[11px] break-all" x-show="(result.trade_log || {}).image">
+                                    PNG：<span x-text="(result.trade_log || {}).image"></span>
+                                </div>
+                                <template x-if="(result.trade_log || {}).notifications && (result.trade_log || {}).notifications.length">
+                                    <div class="pa-warn-line text-[11px]">
+                                        自动通知：
+                                        <template x-for="(n, i) in ((result.trade_log || {}).notifications || [])" :key="i">
+                                            <span x-text="(n.channel || '') + ' ' + (n.ok ? '成功' : '失败') + (n.message ? '（' + n.message + '）' : '')"></span>
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <div class="grid grid-cols-1 gap-2 mb-3">
+                                <div x-show="s2.invalidation_condition" class="text-xs text-gray-700">
+                                    <span class="text-gray-500">失效条件：</span><span x-text="s2.invalidation_condition"></span>
+                                </div>
+                                <div x-show="s2.risk_assessment" class="text-xs text-amber-700">
+                                    <span class="text-gray-500">风险评估：</span><span x-text="s2.risk_assessment"></span>
+                                </div>
+                                <div x-show="s1.risk_warning" class="text-xs text-amber-700">
+                                    <span class="text-gray-500">诊断告警：</span><span x-text="s1.risk_warning"></span>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center justify-between gap-2 mb-1">
+                                <div class="text-xs text-gray-500">决策推理链</div>
+                                <div class="flex items-center gap-2">
+                                    <span class="text-[11px] text-gray-400" x-text="rowCountText(traceRows.length, traceRowTotal)"></span>
+                                    <button class="btn btn-secondary btn-sm" x-show="traceRowTotal > 40"
+                                            @click="toggleRows('trace')"
+                                            x-text="rowExpand.trace ? '收起' : '展开全部'"></button>
+                                </div>
+                            </div>
+                            <div class="max-h-80 overflow-auto pr-1">
+                                <template x-for="(node, i) in traceRows" :key="i">
+                                    <div class="pa-node">
+                                        <div class="pa-node-title">
+                                            <span x-text="node.node_id || ('#' + (i + 1))"></span>
+                                            <span class="text-gray-400" x-show="node.bar_range" x-text="' · ' + node.bar_range"></span>
+                                        </div>
+                                        <div class="pa-node-q" x-text="node.question || ''"></div>
+                                        <div class="flex items-center gap-2 mt-1">
+                                            <span class="badge badge-info" x-text="node.answer || '-'"></span>
+                                            <span class="pa-node-r" x-text="node.reason || ''"></span>
+                                        </div>
+                                    </div>
+                                </template>
+                                <div x-show="!traceRows.length" class="text-xs text-gray-400 py-4 text-center">无决策链（可能未进入阶段二）</div>
+                            </div>
+
+                            <div class="mt-3 text-[11px] text-gray-400 leading-relaxed">
+                                以上为模型按价格行为框架给出的分析，非投资建议；系统不连接券商、不自动下单。
+                            </div>
+
+                            <!-- 上游 C10：下单决策产出后推送到飞书 / PushPlus（本系统改为按钮显式触发） -->
+                            <div class="mt-3 pt-3 border-t border-gray-100">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="text-xs text-gray-500">推送结论</span>
+                                    <template x-for="c in notifyChannels" :key="c.name">
+                                        <button class="btn btn-secondary btn-sm"
+                                                :disabled="!c.configured || notifySending || !(result && result.record_id)"
+                                                :title="c.configured ? ('推送到' + c.label) : (c.label + ' 未配置')"
+                                                @click="sendNotify(c.name)">
+                                            <span x-text="'推送到 ' + c.label"></span>
+                                        </button>
+                                    </template>
+                                    <span class="text-xs text-gray-400" x-show="notifyHint" x-text="notifyHint"></span>
+                                </div>
+                            </div>
+
+                            <!-- P2-5 方案 A：把结论追加到该股票交易计划的「## 说明」备注 -->
+                            <div class="mt-3 pt-3 border-t border-gray-100">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="text-xs text-gray-500">写入交易计划</span>
+                                    <button class="btn btn-secondary btn-sm"
+                                            :disabled="writebackSending || !(result && result.record_id)"
+                                            :title="result && result.historical ? '历史视角（as_of）记录不能写入当前计划' : '追加一行备注到该股票交易计划的「说明」段落'"
+                                            @click="writeToPlan('sim')">
+                                        <span x-text="writebackSending ? '写入中…' : '写进模拟盘计划'"></span>
+                                    </button>
+                                    <button class="btn btn-secondary btn-sm"
+                                            :disabled="writebackSending || !(result && result.record_id)"
+                                            @click="writeToPlan('live')">
+                                        <span x-text="writebackSending ? '写入中…' : '写进实盘计划'"></span>
+                                    </button>
+                                    <span class="text-xs text-gray-400">只追加备注，不改计划的条件与仓位</span>
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- 决策树 -->
+                <div x-show="activeTab === 'tree'">
+                    <div class="card-header" style="padding:0 0 8px 0;">
+                        <div class="flex items-center justify-between gap-3">
+                            <div>
+                                <div class="card-title">决策链可视化</div>
+                                <div class="card-subtitle">阶段一是闸门链（决定跑不跑阶段二），阶段二是决策链（决定怎么下单）；颜色 = 答案，灰虚线 = 被跳过的节点</div>
+                            </div>
+                            <div class="flex items-center gap-1">
+                                <button class="btn btn-sm" :class="treeView === 'graph' ? 'btn-primary' : 'btn-secondary'" @click="treeView = 'graph'; $nextTick(() => drawTree())">图</button>
+                                <button class="btn btn-sm" :class="treeView === 'list' ? 'btn-primary' : 'btn-secondary'" @click="treeView = 'list'">列表</button>
+                                <button class="btn btn-sm btn-secondary" @click="playTree()" :disabled="!result || treePlaying" x-text="treePlaying ? '播放中…' : '播放'"></button>
+                                <button class="btn btn-sm btn-secondary" @click="resetTree()" :disabled="!result">重置视图</button>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2 mt-2 text-[11px] text-gray-500" x-show="treeSummary">
+                            <span>闸门 <b x-text="treeSummary && treeSummary.gate"></b> 节点</span>
+                            <span class="text-gray-300">|</span>
+                            <span>决策 <b x-text="treeSummary && treeSummary.dec"></b> 节点</span>
+                            <span class="text-gray-300">|</span>
+                            <span>跳过 <b x-text="treeSummary && treeSummary.skipped"></b></span>
+                            <span class="text-gray-300">|</span>
+                            <span>闸门结果 <b x-text="(treeSummary && treeSummary.result) || '-'"></b></span>
+                            <span class="text-gray-300">|</span>
+                            <span class="text-gray-400">滚轮缩放 · 拖拽平移 · 双击复位 · 播放逐节点高亮</span>
+                        </div>
+                    </div>
+
+                    <div x-show="treeView === 'graph'">
+                        <template x-if="!result">
+                            <div class="text-xs text-gray-400 py-8 text-center">还没有结果</div>
+                        </template>
+                        <div class="pa-tree-wrap" x-ref="treeGraph" x-show="result"></div>
+                    </div>
+
+                    <div x-show="treeView === 'list'">
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                            <div class="text-xs text-gray-500">阶段一 · 闸门节点</div>
+                            <div class="flex items-center gap-2">
+                                <span class="text-[11px] text-gray-400" x-text="rowCountText(gateRows.length, gateRowTotal)"></span>
+                                <button class="btn btn-secondary btn-sm" x-show="gateRowTotal > 40"
+                                        @click="toggleRows('gates')"
+                                        x-text="rowExpand.gates ? '收起' : '展开全部'"></button>
+                            </div>
+                        </div>
+                        <template x-if="!result || !gateRows.length">
+                            <div class="text-xs text-gray-400 py-4 text-center">暂无闸门记录</div>
+                        </template>
+                        <div class="max-h-[420px] overflow-auto pr-1">
+                            <template x-for="(node, i) in gateRows" :key="'g' + i">
+                                <div class="pa-node">
+                                    <div class="pa-node-title">
+                                        <span x-text="node.node_id || ('节点 ' + (i + 1))"></span>
+                                        <span class="text-gray-400" x-show="node.bar_range" x-text="' · ' + node.bar_range"></span>
+                                    </div>
+                                    <div class="pa-node-q" x-text="node.question || ''"></div>
+                                    <div class="flex items-center gap-2 mt-1">
+                                        <span class="badge badge-info" x-text="node.answer || '-'"></span>
+                                        <span class="pa-node-r" x-text="node.reason || ''"></span>
+                                    </div>
+                                    <div x-show="node.skipped" class="text-[11px] text-gray-400 mt-1">（该节点被跳过）</div>
+                                </div>
+                            </template>
+                        </div>
+
+                        <div class="flex items-center justify-between gap-2 mb-2 mt-4">
+                            <div class="text-xs text-gray-500">阶段二 · 决策节点</div>
+                            <div class="flex items-center gap-2">
+                                <span class="text-[11px] text-gray-400" x-text="rowCountText(traceRows.length, traceRowTotal)"></span>
+                                <button class="btn btn-secondary btn-sm" x-show="traceRowTotal > 40"
+                                        @click="toggleRows('trace')"
+                                        x-text="rowExpand.trace ? '收起' : '展开全部'"></button>
+                            </div>
+                        </div>
+                        <template x-if="!traceRows.length">
+                            <div class="text-xs text-gray-400 py-4 text-center">没有阶段二决策链（闸门可能已短路）</div>
+                        </template>
+                        <div class="max-h-[420px] overflow-auto pr-1">
+                            <template x-for="(node, i) in traceRows" :key="'d' + i">
+                                <div class="pa-node">
+                                    <div class="pa-node-title">
+                                        <span x-text="node.node_id || ('节点 ' + (i + 1))"></span>
+                                        <span class="text-gray-400" x-show="node.section" x-text="' · ' + node.section"></span>
+                                        <span class="text-gray-400" x-show="node.bar_range" x-text="' · ' + node.bar_range"></span>
+                                    </div>
+                                    <div class="pa-node-q" x-text="node.question || ''"></div>
+                                    <div class="flex items-center gap-2 mt-1">
+                                        <span class="badge badge-info" x-text="node.answer || '-'"></span>
+                                        <span class="pa-node-r" x-text="node.reason || ''"></span>
+                                    </div>
+                                    <div x-show="node.skipped" class="text-[11px] text-gray-400 mt-1">（该节点被跳过）</div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 未来走势预期（上游 tab 5） -->
+                <div x-show="activeTab === 'future'">
+                    <div class="card-header" style="padding:0 0 8px 0;">
+                        <div class="card-title">未来走势预期</div>
+                        <div class="card-subtitle">上游在两阶段输出里附带「下一根 K 线方向」与「下一个周期位置概率」；开关默认关闭</div>
+                    </div>
+                    <template x-if="!result">
+                        <div class="text-xs text-gray-400 py-8 text-center">还没有结果</div>
+                    </template>
+                    <template x-if="result">
+                        <div>
+                            <div class="text-xs text-gray-500 mb-1">下一个周期位置</div>
+                            <template x-if="!nextCycle">
+                                <div class="text-xs text-gray-500 bg-gray-50 rounded p-3 mb-3">
+                                    本次没有未来走势数据。上游 <code>enable_next_bar_prediction</code> 默认关闭，
+                                    本系统与上游保持一致；需要时打开后再跑。
+                                </div>
+                            </template>
+                            <template x-if="nextCycle">
+                                <div class="mb-3">
+                                    <div class="flex items-center gap-2 mb-2">
+                                        <span class="badge badge-info" x-text="positionLabel(nextCycle.cycle)"></span>
+                                        <span class="text-xs text-gray-600" x-text="directionLabel(nextCycle.direction)"></span>
+                                    </div>
+                                    <template x-for="p in cycleProbList" :key="p.key">
+                                        <div class="flex items-center gap-2 mb-1">
+                                            <span class="text-[11px] text-gray-500" style="width:96px" x-text="p.label"></span>
+                                            <div style="flex:1; height:6px; background:#f1f3f5; border-radius:999px; overflow:hidden;">
+                                                <div :style="'width:' + Math.min(100, p.pct) + '%; height:100%; background:#2563eb;'"></div>
+                                            </div>
+                                            <span class="text-[11px] num text-gray-600" style="width:44px; text-align:right" x-text="p.pct + '%'"></span>
+                                        </div>
+                                    </template>
+                                    <div class="text-xs text-gray-700 leading-relaxed bg-gray-50 rounded p-2 mt-2"
+                                         x-text="nextCycle.reasoning || '（无说明）'"></div>
+                                </div>
+                            </template>
+
+                            <div class="text-xs text-gray-500 mb-1">下一根 K 线</div>
+                            <div x-show="!nextBar" class="text-xs text-gray-400">（未提供，同上：默认关闭）</div>
+                            <div x-show="nextBar" class="text-xs text-gray-700 leading-relaxed bg-gray-50 rounded p-2"
+                                 x-text="nextBarText"></div>
+                        </div>
+                    </template>
+                </div>
+
+                
+
+                <!-- 调试（上游 tab 7） -->
+                <div x-show="activeTab === 'debug'">
+                    <div class="card-header" style="padding:0 0 8px 0;">
+                        <div class="card-title">本次加载的提示词 / 经验</div>
+                        <div class="card-subtitle">阶段一固定文件 + 阶段二按「周期位置 + 方向 + 形态」路由出来的策略文件</div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <div class="text-xs text-gray-500 mb-1">阶段一文件（<span x-text="((promptFiles || {}).stage1 || []).length"></span>）</div>
+                            <template x-for="(f, i) in ((promptFiles || {}).stage1 || [])" :key="'s1' + i">
+                                <div class="text-[11px] text-gray-600 py-0.5" x-text="'· ' + f"></div>
+                            </template>
+                            <div x-show="!((promptFiles || {}).stage1 || []).length" class="text-[11px] text-gray-400">（无）</div>
+                        </div>
+                        <div>
+                            <div class="text-xs text-gray-500 mb-1">阶段二文件（<span x-text="((promptFiles || {}).stage2 || []).length"></span>）</div>
+                            <div class="max-h-80 overflow-auto">
+                                <template x-for="(f, i) in ((promptFiles || {}).stage2 || [])" :key="'s2' + i">
+                                    <div class="text-[11px] text-gray-600 py-0.5" x-text="'· ' + f"></div>
+                                </template>
+                            </div>
+                            <div x-show="!((promptFiles || {}).stage2 || []).length" class="text-[11px] text-gray-400">（无，可能闸门未通过）</div>
+                        </div>
+                    </div>
+                    <div class="mt-3 text-xs text-gray-500 mb-1">
+                        经验库条目：<span x-text="((result && result.experience_loaded) || []).length"></span>                    </div>
+                    <template x-for="(e, i) in ((result && result.experience_loaded) || [])" :key="'e' + i">
+                        <div class="text-[11px] text-gray-600 py-0.5" x-text="'· ' + e"></div>
+                    </template>
+
+                    <!-- P1-8：阶段二提示词的字符构成，回答「450KB 策略库灌进去多少」 -->
+                    <div class="card-header mt-4" style="padding:0 0 8px 0;"
+                         x-show="result && result.composition && result.composition.prompt_chars">
+                        <div class="card-title">阶段二提示词构成</div>
+                        <div class="card-subtitle">纯离线统计（0 token）：按字符数摊开，看清成本花在哪</div>
+                    </div>
+                    <div class="mt-1 text-xs" x-show="result && result.composition && result.composition.prompt_chars">
+                        <div class="app-table" style="width:100%">
+                            <div class="flex justify-between py-1 border-b border-gray-100">
+                                <span class="text-gray-500">提示词总字符</span>
+                                <span class="num" x-text="fmtInt(result && result.composition && result.composition.prompt_chars)"></span>
+                            </div>
+                            <div class="flex justify-between py-1 border-b border-gray-100">
+                                <span class="text-gray-500">系统提示（每次固定）</span>
+                                <span class="num"
+                                      x-text="fmtInt(result && result.composition && result.composition.system_chars) + '（' + ((result && result.composition && result.composition.prompt_chars) ? Math.round(100 * result.composition.system_chars / result.composition.prompt_chars) : 0) + '%）'"></span>
+                            </div>
+                            <div class="flex justify-between py-1 border-b border-gray-100">
+                                <span class="text-gray-500">
+                                    策略文件 <span x-text="(result && result.composition && result.composition.strategy_files) || 0"></span> 个
+                                </span>
+                                <span class="num"
+                                      x-text="fmtInt(result && result.composition && result.composition.strategy_chars) + '（' + ((result && result.composition && result.composition.strategy_pct) || 0) + '%）'"></span>
+                            </div>
+                            <div class="flex justify-between py-1 border-b border-gray-100">
+                                <span class="text-gray-500">K 线 / 表格</span>
+                                <span class="num"
+                                      x-text="fmtInt(result && result.composition && result.composition.table_chars) + '（' + ((result && result.composition && result.composition.table_pct) || 0) + '%）'"></span>
+                            </div>
+                            <div class="flex justify-between py-1">
+                                <span class="text-gray-500">策略库总量（参照，未全量灌入）</span>
+                                <span class="num" x-text="fmtInt(result && result.composition && result.composition.library_chars)"></span>
+                            </div>
+                        </div>
+                        <div class="text-[11px] text-gray-400 mt-1">
+                            上游默认 stage2_load_full_strategy_library=False，只按「周期位置 + 方向 + 形态」路由；
+                            这里显示的就是本次实际加载量。
+                        </div>
+                    </div>
+
+                    <div class="card-header mt-4" style="padding:0 0 8px 0;">
+                        <div class="card-title">校验过程</div>
+                        <div class="card-subtitle">重试次数来自事件流；历史记录只有打过旁车之后才有</div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                        <span class="badge" :class="validationBadgeClass" x-text="validationText"></span>
+                        <span class="text-gray-500">
+                            阶段一重试 <span class="font-medium" x-text="validationInfo.stage1_retries"></span> 次 ·
+                            阶段二重试 <span class="font-medium" x-text="validationInfo.stage2_retries"></span> 次
+                        </span>
+                        <span class="text-gray-400" x-show="validationInfo.stage2_skipped">（阶段二未调用）</span>
+                    </div>
+                    <div class="mt-2 text-[11px] text-gray-500" x-show="coherenceOnText" x-text="coherenceOnText"></div>
+
+                    <div class="mt-3 text-[11px] text-gray-400"
+                         x-text="result && result.record_id ? ('记录：' + result.record_id + '.json') : ''"></div>
+                
+                    <div class="mt-4 pt-3 border-t border-gray-100">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <button class="btn btn-secondary btn-sm" @click="rawOpen = !rawOpen; if (rawOpen) loadRaw();">
+                                <span x-text="rawOpen ? '收起原始请求 / 响应 ▴' : '展开原始请求 / 响应 ▾'"></span>
+                            </button>
+                            <span class="text-[11px] text-gray-400">阶段一、阶段二的 system + user prompt 与模型原始输出（含思考内容）</span>
+                        </div>
+                        <div class="mt-2" x-show="rawOpen" x-cloak>
+                    <template x-if="rawLoading">
+                        <div class="text-xs text-gray-400 py-6 text-center">读取中…</div>
+                    </template>
+                    <template x-if="!rawLoading && !rawRecord">
+                        <div class="text-xs text-gray-400 py-6 text-center">还没有可查看的记录（先跑一次分析，或从「记录」里打开一条）</div>
+                    </template>
+                    <div x-show="!rawLoading && rawRecord" class="max-h-[680px] overflow-auto pr-1">
+                        <template x-for="(m, i) in rawMessages" :key="i">
+                            <details class="mb-2">
+                                <summary class="text-xs text-gray-700 cursor-pointer select-none">
+                                    <span class="badge badge-info" x-text="m.role"></span>
+                                    <span class="ml-1" x-text="m.title"></span>
+                                    <span class="text-gray-400" x-text="'（' + fmtInt(m.text.length) + ' 字符）'"></span>
+                                </summary>
+                                <pre class="pa-pre mt-1" style="max-height:320px" x-text="m.text"></pre>
+                            </details>
+                        </template>
+                        <template x-for="(r, i) in rawResponses" :key="'r' + i">
+                            <details class="mb-2">
+                                <summary class="text-xs text-gray-700 cursor-pointer select-none">
+                                    <span class="badge badge-warning">响应</span>
+                                    <span class="ml-1" x-text="r.title"></span>
+                                    <span class="text-gray-400" x-text="'（' + fmtInt(r.text.length) + ' 字符）'"></span>
+                                </summary>
+                                <pre class="pa-pre mt-1" style="max-height:320px" x-text="r.text"></pre>
+                            </details>
+                        </template>
+                        <div class="text-xs text-gray-500 mt-2">
+                            <div x-show="rawRecord && rawRecord.usage_total"
+                                 x-text="'用量：输入 ' + fmtInt(((rawRecord || {}).usage_total || {}).prompt_tokens) + ' / 缓存 ' + fmtInt(((rawRecord || {}).usage_total || {}).cached_prompt_tokens) + ' / 输出 ' + fmtInt(((rawRecord || {}).usage_total || {}).completion_tokens)">
+                            </div>
+                            <div x-show="rawRecord && rawRecord.exception" class="text-red-600 mt-1"
+                                 x-text="'异常：' + (((rawRecord || {}).exception || {}).stage || '') + ' ' + (((rawRecord || {}).exception || {}).category || '') + ' ' + (((rawRecord || {}).exception || {}).message || '')">
+                            </div>
+                        </div>
+                    </div>
+                
+                        </div>
+                    </div>
+</div>
+
+                <!-- 记录 -->
+                <div x-show="activeTab === 'chat'">
+                    <div class="card-header" style="padding:0 0 8px 0;">
+                        <div class="card-title">分析后自由追问</div>
+                        <div class="card-subtitle">
+                            <template x-if="chatInfo && chatInfo.record_id">
+                                <span>
+                                    基于 <span class="font-medium" x-text="chatInfo.symbol"></span>
+                                    <span x-text="chatInfo.timeframe"></span> 那次分析（
+                                    <span x-text="positionLabel(chatInfo.cycle_position)"></span> /
+                                    <span x-text="directionLabel(chatInfo.direction)"></span> /
+                                    <span x-text="chatInfo.order_type || '--'"></span>）
+                                </span>
+                            </template>
+                            <template x-if="!(chatInfo && chatInfo.record_id)">
+                                <span>先跑一次分析，或在「记录」里点一条，才能在这里追问</span>
+                            </template>
+                        </div>
+                    </div>
+
+                    <div class="max-h-[420px] overflow-auto py-2" id="pa-chat-log">
+                        <template x-if="!chatMessages.length">
+                            <div class="text-xs text-gray-400 py-8 text-center">
+                                追问不会重跑两阶段分析，只带着「上次结论 + 最新 K 线」回答你的问题
+                            </div>
+                        </template>
+                        <template x-for="(m, i) in chatMessages" :key="i">
+                            <div class="mb-3" :class="m.role === 'user' ? 'text-right' : 'text-left'">
+                                <div class="inline-block max-w-[86%] text-left px-3 py-2 rounded-lg text-xs leading-relaxed"
+                                     :class="m.role === 'user' ? 'bg-slate-100 text-gray-800' : 'bg-white border border-gray-200 text-gray-700'">
+                                    <div class="whitespace-pre-wrap" x-text="m.content"></div>
+                                    <template x-if="m.reasoning">
+                                        <details class="mt-1">
+                                            <summary class="text-[10px] text-gray-400 cursor-pointer">思考过程</summary>
+                                            <div class="pa-pre mt-1" x-text="m.reasoning"></div>
+                                        </details>
+                                    </template>
+                                    <template x-if="m.usage && m.usage.total_tokens">
+                                        <div class="text-[10px] text-gray-400 mt-1"
+                                             x-text="'tokens ' + fmtInt(m.usage.prompt_tokens) + ' / ' + fmtInt(m.usage.completion_tokens) + (m.usage.cached_prompt_tokens ? '（缓存 ' + fmtInt(m.usage.cached_prompt_tokens) + '）' : '')"></div>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+                        <template x-if="chatSending">
+                            <div class="mb-3 text-left">
+                                <div class="inline-block max-w-[86%] px-3 py-2 rounded-lg bg-white border border-gray-200 text-xs text-gray-700">
+                                    <div class="whitespace-pre-wrap" x-text="chatContent || '正在思考…'"></div>
+                                    <template x-if="chatReasoning && !chatContent">
+                                        <details class="mt-1">
+                                            <summary class="text-[10px] text-gray-400 cursor-pointer">思考过程</summary>
+                                            <div class="pa-pre mt-1" x-text="chatReasoning"></div>
+                                        </details>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+
+                    <template x-if="chatErr">
+                        <div class="pa-warn-box mb-2">
+                            <div class="pa-warn-line" x-text="chatErr"></div>
+                        </div>
+                    </template>
+
+                    <div class="flex gap-2 items-end mt-2">
+                        <textarea class="flex-1 border border-gray-200 rounded px-2 py-1.5 text-xs"
+                                  rows="2"
+                                  placeholder="例如：这个止损位是怎么定的？如果明天低开怎么办？"
+                                  x-model="chatInput"
+                                  :disabled="!(chatInfo && chatInfo.record_id) || chatSending"
+                                  @keydown.enter.prevent="if (!$event.shiftKey) sendChat()"></textarea>
+                        <button class="btn btn-primary btn-sm"
+                                :disabled="!(chatInfo && chatInfo.record_id) || chatSending || !chatInput.trim()"
+                                @click="sendChat()">发送</button>
+                        <button class="btn btn-secondary btn-sm" x-show="chatSending" @click="stopChat()">停止</button>
+                    </div>
+                    <div class="text-[10px] text-gray-400 mt-1">
+                        发送前会刷新并冻结一次 K 线，模型看到的表与你图上的最后一根一致；每轮都会追加进该记录的
+                        <code>.followups.jsonl</code>。
+                    </div>
+                </div>
+
+                <div x-show="activeTab === 'cost'">
+                    <div class="card-header" style="padding:0 0 8px 0;">
+                        <div class="flex items-center justify-between gap-3">
+                            <div>
+                                <div class="card-title">成本账本</div>
+                                <div class="card-subtitle">
+                                    只统计 token，不折算金额（不同模型单价不同）；默认不含「历史视角」记录——回放与 A/B 对照的用量单独算
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <select class="text-xs" x-model.number="costDays" @change="onCostFilterChange()">
+                                    <option :value="7">近 7 天</option>
+                                    <option :value="30">近 30 天</option>
+                                    <option :value="90">近 90 天</option>
+                                    <option :value="0">全部</option>
+                                </select>
+                                <label class="text-xs text-gray-600 flex items-center gap-1">
+                                    <input type="checkbox" x-model="costIncludeHistorical" @change="onCostFilterChange()">
+                                    含历史视角
+                                </label>
+                                <button class="btn btn-sm btn-secondary" @click="loadCost()" :disabled="costLoading">
+                                    <span x-text="costLoading ? '统计中…' : '刷新'"></span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <template x-if="!cost">
+                        <div class="text-xs text-gray-400 py-10 text-center">正在统计…</div>
+                    </template>
+
+                    <div x-show="cost">
+                        <!-- 四格总览 -->
+                        <div class="grid-4" style="gap:10px;">
+                            <template x-for="card in [
+                                {key:'today_total', label:'今日'},
+                                {key:'last_7', label:'近 7 天'},
+                                {key:'last_30', label:'近 30 天'},
+                                {key:'total', label:'当前窗口'}
+                            ]" :key="card.key">
+                                <div class="border border-gray-200 rounded-lg p-3">
+                                    <div class="text-[11px] text-gray-500" x-text="card.label"></div>
+                                    <div class="text-lg font-semibold text-gray-800 mt-1"
+                                         x-text="cost ? fmtToken(cost[card.key].total) : '0'"></div>
+                                    <div class="text-[11px] text-gray-500 mt-1">
+                                        <span x-text="cost ? cost[card.key].records : 0"></span> 次分析 ·
+                                        信号 <span x-text="cost ? cost[card.key].signals : 0"></span>
+                                    </div>
+                                    <div class="text-[11px] text-gray-400 mt-0.5">
+                                        缓存 <span x-text="cost ? fmtPct(cost[card.key].cache_hit) : '0%'"></span> ·
+                                        闸门短路 <span x-text="cost ? cost[card.key].gate_skipped : 0"></span>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+
+                        <!-- 口径说明 -->
+                        <div class="flex flex-wrap items-center gap-4 mt-3 text-[11.5px] text-gray-600">
+                            <span>缓存命中 <b x-text="cost ? fmtPct(cost.total.cache_hit) : '0%'"></b></span>
+                            <span>新鲜输入 <b x-text="cost ? fmtToken(cost.total.fresh) : '0'"></b></span>
+                            <span>输出 <b x-text="cost ? fmtToken(cost.total.output) : '0'"></b></span>
+                            <span>单次均耗 <b x-text="cost ? fmtToken(cost.total.avg_input) : '0'"></b> 输入</span>
+                            <span>每笔信号 <b x-text="cost ? fmtToken(cost.total.per_signal) : '0'"></b> token</span>
+                            <span class="text-gray-400" x-text="cost ? ('扫描 ' + cost.counts.scanned + ' 条记录，纳入 ' + cost.counts.scoped + ' 条，排除历史视角 ' + cost.counts.excluded_historical + ' 条') : ''"></span>
+                        </div>
+
+                        <!-- 按天柱状 -->
+                        <div class="mt-3 border border-gray-200 rounded-lg p-2">
+                            <div class="text-[11.5px] text-gray-500 mb-1">按天用量（堆叠：输入·缓存命中 / 输入·新鲜 / 输出）</div>
+                            <div x-ref="costChart" style="height:240px;"></div>
+                        </div>
+
+                        <!-- 两个分组表 -->
+                        <div class="grid-2 mt-3" style="gap:10px;">
+                            <div class="border border-gray-200 rounded-lg p-2">
+                                <div class="text-[11.5px] text-gray-500 mb-1">按模型</div>
+                                <table class="app-table text-xs">
+                                    <thead><tr><th>模型</th><th class="num">次数</th><th class="num">输入</th><th class="num">缓存</th><th class="num">输出</th></tr></thead>
+                                    <tbody>
+                                        <template x-for="row in (cost ? cost.by_model : [])" :key="'m' + row.name">
+                                            <tr>
+                                                <td x-text="row.name"></td>
+                                                <td class="num" x-text="row.records"></td>
+                                                <td class="num" x-text="fmtToken(row.input)"></td>
+                                                <td class="num" x-text="fmtPct(row.cache_hit)"></td>
+                                                <td class="num" x-text="fmtToken(row.output)"></td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="border border-gray-200 rounded-lg p-2">
+                                <div class="text-[11.5px] text-gray-500 mb-1">按周期</div>
+                                <table class="app-table text-xs">
+                                    <thead><tr><th>周期</th><th class="num">次数</th><th class="num">输入</th><th class="num">单次均耗</th><th class="num">信号</th></tr></thead>
+                                    <tbody>
+                                        <template x-for="row in (cost ? cost.by_timeframe : [])" :key="'t' + row.name">
+                                            <tr>
+                                                <td x-text="row.name"></td>
+                                                <td class="num" x-text="row.records"></td>
+                                                <td class="num" x-text="fmtToken(row.input)"></td>
+                                                <td class="num" x-text="fmtToken(row.avg_input)"></td>
+                                                <td class="num" x-text="row.signals"></td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                                <div class="text-[11px] text-gray-400 mt-2">
+                                    全量 vs 增量：<span x-text="(cost ? cost.by_trigger : []).map(r => r.name + ' ' + r.records + ' 次').join(' · ')"></span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 最近 10 次 -->
+                        <div class="border border-gray-200 rounded-lg p-2 mt-3">
+                            <div class="text-[11.5px] text-gray-500 mb-1">最近 10 次</div>
+                            <table class="app-table text-xs">
+                                <thead><tr><th>时间</th><th>标的</th><th>周期</th><th>模型</th><th class="num">输入</th><th class="num">缓存</th><th class="num">输出</th><th>结果</th></tr></thead>
+                                <tbody>
+                                    <template x-for="row in (cost ? cost.recent : [])" :key="row.record_id">
+                                        <tr>
+                                            <td x-text="(row.day || '') + ' ' + (row.hour || '') + ':xx'"></td>
+                                            <td x-text="row.symbol"></td>
+                                            <td x-text="row.timeframe"></td>
+                                            <td x-text="row.model"></td>
+                                            <td class="num" x-text="fmtToken(row.input)"></td>
+                                            <td class="num" x-text="row.input ? fmtPct(row.cached / row.input) : '-'"></td>
+                                            <td class="num" x-text="fmtToken(row.output)"></td>
+                                            <td>
+                                                <span class="badge" :class="row.stage2_skipped ? 'badge-warning' : 'badge-info'"
+                                                      x-text="row.stage2_skipped ? '闸门短路' : (row.incremental ? '增量' : '全量')"></span>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="text-[11px] text-gray-400 mt-2" x-text="cost ? cost.note : ''"></div>
+                    </div>
+                </div>
+
+                <div x-show="activeTab === 'scan'">
+                    <div class="card-header" style="padding:0 0 8px 0;">
+                        <div class="card-title">批量扫描</div>
+                        <div class="card-subtitle">
+                            股票池 → 逐票两阶段分析 → 按信号排序；闸门命中的票只花阶段一，取不到数据直接跳过
+                        </div>
+                    </div>
+
+                    <div class="grid-2" style="gap:10px;align-items:end;">
+                        <label class="text-xs text-gray-500">
+                            股票池
+                            <select class="mt-1 w-full" x-model="scanForm.pool">
+                                <template x-for="p in scanPools" :key="p.value">
+                                    <option :value="p.value" x-text="p.label"></option>
+                                </template>
+                            </select>
+                        </label>
+                        <label class="text-xs text-gray-500" x-show="scanForm.pool !== 'manual'">
+                            取前 N 只
+                            <input type="number" class="mt-1 w-full" min="1" max="120" x-model.number="scanForm.limit">
+                        </label>
+                        <label class="text-xs text-gray-500">
+                            周期
+                            <select class="mt-1 w-full" x-model="scanForm.timeframe">
+                                <option value="1d">日线</option>
+                                <option value="1h">60 分钟</option>
+                                <option value="15m">15 分钟</option>
+                            </select>
+                        </label>
+                        <label class="text-xs text-gray-500">
+                            K 线根数
+                            <input type="number" class="mt-1 w-full" :min="barsRange.min" :max="barsRange.max"
+                                   x-model.number="scanForm.bars"
+                                   title="批量扫描与单票分析共用同一条取数链路，上限 500 根">
+                        </label>
+                        <label class="text-xs text-gray-500">
+                            并发
+                            <select class="mt-1 w-full" x-model.number="scanForm.workers">
+                                <option :value="1">1（稳）</option>
+                                <option :value="2">2（快，注意网关限流）</option>
+                            </select>
+                        </label>
+                    </div>
+
+                    <label class="text-xs text-gray-500 block mt-2" x-show="scanForm.pool === 'manual'">
+                        代码（逗号或空格分隔，最多 <span x-text="scanMax"></span> 只）
+                        <textarea class="mt-1 w-full" rows="3" placeholder="600519.SH, 000001.SZ, 300750.SZ"
+                                  x-model="scanForm.symbols"></textarea>
+                    </label>
+
+                    <div class="flex items-center gap-2 mt-3">
+                        <button class="btn btn-primary btn-sm" @click="startScan()" :disabled="scanRunning"
+                                :title="profile === '616' ? '6.16 扫描按单票 worker 串行执行' : ''">
+                            <span x-text="scanRunning ? '扫描中…' : '开始扫描'"></span>
+                        </button>
+                        <button class="btn btn-secondary btn-sm" x-show="scanRunning" @click="stopScan()">停止</button>
+                        <button class="btn btn-secondary btn-sm" @click="loadLastScan()" :disabled="scanRunning">载入上次结果</button>
+                        <button class="btn btn-secondary btn-sm" x-show="scanResumeId && !scanRunning"
+                                @click="startScan(true)" title="只重跑上一次扫描里 status 不是 ok 的票">
+                            续跑未完成的票
+                        </button>
+                        <span class="text-xs text-gray-400" x-show="scanProgress.total"
+                              x-text="`${scanProgress.done}/${scanProgress.total} · ${scanProgress.elapsed}s`"></span>
+                    </div>
+                    <p class="text-xs text-amber-600 mt-2" x-show="profile !== '624'">
+                        6.16 扫描按单票 worker 串行执行（并发固定 1），速度较慢但不会阻塞主进程；每票完成后落 6.16 记录。
+                    </p>
+
+                    <div class="mt-2" x-show="scanRunning || scanProgress.total" style="height:6px;background:#eef1f5;border-radius:99px;overflow:hidden;">
+                        <div style="height:100%;background:#4f46e5;transition:width .3s;"
+                             :style="`width:${scanPct}%`"></div>
+                    </div>
+
+                    <div class="text-xs text-red-500 mt-2" x-show="scanErr" x-text="scanErr"></div>
+
+                    <div class="mt-4 pt-3" style="border-top:1px dashed #e5e7eb;">
+                        <div class="flex items-center justify-between">
+                            <div class="text-xs font-medium text-gray-600">收盘后自动扫描</div>
+                            <div class="text-xs text-gray-400"
+                                 x-text="scanAuto.enabled ? `每交易日 ${scanAuto.time} 自动跑一遍` : '未启用'"></div>
+                        </div>
+                        <div class="grid-2" style="gap:10px;align-items:end;margin-top:8px;">
+                            <label class="text-xs text-gray-500 flex items-center gap-2">
+                                <input type="checkbox" x-model="scanAuto.enabled" @change="saveScanAuto()">
+                                启用（由 scheduler.py 触发）
+                            </label>
+                            <label class="text-xs text-gray-500">
+                                时间
+                                <input type="time" class="mt-1 w-full" x-model="scanAuto.time" @change="saveScanAuto()">
+                            </label>
+                        </div>
+                        <div class="text-xs text-gray-400 mt-1">
+                            复用上面的股票池 / 根数 / 周期 / 并发 / 交易倾向，写入 agent_config/pa_scan.json；scheduler 下次启动时按新时间注册。
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap gap-2 mt-3" x-show="scanStats.total">
+                        <span class="badge badge-success" x-text="`有信号 ${scanStats.trades}`"></span>
+                        <span class="badge badge-info" x-text="`不下单 ${scanStats.waits}`"></span>
+                        <span class="badge badge-warning" x-text="`闸门 ${scanStats.gated}`"></span>
+                        <span class="badge" x-text="`跳过 ${scanStats.skipped}`"></span>
+                        <span class="badge" x-text="`失败 ${scanStats.errors}`"></span>
+                        <span class="badge" x-text="`输入 ${fmtInt(scanStats.input_tokens)} / 缓存 ${fmtInt(scanStats.cached_tokens)}`"></span>
+                        <span class="badge badge-success" x-show="scanStats.saved_input"
+                              x-text="`闸门省下约 ${fmtInt(scanStats.saved_input)} 输入 / ${fmtInt(scanStats.saved_output)} 输出（估算）`"></span>
+                    </div>
+
+                    <div class="max-h-[520px] overflow-auto mt-3">
+                        <table class="app-table pa-scan-table" x-show="scanRows.length">
+                            <thead><tr>
+                                <th>代码</th><th>周期位置</th><th>方向</th><th>闸门</th><th>下单</th>
+                                <th class="text-right">入场</th><th class="text-right">止损</th><th class="text-right">TP1</th>
+                                <th class="text-right">信心</th><th class="text-right">耗时</th><th>状态</th>
+                            </tr></thead>
+                            <tbody>
+                                <template x-for="r in scanRows" :key="r.symbol">
+                                    <tr class="cursor-pointer hover:bg-gray-50"
+                                        :style="r.status !== 'ok' ? 'opacity:.55' : ''"
+                                        :title="r.record_id ? '看这一票这次的完整记录（结论 + 当时那帧 K 线）' : '先把这一票的图取出来，再决定要不要跑分析'"
+                                        @click="openScanRow(r)">
+                                        <td>
+                                            <span style="font-weight:600" x-text="r.symbol"></span>
+                                            <span class="text-[10px] ml-2" :class="r.record_id ? 'text-sky-700' : 'text-gray-400'"
+                                                  x-text="r.record_id ? '回看' : '取图'"></span>
+                                        </td>
+                                        <td x-text="positionLabel(r.cycle_position) || '--'"></td>
+                                        <td x-text="directionLabel(r.direction) || '--'"></td>
+                                        <td><span class="badge" :class="gateClass(r.gate_result)" x-text="r.gate_result || '--'"></span></td>
+                                        <td class="text-xs" x-text="r.order_type || (r.policy_gate ? '闸门拦截' : '--')"></td>
+                                        <td class="text-right num" x-text="fmtPrice(r.entry_price)"></td>
+                                        <td class="text-right num" x-text="fmtPrice(r.stop_loss_price)"></td>
+                                        <td class="text-right num" x-text="fmtPrice(r.take_profit_price)"></td>
+                                        <td class="text-right num" x-text="r.trade_confidence === null || r.trade_confidence === undefined ? '--' : r.trade_confidence"></td>
+                                        <td class="text-right num" x-text="r.elapsed ? r.elapsed + 's' : '--'"></td>
+                                        <td class="text-xs">
+                                            <span x-text="r.status === 'ok' ? (r.terminal || '已分析') : r.status"></span>
+                                            <span class="text-red-500" x-show="r.error" x-text="' · ' + (r.error || '').slice(0, 40)"></span>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="text-[10px] text-gray-400 mt-2">
+                        扫描结果写到 <code>outputs/pa_scan/&lt;时间戳&gt;.json</code>；
+                        点整行即可打开（有记录的票直接回看那一刻的结论与 K 线快照，没记录的票只把图取出来）。
+                        看完按左上「← 返回」或重新点「批量」即可回到这张表。
+                    </div>
+                </div>
+
+                <!-- 页面设置（P1/IA-B）：从 tab 挪成右侧抽屉，不占结论区的位置 -->
+                <div x-show="settingsOpen" x-cloak class="fixed inset-0 z-50" @keydown.escape.window="settingsOpen = false">
+                    <div class="absolute inset-0 bg-black/30" @click="settingsOpen = false"></div>
+                    <aside class="absolute left-0 top-0 h-full w-full max-w-[760px] overflow-y-auto bg-white shadow-2xl p-4">
+                        <div class="flex items-start justify-between gap-3 mb-3">
+                            <div>
+                                <div class="text-sm font-semibold text-gray-800">页面设置</div>
+                                <div class="text-xs text-gray-400 mt-1">
+                                    只影响价格行为页面的交互与展示，不写入上游分析设置；提示词为只读。
+                                </div>
+                            </div>
+                            <button class="btn btn-secondary btn-sm shrink-0" @click="settingsOpen = false">关闭</button>
+                        </div>
+                    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                        <div class="card">
+                            <div class="card-header" style="padding:0 0 8px 0;">
+                                <div class="card-title">通用</div>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <label class="text-xs text-gray-500">
+                                    实时刷新间隔（毫秒）
+                                    <input class="input w-full mt-1" type="number" min="1000" max="10000" step="500"
+                                           x-model.number="uiCfg.live_refresh_ms">
+                                </label>
+                                <label class="text-xs text-gray-500">
+                                    演示连播间隔（毫秒）
+                                    <input class="input w-full mt-1" type="number" min="300" max="5000" step="100"
+                                           x-model.number="uiCfg.demo_auto_delay_ms">
+                                </label>
+                                <label class="text-xs text-gray-500">
+                                    决策树播放间隔（毫秒）
+                                    <input class="input w-full mt-1" type="number" min="300" max="3000" step="50"
+                                           x-model.number="uiCfg.tree_play_ms">
+                                </label>
+                                <label class="text-xs text-gray-500">
+                                    上下文黄色告警阈值（%）
+                                    <input class="input w-full mt-1" type="number" min="50" max="95" step="5"
+                                           x-model.number="uiCfg.context_warning_pct">
+                                </label>
+                                <label class="text-xs text-gray-500">
+                                    默认 K 线根数
+                                    <input class="input w-full mt-1" type="number" :min="barsRange.min" :max="barsRange.max" step="10"
+                                           x-model.number="uiCfg.default_bars"
+                                           title="只影响页面初值；与后端一致的可用区间是 20~500 根">
+                                </label>
+                            </div>
+                            <div class="mt-3">
+                                <button class="btn btn-primary" :disabled="settingsSaving" @click="saveUiConfig()">
+                                    <span x-show="!settingsSaving">保存设置</span>
+                                    <span x-show="settingsSaving">保存中…</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="card">
+                            <div class="card-header" style="padding:0 0 8px 0;">
+                                <div class="card-title">当前模型（只读）</div>
+                            </div>
+                            <div class="space-y-2 text-sm">
+                                <div class="flex justify-between gap-3"><span class="text-gray-500">模型</span><span class="font-mono" x-text="providerModel"></span></div>
+                                <div class="flex justify-between gap-3"><span class="text-gray-500">接口</span><span class="font-mono break-all text-right" x-text="providerBaseUrl"></span></div>
+                                <div class="flex justify-between gap-3"><span class="text-gray-500">推理强度</span><span x-text="providerEffort"></span></div>
+                                <div class="flex justify-between gap-3"><span class="text-gray-500">上下文窗口</span><span x-text="providerContext"></span></div>
+                                <div class="flex justify-between gap-3"><span class="text-gray-500">配置别名</span><span x-text="cfg.provider && cfg.provider.alias || '默认'"></span></div>
+                            </div>
+                            <div class="text-xs text-gray-400 mt-3">
+                                模型配置由宿主提供；API Key 只在服务端读取，页面不显示。
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card mt-4">
+                        <div class="card-header" style="padding:0 0 8px 0;">
+                            <div class="flex items-center justify-between gap-3">
+                                <div class="card-title">提示词（只读）</div>
+                                <span class="text-xs text-gray-400" x-text="'版本 ' + profile + ' · ' + promptLibrary.length + ' 个文件'"></span>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 xl:grid-cols-4 gap-3">
+                            <div class="xl:col-span-1 max-h-96 overflow-auto border border-gray-100 rounded p-2">
+                                <template x-for="(item, idx) in promptLibrary" :key="idx">
+                                    <div class="block w-full text-left text-xs px-2 py-1 rounded hover:bg-gray-50 cursor-pointer"
+                                            :class="{ 'bg-gray-100 font-medium': item.name === promptName }"
+                                            @click="openPrompt(item.name)">
+                                        <span class="break-all" x-text="item.name"></span>
+                                        <span class="text-gray-400" x-text="' · ' + item.size + ' B'"></span>
+                                    </div>
+                                </template>
+                                <div x-show="!promptLibrary.length" class="text-xs text-gray-400 p-2">没有可读的提示词文件</div>
+                            </div>
+                            <div class="xl:col-span-3">
+                                <div class="text-xs text-gray-400 mb-2" x-text="promptName || '选择左侧文件查看'"></div>
+                                <pre class="text-xs whitespace-pre-wrap break-words bg-gray-50 rounded p-3 max-h-96 overflow-auto"
+                                     x-text="promptLoading ? '读取中…' : (promptContent || '（空文件）')"></pre>
+                            </div>
+                        </div>
+                    </div>
+                    </aside>
+                </div>
+
+                <div x-show="activeTab === 'compare'" x-data="paCompare()" x-init="init()">
+                    <div class="card-header" style="padding:0 0 8px 0;">
+                        <div class="card-title">双版本并排对比</div>
+                        <div class="card-subtitle">
+                            同一帧 K 线，6.16 / 6.24 各起一个 worker 子进程；单版本模式只起一个。
+                        </div>
+                    </div>
+
+                    <div class="grid grid-4 gap-2 mb-2">
+                        <div>
+                            <label class="text-xs text-gray-500">标的</label>
+                            <input type="text" class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                                   x-model="symbol" placeholder="600519.SH">
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-500">周期</label>
+                            <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm" x-model="timeframe">
+                                <option value="1d">日线 1d</option>
+                                <option value="1h">60 分钟 1h</option>
+                                <option value="15m">15 分钟 15m</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-500">K 线根数</label>
+                            <input type="number" min="20" max="5000" class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                                   x-model.number="bars">
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-500">交易倾向</label>
+                            <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm" x-model="stance">
+                                <option value="conservative">保守</option>
+                                <option value="balanced">均衡</option>
+                                <option value="aggressive">激进</option>
+                                <option value="extreme_aggressive">极度激进</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 mb-2">
+                        <label class="text-xs text-gray-500">历史视角</label>
+                        <input type="date" class="px-2 py-1 border border-gray-300 rounded text-xs" x-model="asOf">
+                        <button class="btn btn-sm" x-show="asOf" @click="asOf = ''">清除</button>
+                        <span class="badge badge-warning" x-show="asOf" x-text="'as_of ' + asOf"></span>
+                        <span class="text-[11px] text-gray-400">留空 = 最新；填日期后两版共用同一份历史 K 线</span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 mb-2">
+                        <label class="text-xs text-gray-500">对比口径</label>
+                        <select class="px-2 py-1 border border-gray-300 rounded text-xs" x-model="alignment">
+                            <option value="system">系统对齐（宿主设置）</option>
+                            <option value="native">原生默认（各版本上游默认）</option>
+                            <option value="custom">自定义（当前等同系统对齐）</option>
+                        </select>
+                        <span class="text-[11px] text-gray-400"
+                              x-text="alignment === 'native' ? '6.16：经验 3 / effort max；6.24：经验 0 / effort high' : '两版统一使用宿主经验开关与模型 effort'"></span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 mb-2">
+                        <button class="btn btn-sm" :class="mode === 'compare' ? 'btn-primary' : 'btn-secondary'"
+                                @click="mode = 'compare'; ensurePanes()">双版本并排</button>
+                        <button class="btn btn-sm" :class="mode === 'single' ? 'btn-primary' : 'btn-secondary'"
+                                @click="mode = 'single'; ensurePanes()">只开一个版本</button>
+                        <span class="text-xs text-gray-400 ml-1" x-show="mode === 'single'">单版本不启第二个 worker</span>
+
+                        <span class="flex items-center gap-1" x-show="mode === 'compare'">
+                            <select class="px-2 py-1 border border-gray-300 rounded text-xs" x-model="profileA" @change="ensurePanes()">
+                                <template x-for="p in profiles" :key="'a' + p.id">
+                                    <option :value="p.id" :disabled="p.available === false" x-text="p.label"></option>
+                                </template>
+                            </select>
+                            <span class="text-gray-400 text-xs">对</span>
+                            <select class="px-2 py-1 border border-gray-300 rounded text-xs" x-model="profileB" @change="ensurePanes()">
+                                <template x-for="p in profiles" :key="'b' + p.id">
+                                    <option :value="p.id" :disabled="p.available === false" x-text="p.label"></option>
+                                </template>
+                            </select>
+                        </span>
+
+                        <button class="btn btn-primary btn-sm ml-auto" @click="run()" :disabled="!canRun">
+                            <span x-text="loading ? '取帧中…' : (running ? '分析中…' : '取帧并对比')"></span>
+                        </button>
+                        <button class="btn btn-danger btn-sm" x-show="running" @click="stop()">停止</button>
+                    </div>
+
+                    <div class="text-xs text-red-500 mb-2" x-show="err" x-text="err"></div>
+                    <div class="flex items-center gap-2 mb-2" x-show="compareId">
+                        <span class="text-[11px] text-gray-400" x-text="'compare_id: ' + compareId"></span>
+                        <span class="badge" x-text="'口径 ' + alignment"></span>
+                        <a class="text-[11px] text-blue-600 hover:underline" :href="reportUrl" target="_blank">下载差异报告</a>
+                    </div>
+                    <div class="text-[11px] text-gray-400 mb-2" x-show="frame">
+                        双图共享缩放与十字光标：在任一张图上滚轮缩放/拖拽，另一张同步；悬停显示同一根 K 线的十字线。
+                    </div>
+
+                    <details class="mt-2" style="border:1px solid #e5e7eb;border-radius:8px;padding:10px;">
+                        <summary class="cursor-pointer text-sm font-semibold">批量对比（串行，最多 4 个组合）</summary>
+                        <div class="grid grid-2 gap-2 mt-2">
+                            <div>
+                                <label class="text-xs text-gray-500">标的（逗号/换行，最多 3 个）</label>
+                                <textarea rows="3" class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-xs"
+                                          x-model="batchSymbols" placeholder="600519.SH&#10;000001.SZ"></textarea>
+                            </div>
+                            <div>
+                                <label class="text-xs text-gray-500">历史日期（可选，最多 2 个；留空=最新）</label>
+                                <textarea rows="3" class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-xs"
+                                          x-model="batchDates" placeholder="2026-11-05"></textarea>
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2 mt-2">
+                            <span class="text-xs text-gray-500"
+                                  x-text="`组合 ${batchItems.length} × 版本 ${activeProfiles.length} = ${batchCalls} 次模型调用`"></span>
+                            <span class="badge badge-warning" x-show="batchTooLarge">超过上限</span>
+                            <button class="btn btn-sm" :class="batchRunning ? 'btn-secondary' : 'btn-primary'"
+                                    @click="startBatch()" :disabled="batchRunning || !batchItems.length">
+                                <span x-text="batchRunning ? '批量运行中…' : '开始批量（串行）'"></span>
+                            </button>
+                            <button class="btn btn-danger btn-sm" x-show="batchRunning" @click="stopBatch()">停止后续</button>
+                            <span class="text-xs text-gray-400" x-text="`累计 tokens ${fmtInt(batchTotalUsage)}`"></span>
+                        </div>
+                        <div class="text-[11px] text-red-500 mt-1" x-show="batchTooLarge">
+                            最多 3 个标的 × 2 个日期，合计 4 个组合；超过请先拆批。
+                        </div>
+                        <div class="max-h-[300px] overflow-auto mt-2" x-show="batchRows.length">
+                            <table class="app-table">
+                                <thead><tr>
+                                    <th>#</th><th>标的</th><th>历史视角</th><th>状态</th>
+                                    <th>差异</th><th class="text-right">tokens</th><th>报告</th><th>错误</th>
+                                </tr></thead>
+                                <tbody>
+                                    <template x-for="row in batchRows" :key="row.index">
+                                        <tr>
+                                            <td x-text="row.index"></td>
+                                            <td x-text="row.symbol"></td>
+                                            <td x-text="row.asOf || '最新'"></td>
+                                            <td>
+                                                <span class="badge"
+                                                      :class="row.status === '完成' ? 'badge-success' : (row.status === '失败' ? 'badge-danger' : (row.status === '部分完成' ? 'badge-warning' : 'badge'))"
+                                                      x-text="row.status"></span>
+                                            </td>
+                                            <td x-text="row.metrics && row.metrics.summary ? (row.metrics.summary.different + '/' + row.metrics.summary.total) : '—'"></td>
+                                            <td class="text-right num" x-text="row.usage ? fmtInt(row.usage) : '—'"></td>
+                                            <td>
+                                                <a class="text-[11px] text-blue-600 hover:underline"
+                                                   x-show="row.compareId" :href="reportUrlFor(row.compareId)"
+                                                   target="_blank">报告</a>
+                                            </td>
+                                            <td class="text-[11px] text-red-500" x-text="row.error || ''"></td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="text-[10px] text-gray-400 mt-2">
+                            不新增后端执行器：逐项调用现有对比 API；一项完成后再启动下一项，单项失败即停，不自动重试。
+                        </div>
+                    </details>
+
+                    <div class="grid gap-2"
+                         :style="mode === 'compare' ? 'grid-template-columns:1fr 1fr;' : 'grid-template-columns:1fr;'">
+                        <template x-for="pid in activeProfiles" :key="pid">
+                            <div class="card" style="padding:10px;margin:0;">
+                                <div class="flex items-center gap-2 mb-1">
+                                    <span class="font-semibold text-sm" x-text="profileLabel(pid)"></span>
+                                    <span class="badge" x-text="'prompt ' + (profileCaps(pid).native_prompt_set || '?')"></span>
+                                    <span class="badge" x-show="!profileCaps(pid).extra_gate">无 extra_gate</span>
+                                    <span class="text-[11px] text-gray-400 ml-auto" x-text="pane(pid).status"></span>
+                                </div>
+                                <div :id="'pa-cmp-chart-' + key(pid)" style="height:300px;"></div>
+                                <div class="text-xs text-red-500 mt-1" x-show="pane(pid).error" x-text="pane(pid).error"></div>
+
+                                <div class="grid grid-2 gap-1 mt-2 text-xs" x-show="pane(pid).view">
+                                    <div>周期位置：<b x-text="pane(pid).view && pane(pid).view.stage1 ? (pane(pid).view.stage1.cycle_position || '—') : '—'"></b></div>
+                                    <div>方向：<b x-text="pane(pid).view && pane(pid).view.stage1 ? (pane(pid).view.stage1.direction || '—') : '—'"></b></div>
+                                    <div>订单：<b x-text="pane(pid).view && pane(pid).view.stage2 ? (pane(pid).view.stage2.order_type || '—') : '—'"></b></div>
+                                    <div>信心：<b x-text="pane(pid).view && pane(pid).view.stage2 ? fmtNum(pane(pid).view.stage2.trade_confidence) : '—'"></b></div>
+                                    <div>入场：<b x-text="pane(pid).view && pane(pid).view.stage2 ? fmtNum(pane(pid).view.stage2.entry_price) : '—'"></b></div>
+                                    <div>终态：<b x-text="pane(pid).view && pane(pid).view.stage2 ? (pane(pid).view.stage2.terminal_outcome || '—') : '—'"></b></div>
+                                </div>
+
+                                <div class="mt-2" x-show="pane(pid).text">
+                                    <div class="text-[11px] text-gray-400 mb-1">思考流（截断显示）</div>
+                                    <pre class="pa-pre" style="max-height:110px;overflow:auto;font-size:11px;"
+                                         x-text="pane(pid).text"></pre>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+
+                    <template x-if="metrics && metrics.summary">
+                    <div class="mt-3">
+                        <div class="card-title" style="font-size:13px;">
+                            对比指标
+                            <span class="text-[11px] text-gray-400 font-normal" x-text="asOf ? '（历史视角 ' + asOf + '）' : '（最新帧）'"></span>
+                        </div>
+                        <div class="grid grid-4 gap-2 mt-1">
+                            <div class="card" style="padding:8px;margin:0;">
+                                <div class="text-[11px] text-gray-400">字段差异 / 参与比较</div>
+                                <div class="text-lg font-semibold" x-text="(metrics.summary.different || 0) + ' / ' + (metrics.summary.total || 0)"></div>
+                            </div>
+                            <div class="card" style="padding:8px;margin:0;">
+                                <div class="text-[11px] text-gray-400">相同 / 缺失</div>
+                                <div class="text-lg font-semibold" x-text="(metrics.summary.same || 0) + ' / ' + (metrics.summary.missing || 0)"></div>
+                            </div>
+                            <div class="card" style="padding:8px;margin:0;">
+                                <div class="text-[11px] text-gray-400">决策是否变化</div>
+                                <div class="text-lg font-semibold" x-text="metrics.summary.decision_changed ? '是' : '否'"></div>
+                            </div>
+                            <div class="card" style="padding:8px;margin:0;">
+                                <div class="text-[11px] text-gray-400">信心差 / RR 差</div>
+                                <div class="text-lg font-semibold" x-text="fmtNum(metrics.summary.confidence_delta) + ' / ' + fmtNum(metrics.summary.rr_delta)"></div>
+                            </div>
+                        </div>
+                        <div class="text-[11px] text-gray-500 mt-1">
+                            方向变化：<b x-text="metrics.summary.direction_changed ? '是' : '否'"></b>
+                            · 闸门变化：<b x-text="metrics.summary.gate_changed ? '是' : '否'"></b>
+                            · 终态变化：<b x-text="metrics.summary.terminal_changed ? '是' : '否'"></b>
+                            · 决策口径：<b x-text="fmtVal(paneMetric(metrics.summary.profiles[0]) && paneMetric(metrics.summary.profiles[0]).order_type)"></b>
+                            <span x-show="metrics.summary.profiles.length > 1">
+                                →
+                                <b x-text="fmtVal(paneMetric(metrics.summary.profiles[1]) && paneMetric(metrics.summary.profiles[1]).order_type)"></b>
+                            </span>
+                        </div>
+                    </div>
+                    </template>
+
+                    <div class="mt-3" x-show="diff.length">
+                        <div class="card-title" style="font-size:13px;">字段差异摘要（仅不同/缺失）
+                            <span class="text-[11px] text-gray-400 font-normal" x-text="'（' + diff.length + ' 个字段）'"></span>
+                        </div>
+                        <table class="app-table mt-1">
+                            <thead>
+                                <tr>
+                                    <th>字段</th>
+                                    <th x-text="diff.length ? diff[0].left_profile : '左'"></th>
+                                    <th x-text="diff.length ? diff[0].right_profile : '右'"></th>
+                                    <th>类型</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="d in diff" :key="d.field">
+                                    <tr>
+                                        <td x-text="d.field"></td>
+                                        <td x-text="fmtVal(d.left)"></td>
+                                        <td x-text="fmtVal(d.right)"></td>
+                                        <td>
+                                            <span class="badge"
+                                                  :class="d.kind === 'different' ? 'badge-warning' : (d.kind === 'missing' ? 'badge-danger' : 'badge')"
+                                                  x-text="d.kind"></span>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div x-show="activeTab === 'records'">
+                    <div class="card-header" style="padding:0 0 8px 0; display:block;">
+                        <div class="card-title">历史分析记录</div>
+                        <div class="card-subtitle">每次分析都会落盘（含取消 / 失败）；点行可回看结论。标「无快照」的是没存当时那帧 K 线，回看按交易日重算</div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 mb-3">
+                        <div>
+                            <label class="text-xs text-gray-500">标的</label>
+                            <input type="text" placeholder="600519" class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                                   x-model="recordFilters.symbol" @keydown.enter="applyRecordFilters()">
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-500">周期</label>
+                            <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm" x-model="recordFilters.timeframe">
+                                <option value="">全部</option>
+                                <template x-for="f in recordFacet('timeframe')" :key="f.value">
+                                    <option :value="f.value" x-text="f.value + '（' + f.count + '）'"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-500">周期位置</label>
+                            <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm" x-model="recordFilters.cycle_position">
+                                <option value="">全部</option>
+                                <template x-for="f in recordFacet('cycle_position')" :key="f.value">
+                                    <option :value="f.value" x-text="f.label + '（' + f.count + '）'"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-500">方向</label>
+                            <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm" x-model="recordFilters.direction">
+                                <option value="">全部</option>
+                                <template x-for="f in recordFacet('direction')" :key="f.value">
+                                    <option :value="f.value" x-text="f.label + '（' + f.count + '）'"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-500">下单类型</label>
+                            <select class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm" x-model="recordFilters.order_type">
+                                <option value="">全部</option>
+                                <template x-for="f in recordFacet('order_type')" :key="f.value">
+                                    <option :value="f.value" x-text="f.label + '（' + f.count + '）'"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-500">起始日期</label>
+                            <input type="date" class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm" x-model="recordFilters.date_from">
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-500">结束日期</label>
+                            <input type="date" class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm" x-model="recordFilters.date_to">
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-500">关键字</label>
+                            <input type="text" placeholder="代码 / 记录名" class="w-full mt-1 px-2 py-1.5 border border-gray-300 rounded text-sm"
+                                   x-model="recordFilters.keyword" @keydown.enter="applyRecordFilters()">
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 mb-2">
+                        <button class="btn btn-primary btn-sm" @click="applyRecordFilters()">查询</button>
+                        <button class="btn btn-secondary btn-sm" @click="resetRecordFilters()">重置</button>
+                        <label class="text-xs text-gray-600 flex items-center gap-1 ml-1"
+                               title="排除回放/对照脚本按历史交易日重建的帧跑出来的记录">
+                            <input type="checkbox" x-model="recordFilters.include_historical"
+                                   @change="applyRecordFilters()">
+                            含历史视角
+                        </label>
+                        <span class="text-xs text-gray-500 ml-auto" x-text="recordRangeText"></span>
+                        <span class="text-xs text-gray-400" x-text="recordSnapshotText"></span>
+                        <button class="btn btn-secondary btn-sm" @click="prevRecordPage()" :disabled="recordPage === 0">上一页</button>
+                        <span class="text-xs text-gray-500" x-text="(recordPage + 1) + ' / ' + recordPageCount"></span>
+                        <button class="btn btn-secondary btn-sm" @click="nextRecordPage()" :disabled="(recordPage + 1) * recordPageSize >= recordTotal">下一页</button>
+                    </div>
+
+                    <template x-if="recordsLoading">
+                        <div class="text-xs text-gray-400 py-6 text-center">读取中…</div>
+                    </template>
+                    <template x-if="!recordsLoading && !records.length">
+                        <div class="text-xs text-gray-400 py-6 text-center">没有符合条件的记录</div>
+                    </template>
+                    <div class="max-h-[600px] overflow-auto">
+                        <table class="app-table" x-show="records.length">
+                            <thead><tr>
+                                <th>时间</th><th>标的</th><th>周期</th><th>交易倾向</th><th>周期位置</th><th>方向</th><th>闸门</th><th>下单</th><th class="text-right">信心</th><th class="text-right">操作</th>
+                            </tr></thead>
+                            <tbody>
+                                <template x-for="r in records" :key="r.record_id">
+                                    <tr style="cursor:pointer" @click="openRecord(r.record_id)">
+                                        <td class="num text-xs" x-text="(r.timestamp || '').replace('T', ' ').slice(0, 19)"></td>
+                                        <td>
+                                            <span x-text="r.symbol"></span>
+                                            <span x-show="r.historical" class="badge badge-warning ml-1"
+                                                  title="按历史某交易日重建的帧，结论属于当时，不作为增量基线">历史视角</span>
+                                            <span x-show="r.resumable && !r.historical" class="badge badge-warning ml-1"
+                                                  title="阶段一诊断已保存、阶段二失败或取消：可以只重跑阶段二">可续跑</span>
+                                            <span x-show="r.has_snapshot === false" class="badge badge-warning ml-1"
+                                                  title="这条记录没存 K 线快照：回看时按交易日用当前数据源重算，复权口径可能与当日不同">无快照</span>
+                                        </td>
+                                        <td x-text="r.timeframe"></td>
+                                        <td class="text-xs" x-text="stanceLabel(r.stance)"></td>
+                                        <td x-text="positionLabel(r.cycle_position)"></td>
+                                        <td x-text="directionLabel(r.direction)"></td>
+                                        <td>
+                                            <span class="badge" :class="gateClass(r.gate_result)" x-text="r.gate_result || '--'"></span>
+                                        </td>
+                                        <td class="text-xs" x-text="r.order_type || '--'"></td>
+                                        <td class="text-right num" x-text="r.trade_confidence === null || r.trade_confidence === undefined ? '--' : r.trade_confidence"></td>
+                                        <td class="text-right">
+                                            <button x-show="r.resumable" class="btn btn-primary btn-sm mr-1"
+                                                    @click.stop="resumeRecord(r.record_id)"
+                                                    title="阶段一诊断已保存，只重跑阶段二（省掉阶段一那约 1/3 输入）">续跑</button>
+                                            <button class="btn btn-secondary btn-sm" @click.stop="startDemo(r.record_id)" title="回放这条记录">回放</button>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="/static/js/pa_analysis/chart.js?v={{ app_ver }}"></script>
+<script src="/static/js/pa_analysis/app.js?v={{ app_ver }}"></script>
+<script src="/static/js/pa_analysis/compare.js?v={{ app_ver }}"></script>
+{% endblock %}

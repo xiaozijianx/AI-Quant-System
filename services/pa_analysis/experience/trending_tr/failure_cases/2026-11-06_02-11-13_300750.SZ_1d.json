@@ -1,0 +1,23 @@
+{
+  "symbol": "300750.SZ",
+  "tf": "1d",
+  "date": "2026-11-05",
+  "cycle_position": "trending_tr",
+  "direction": "bullish",
+  "detected_patterns": [
+    "wedge",
+    "breakout_failure",
+    "ail"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做多",
+  "entry": 389.4,
+  "stop": 382.6,
+  "tp1": 399.39,
+  "confidence": 50,
+  "outcome": "stopped",
+  "r": -1.0,
+  "days": 1,
+  "lesson": "止损距 1.7%，1 根内被打掉",
+  "record_id": "2026-11-06_02-11-13_300750.SZ_1d"
+}

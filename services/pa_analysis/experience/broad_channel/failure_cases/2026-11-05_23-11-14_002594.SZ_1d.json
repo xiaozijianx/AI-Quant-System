@@ -1,0 +1,23 @@
+{
+  "symbol": "002594.SZ",
+  "tf": "1d",
+  "date": "2026-11-05",
+  "cycle_position": "broad_channel",
+  "direction": "bearish",
+  "detected_patterns": [
+    "breakout_failure",
+    "reversal_attempt",
+    "h2"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做空",
+  "entry": 84.1,
+  "stop": 84.76,
+  "tp1": 83.11,
+  "confidence": 48,
+  "outcome": "stopped",
+  "r": -1.0,
+  "days": 1,
+  "lesson": "止损距 0.8%，1 根内被打掉",
+  "record_id": "2026-11-05_23-11-14_002594.SZ_1d"
+}

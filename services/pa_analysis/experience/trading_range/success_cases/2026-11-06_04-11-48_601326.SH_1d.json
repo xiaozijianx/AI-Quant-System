@@ -1,0 +1,23 @@
+{
+  "symbol": "601326.SH",
+  "tf": "1d",
+  "date": "2026-11-05",
+  "cycle_position": "trading_range",
+  "direction": "bullish",
+  "detected_patterns": [
+    "overlap",
+    "breakout_failure",
+    "double_top_bottom"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做多",
+  "entry": 3.38,
+  "stop": 3.33,
+  "tp1": 3.46,
+  "confidence": 46,
+  "outcome": "open",
+  "r": 0.36,
+  "days": 5,
+  "lesson": "到期未结，浮动 0.36R",
+  "record_id": "2026-11-06_04-11-48_601326.SH_1d"
+}

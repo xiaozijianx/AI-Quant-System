@@ -7,6 +7,19 @@
 window.App = (function () {
   'use strict';
 
+  /**
+   * 价格行为页有两个分析版本。页面把当前版本放在 window.__PA_PROFILE__，
+   * 这里统一给 PA 的 REST 请求补 profile，避免每个调用点各写一遍。
+   */
+  function withProfile(url) {
+    const profile = window.__PA_PROFILE__;
+    if (!profile || typeof url !== 'string' || !url.startsWith('/api/pa-analysis/')) {
+      return url;
+    }
+    if (/[?&]profile=/.test(url)) return url;
+    return url + (url.includes('?') ? '&' : '?') + 'profile=' + encodeURIComponent(profile);
+  }
+
   /** REST 请求 (GET) */
   async function request(url, opts = {}) {
     opts.headers = Object.assign(
@@ -16,12 +29,31 @@ window.App = (function () {
     if (opts.body && typeof opts.body !== 'string') {
       opts.body = JSON.stringify(opts.body);
     }
-    const r = await fetch(url, opts);
+    const r = await fetch(withProfile(url), opts);
     const ct = r.headers.get('content-type') || '';
     if (ct.includes('application/json')) {
-      return await r.json();
+      const data = await r.json();
+      // 审核项 M5：原来 500 的 JSON 也被当成正常数据返回，调用方看到的是「没有数据」
+      // 而不是「后端挂了」。这里把带 detail 的错误包成异常，调用方的 catch 能显示原因。
+      if (!r.ok && data && data.detail !== undefined) {
+        const msg = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+        const err = new Error(msg);
+        err.status = r.status;
+        err.kind = (data && data.kind) || '';
+        // 页面里大量 '取行情失败：' + e 的拼串，Error 默认会带 "Error: " 前缀
+        err.toString = () => msg;
+        throw err;
+      }
+      return data;
     }
-    return await r.text();
+    const text = await r.text();
+    if (!r.ok) {
+      const err = new Error('HTTP ' + r.status + (text ? ': ' + text.slice(0, 160) : ''));
+      err.status = r.status;
+      err.toString = () => err.message;
+      throw err;
+    }
+    return text;
   }
 
   const get = (url) => request(url, { method: 'GET' });
@@ -35,7 +67,7 @@ window.App = (function () {
       headers: { 'Content-Type': 'application/json' },
       body: typeof body === 'string' ? body : JSON.stringify(body),
     };
-    const r = await fetch(url, opts);
+    const r = await fetch(withProfile(url), opts);
     const ct = r.headers.get('content-type') || '';
     if (ct.includes('application/json')) {
       const data = await r.json();
@@ -146,7 +178,7 @@ window.App = (function () {
   }
 
   // ====== 页面状态持久化封装 (后端 /api/page-settings/{namespace}) ======
-  // 统一 factor/quantgp 页的裸 fetch 写法 与 morning/sector 等页的 App.get 写法。
+  // 统一 factor 页的裸 fetch 写法 与 morning/sector 等页的 App.get 写法。
   // 用法:
   //   const st = App.state('my_page');
   //   const saved = await st.load();          // 返回后端存储对象 (空时返回 {})

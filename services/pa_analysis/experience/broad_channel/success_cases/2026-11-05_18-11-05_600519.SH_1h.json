@@ -1,0 +1,23 @@
+{
+  "symbol": "600519.SH",
+  "tf": "1h",
+  "date": "2026-11-05",
+  "cycle_position": "broad_channel",
+  "direction": "neutral",
+  "detected_patterns": [
+    "always_in",
+    "ail",
+    "breakout_test"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做多",
+  "entry": 1436.0,
+  "stop": 1425.33,
+  "tp1": 1452.0,
+  "confidence": 52,
+  "outcome": "target",
+  "r": 1.5,
+  "days": 1,
+  "lesson": "顺势入场后在 1 根内到 TP1",
+  "record_id": "2026-11-05_18-11-05_600519.SH_1h"
+}

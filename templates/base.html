@@ -5,8 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}AI 量化交易系统{% endblock %}</title>
 
-    <!-- Tailwind CSS (CDN, 无构建) -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tailwind CSS (运行时 JIT，无构建)：本地优先，CDN 兜底。
+         原来是 cdn.tailwindcss.com（未锁版本），国内网络下这个 render-blocking 脚本常要 2s+，
+         首屏 DOMContentLoaded 会被它拖住。 -->
+    <script src="/static/vendor/tailwind-3.4.16.min.js?v={{ app_ver }}"
+            onerror="this.onerror=null;this.src='https://cdn.tailwindcss.com/3.4.16';"></script>
     <!-- 必须先于 Alpine: defer 脚本按顺序执行, main.js 定义 window.App, 页面里 x-init 会调 App.get -->
     <link rel="stylesheet" href="/static/css/main.css?v={{ app_ver }}">
     <!-- AI 对话消息渲染样式 (复用 .msg-row / .chat-input-row 等) -->
@@ -15,8 +18,9 @@
     <script defer src="/static/js/main.js?v={{ app_ver }}"></script>
     <!-- AI 助手侧栏逻辑 (复用 AI_CHAT 对象) -->
     <script defer src="/static/js/ai-chat.js?v={{ app_ver }}"></script>
-    <!-- Alpine.js (轻量交互, 14kb) -->
-    <script defer src="https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js"></script>
+    <!-- Alpine.js (轻量交互, 14kb)：本地优先，CDN 兜底（unpkg 在部分网络下要 4s+） -->
+    <script defer src="/static/vendor/alpinejs-3.13.5.min.js?v={{ app_ver }}"
+            onerror="this.onerror=null;this.src='https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js';"></script>
     <!-- Plotly.js (图表) -->
     {% block plotly %}{% endblock %}
     <!-- ECharts 5 (个股行情 K 线) -->
@@ -55,6 +59,14 @@
                 <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 18a5 5 0 0 0-10 0"/><line x1="12" y1="2" x2="12" y2="9"/><line x1="4.22" y1="10.22" x2="5.64" y2="11.64"/><line x1="1" y1="18" x2="3" y2="18"/><line x1="21" y1="18" x2="23" y2="18"/><line x1="18.36" y1="11.64" x2="19.78" y2="10.22"/><line x1="23" y1="22" x2="1" y2="22"/><polyline points="8 6 12 2 16 6"/></svg>
                 <span class="rail-text">晨会分析</span>
             </a>
+            <a href="/pa-analysis" class="rail-item {% if active=='pa-analysis' %}active{% endif %}" title="价格行为分析">
+                <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l5-6 4 4 3-4 6 7"/><line x1="3" y1="21" x2="21" y2="21"/><rect x="4" y="4" width="3" height="6"/><rect x="10" y="2" width="3" height="8"/><rect x="16" y="6" width="3" height="4"/></svg>
+                <span class="rail-text">价格行为分析</span>
+            </a>
+            <a href="/rotation-hub" class="rail-item {% if active=='rotation-hub' %}active{% endif %}" title="轮动中心">
+                <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v6"/><path d="M12 15v6"/><path d="M3 12h6"/><path d="M15 12h6"/><circle cx="12" cy="12" r="2"/></svg>
+                <span class="rail-text">轮动中心</span>
+            </a>
             <a href="/sector-rotation" class="rail-item {% if active=='sector-rotation' %}active{% endif %}" title="板块轮动">
                 <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
                 <span class="rail-text">板块轮动</span>
@@ -66,6 +78,14 @@
             <a href="/dragon-review" class="rail-item {% if active=='dragon-review' %}active{% endif %}" title="龙头复盘">
                 <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
                 <span class="rail-text">龙头复盘</span>
+            </a>
+            <a href="/limit-ladder/concept" class="rail-item {% if active=='limit-ladder-concept' %}active{% endif %}" title="概念天梯">
+                <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="20" x2="20" y2="20"/><rect x="4" y="15" width="4" height="5"/><rect x="10" y="10" width="4" height="10"/><rect x="16" y="5" width="4" height="15"/></svg>
+                <span class="rail-text">概念天梯</span>
+            </a>
+            <a href="/limit-ladder/sector" class="rail-item {% if active=='limit-ladder-sector' %}active{% endif %}" title="板块天梯">
+                <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="20" x2="20" y2="20"/><rect x="4" y="15" width="8" height="5"/><rect x="12" y="9" width="8" height="11"/></svg>
+                <span class="rail-text">板块天梯</span>
             </a>
             <a href="/stock-quote" class="rail-item {% if active=='stock-quote' %}active{% endif %}" title="个股行情">
                 <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="6" y2="12"/><line x1="6" y1="6" x2="6" y2="18"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="18" y1="8" x2="18" y2="16"/><line x1="18" y1="12" x2="21" y2="12"/></svg>

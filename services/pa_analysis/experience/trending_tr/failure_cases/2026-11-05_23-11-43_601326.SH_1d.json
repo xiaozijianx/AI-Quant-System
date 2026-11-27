@@ -1,0 +1,23 @@
+{
+  "symbol": "601326.SH",
+  "tf": "1d",
+  "date": "2026-11-05",
+  "cycle_position": "trending_tr",
+  "direction": "bullish",
+  "detected_patterns": [
+    "breakout_failure",
+    "trapped_traders",
+    "failed_signal"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做多",
+  "entry": 3.54,
+  "stop": 3.5,
+  "tp1": 3.6,
+  "confidence": 46,
+  "outcome": "stopped",
+  "r": -1.0,
+  "days": 1,
+  "lesson": "止损距 1.1%，1 根内被打掉",
+  "record_id": "2026-11-05_23-11-43_601326.SH_1d"
+}

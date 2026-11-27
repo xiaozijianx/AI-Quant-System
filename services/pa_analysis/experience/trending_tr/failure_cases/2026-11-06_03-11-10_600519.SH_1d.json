@@ -1,0 +1,23 @@
+{
+  "symbol": "600519.SH",
+  "tf": "1d",
+  "date": "2026-11-05",
+  "cycle_position": "trending_tr",
+  "direction": "neutral",
+  "detected_patterns": [
+    "double_top_bottom",
+    "breakout_failure",
+    "reversal_attempt"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做空",
+  "entry": 1308.9,
+  "stop": 1314.9,
+  "tp1": 1300.01,
+  "confidence": 45,
+  "outcome": "stopped",
+  "r": -1.0,
+  "days": 1,
+  "lesson": "止损距 0.5%，1 根内被打掉",
+  "record_id": "2026-11-06_03-11-10_600519.SH_1d"
+}

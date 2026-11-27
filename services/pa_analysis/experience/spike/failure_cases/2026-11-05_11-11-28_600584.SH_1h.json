@@ -1,0 +1,23 @@
+{
+  "symbol": "600584.SH",
+  "tf": "1h",
+  "date": "2026-11-05",
+  "cycle_position": "spike",
+  "direction": "neutral",
+  "detected_patterns": [
+    "spike_ending",
+    "climax_warning",
+    "always_in"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做多",
+  "entry": 53.3,
+  "stop": 52.03,
+  "tp1": 55.2,
+  "confidence": 48,
+  "outcome": "stopped",
+  "r": -1.0,
+  "days": 1,
+  "lesson": "止损距 2.4%，1 根内被打掉",
+  "record_id": "2026-11-05_11-11-28_600584.SH_1h"
+}

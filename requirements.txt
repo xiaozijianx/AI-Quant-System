@@ -14,6 +14,7 @@ deepagents>=0.0.10
 
 # 行情
 xtquant
+akshare>=1.12.0       # 分钟线兜底行情 + 交易日历(tool_trade_date_hist_sina)
 pandas>=2.0.0
 numpy>=1.24.0
 

@@ -1,0 +1,23 @@
+{
+  "symbol": "300750.SZ",
+  "tf": "1d",
+  "date": "2026-11-05",
+  "cycle_position": "spike",
+  "direction": "bearish",
+  "detected_patterns": [
+    "spike_ending",
+    "climax_triggered",
+    "ais"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做空",
+  "entry": 249.1,
+  "stop": 269.0,
+  "tp1": 227.08,
+  "confidence": 40,
+  "outcome": "stopped",
+  "r": -1.0,
+  "days": 1,
+  "lesson": "止损距 8.0%，1 根内被打掉",
+  "record_id": "2026-11-06_00-11-11_300750.SZ_1d"
+}

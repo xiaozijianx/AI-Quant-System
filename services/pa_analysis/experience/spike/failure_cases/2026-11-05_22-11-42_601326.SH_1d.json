@@ -1,0 +1,23 @@
+{
+  "symbol": "601326.SH",
+  "tf": "1d",
+  "date": "2026-11-05",
+  "cycle_position": "spike",
+  "direction": "bullish",
+  "detected_patterns": [
+    "spike_ending",
+    "climax_warning",
+    "breakout_failure"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做多",
+  "entry": 3.56,
+  "stop": 3.46,
+  "tp1": 3.71,
+  "confidence": 54,
+  "outcome": "stopped",
+  "r": -1.0,
+  "days": 1,
+  "lesson": "止损距 2.9%，1 根内被打掉",
+  "record_id": "2026-11-05_22-11-42_601326.SH_1d"
+}

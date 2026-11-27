@@ -1,0 +1,23 @@
+{
+  "symbol": "601326.SH",
+  "tf": "1d",
+  "date": "2026-11-05",
+  "cycle_position": "trending_tr",
+  "direction": "neutral",
+  "detected_patterns": [
+    "reversal_attempt",
+    "breakout_failure",
+    "magnet"
+  ],
+  "order_type": "限价单",
+  "order_direction": "做空",
+  "entry": 3.38,
+  "stop": 3.43,
+  "tp1": 3.32,
+  "confidence": 45,
+  "outcome": "stopped",
+  "r": -1.0,
+  "days": 1,
+  "lesson": "止损距 1.5%，1 根内被打掉",
+  "record_id": "2026-11-06_02-11-26_601326.SH_1d"
+}

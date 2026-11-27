@@ -28,3 +28,9 @@ outputs/live/live_state.json
 outputs/live/live_state_real.json
 outputs/live/live_approvals.json
 outputs/live/real_pnl_history.json
+
+# ---- 价格行为分析的运行时数据（不入库） ----
+# 分析记录单条 0.7~2.5MB（含 stage1/stage2 的完整 prompt 与模型输出），
+# records 目录实测已 150MB；回看的 K 线旁车快照同样在 records/frames 下。
+services/pa_analysis/records/
+services/pa_analysis/records_616/
