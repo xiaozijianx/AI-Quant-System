@@ -129,13 +129,13 @@ SIGNALS = [
       "audit": "同段 27,256 行: log_loss 1.6245 对先验 1.8125(-10.4%), ECE 0.0239, flip AUC 0.7018; top1 0.3907 与猜不变 0.3940 持平",
       "note": "3 日视野条件熵更高, 只作趋势参考, 不作主口径"}),
     ("q2_hmm_prior_n1", "Q2", "prior", "stage_distribution", 1, "probability", "validated", False,
-     "rotation_state_card_daily", "p_next1_hmm", {"state_version": "hmm11"}, "state_card",
+     "rotation_state_card_daily", "p_next1_hmm_prior", {"state_version": "hmm11"}, "state_card",
      {"role": "佐证(hmm 转移概率)", "data_mode": "hmm11",
       "audit": "同一 holdout: log_loss 1.1764, ECE 0.0056, flip AUC 0.6286",
       "plain": "HMM 自己的档位转移矩阵, 不含个股特征, 是模型的对照分母",
       "note": "按 档位×停留天数桶 条件化, 同桶同档的概念分布完全相同(每日仅 8~9 个不同值)"}),
     ("q2_hmm_prior_n3", "Q2", "prior", "stage_distribution", 3, "probability", "validated", False,
-     "rotation_state_card_daily", "p_next3_hmm", {"state_version": "hmm11"}, "state_card",
+     "rotation_state_card_daily", "p_next3_hmm_prior", {"state_version": "hmm11"}, "state_card",
      {"role": "佐证(hmm 3 日转移)", "data_mode": "hmm11",
       "audit": "同段: log_loss 1.8125, ECE 0.0109, flip AUC 0.6582",
       "note": "由 1 日转移矩阵三步连乘得到, 误差随时长放大"}),
@@ -669,25 +669,29 @@ def main() -> None:
                     f"UPDATE {REGISTRY_TABLE} SET source_filter = %s, evidence = %s "
                     "WHERE signal_key = 'q7_event_opportunity'",
                     (_json.dumps({"axis": "opportunity",
-                                  "sources": ["B0", "T1T2", "E5"]}, ensure_ascii=False),
+                                  "sources": ["structural"]}, ensure_ascii=False),
                      _json.dumps({
-                         "gate": ["B0", "T1T2", "E5"],
-                         "note": "11 档: 事件机会 = 门控事件 3 日内衰减加权(1.0/0.7/0.4)"
-                                 "并与点火取大, 在命中集内取分位; E2 只放权重不进闸门"
-                                 "(窗口内 −2.5pp), E1 已剔除(单窗 AUC 0.495)",
-                         "audit": "门控组未来 3 日 burst 0.43~0.45 vs 基线 0.159; "
-                                  "未来 10 日超额 ≈0(+0.46pp/-0.30pp), 属热度前置不预测收益",
+                         "method": "structural_opportunity",
+                         "formula": "0.45*(1-ppos250) + 0.35*up_behavior - 0.20*overheat",
+                         "note": "11 档: 机会 = 结构机会(位置空间 + 上行迹象 - 过热),"
+                                 " 所有概念每天都有值, 不再要求事件触发; 事件/点火只作解释",
+                         "audit": "近 4 个月 10 日相对超额 top 五分位 +1.18% vs bottom"
+                                  " -1.59%; 全历史 +0.53% vs +0.41%(方向一致但弱);"
+                                  " 属结构筛选, 非收益预测",
+                         "replaced": "2026-11-27 前的门控版(事件 B0/E5/E2/T1T2)只覆盖"
+                                     " 7/324 行, 且事件对未来 10 日超额无增量",
                          "state_version": "hmm11",
                      }, ensure_ascii=False)))
                 cur.execute(
                     f"UPDATE {REGISTRY_TABLE} SET evidence = %s "
                     "WHERE signal_key IN ('q8_rule_decision_v2', 'q8_rule_decision')",
                     (_json.dumps({
-                        "gate": ["B0", "T1T2", "E5"],
-                        "note": "Q8 11 档版: 强势机会/机会观察/风险优先/强度观察/事件观察/无事件",
-                        "audit": "2026-10-08~11-26 11,688 行(基线 burst 0.159): "
-                                 "风险优先 0.606 / 强势机会 0.443 / 机会观察 0.224 / "
-                                 "强度观察 0.119 / 事件观察 0.094 / 无事件 0.079",
+                        "method": "opportunity_tercile_x_risk_tercile",
+                        "note": "Q8 11 档版: 强势机会/机会/中性观察/谨慎/高风险"
+                                "(机会三分位 x 风险三分位, 不追均匀)",
+                        "audit": "2026-08~11 未来 10 日相对超额: 高机会/低风险 +1.51%,"
+                                 " 高/中 +0.84%, 中/低 +0.86%, 高/高 +0.49%, 中/中 +0.31%,"
+                                 " 低/低 +0.48%, 中/高 -0.49%, 低/中 -1.10%, 低/高 -3.08%",
                         "state_version": "hmm11",
                     }, ensure_ascii=False),))
                 # 注意: q6_event_quality 有两条来源——row_evidence 的规则型

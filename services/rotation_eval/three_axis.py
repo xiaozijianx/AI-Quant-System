@@ -22,6 +22,7 @@ from services.rotation.rotation_core import execute_query, get_connection
 from services.rotation.table_router import rotation_table, state_table
 from services.rotation_state.state_roles import opp_gate_sources as gate_sources
 from services.rotation_state.state_roles import opp_watch_sources as watch_sources
+from services.rotation_state.versions import MAIN as STATE_VERSION
 from services.rotation_state.versions import is_hmm
 
 from .eval_scope import event_version
@@ -51,6 +52,24 @@ HMM_OPP_CARRY_DAYS = 3
 # 门控源里"强"的一档: 未来 3 日 burst 0.43~0.45 (基线 0.159), 两切分同号;
 # E2 单测为负(窗口内 -2.5pp), 只放在权重里给分, 不单独算"强势机会"。
 HMM_STRONG_SOURCES = ("B0", "T1T2")
+
+# 11 档机会轴(2026-11-27 二次定稿): 事件门控版在 11 档下只有 7/324 行有值,
+# 且事件在 "未来 10 日相对超额" 上没有增量(E1 +0.46pp / E4 +0.27 / B2 -0.10);
+# 用历史超额拟合档位又会随窗口翻转(climax 全历史 +0.64% vs 近 4 月 -4.65%),
+# 所以机会轴改为**结构机会**, 不预测收益:
+#   机会 = 位置空间(1-ppos250) x 0.45 + 上行迹象(低位启动/中位涨停/主升) x 0.35
+#          - 过热(高位滞涨/横盘/冲高/高潮) x 0.20
+# 验收(2026-11-27): 近 4 个月 top 五分位 10 日超额 +1.18% vs bottom -1.59%;
+# 全历史 +0.53% vs +0.41%(方向一致但很弱)。页面须标注"结构性指标, 非收益预测"。
+HMM_OPP_W_POS = 0.45
+HMM_OPP_W_UP = 0.35
+HMM_OPP_W_HOT = 0.20
+HMM_UP_STAGES = ("low_start", "mid_limit", "advance")
+HMM_HOT_STAGES = ("high_stall", "high_flat", "high_spike", "climax")
+# Q8 分档阈值: 机会分位与风险分位各按三分位切(实测九宫格 10 日超额单调:
+# 高机会/低风险 +1.51% -> 低机会/高风险 -3.08%)。
+HMM_TAG_HI = 2.0 / 3.0
+HMM_TAG_LO = 1.0 / 3.0
 # Risk 轴 2026-11-15 起与 Q4a 主口径 q4a_risk_v2 同源:
 # 换手 0.65 + 拥挤 0.35 的当日截面分位, 5 日 -8% 回撤 AUC 0.610 (旧 M8 0.579)。
 RISK_STATUS = "validated"
@@ -121,63 +140,36 @@ def _load_opportunity(date: str) -> pd.DataFrame:
 
 
 def _load_opportunity_hmm(date: str) -> pd.DataFrame:
-    """11 档机会轴: evt_v7 事件(B0/E5/E2/B1b/B3) 的稳健 burst 增量 + 点火延续.
+    """11 档结构机会轴: 位置空间 + 上行迹象 - 过热 (不是收益预测).
 
-    做法是查表而非训练: 每个事件给一个历史增量权重, 事件后 3 日内按
-    距离衰减(1.0/0.7/0.4)携带, 同日同概念取最强的那个; 再与 T1T2(点火)
-    取较大者。分位 opportunity_pct 是当日截面 rank, 供 Q8 门控分档。
+    口径见模块顶部常量注释。所有概念每天都有值(不再要求事件触发),
+    opportunity_pct 是当日截面 rank, 供 Q8 分档。
     """
     cols = ["concept_code", "opportunity_score", "opportunity_pct", "opportunity_source"]
-    dates = _trading_dates(date, HMM_OPP_CARRY_DAYS)
-    if not dates:
-        return pd.DataFrame(columns=cols)
-    decay = {d: (1.0 if d == dates[-1] else (0.7 if d == dates[-2] else 0.4)) for d in dates}
     rows = execute_query(
         """
-        SELECT trade_date, concept_code, event_type
-        FROM rotation_event_label
-        WHERE event_version = %s AND trade_date = ANY(%s::date[]) AND event_type = ANY(%s)
-        """, (event_version(), dates, list(HMM_OPP_WEIGHTS)))
-    ev = pd.DataFrame.from_records(rows)
-    parts = []
-    if not ev.empty:
-        ev["trade_date"] = ev["trade_date"].astype(str).str[:10]
-        ev["concept_code"] = ev["concept_code"].astype(str)
-        ev["w"] = ev["event_type"].map(HMM_OPP_WEIGHTS).astype(float) * ev["trade_date"].map(decay)
-        best = ev.sort_values("w", ascending=False).drop_duplicates("concept_code")
-        parts.append(pd.DataFrame({
-            "concept_code": best["concept_code"],
-            "opp_raw": best["w"],
-            "opp_src": best["event_type"],
-        }))
-    ign = execute_query(
-        """
-        SELECT entity_key AS concept_code, score, rank_pct
-        FROM rotation_ml_signal_daily
-        WHERE signal_type = 'ignition' AND trade_date = ANY(%s::date[])
-        """, (dates,))
-    ig = pd.DataFrame.from_records(ign)
-    if not ig.empty:
-        ig["concept_code"] = ig["concept_code"].astype(str)
-        ig["score"] = pd.to_numeric(ig["score"], errors="coerce")
-        best = ig.sort_values("score", ascending=False).drop_duplicates("concept_code")
-        parts.append(pd.DataFrame({
-            "concept_code": best["concept_code"],
-            "opp_raw": pd.to_numeric(best["score"], errors="coerce") * 100.0,
-            "opp_src": "T1T2",
-        }))
-    if not parts:
+        SELECT entity_key AS concept_code, stage,
+               (evidence->>'ppos250')::float AS ppos250
+        FROM trade_rotation_state_stage_v2
+        WHERE state_version = %s AND entity_type = 'concept' AND trade_date = %s
+        """, (STATE_VERSION, date))
+    df = pd.DataFrame.from_records(rows)
+    if df.empty:
         return pd.DataFrame(columns=cols)
-    merged = pd.concat(parts, ignore_index=True)
-    merged = merged.sort_values("opp_raw", ascending=False).drop_duplicates("concept_code")
-    merged = merged.dropna(subset=["opp_raw"])
-    merged["opportunity_pct"] = merged["opp_raw"].rank(pct=True)
-    return pd.DataFrame({
-        "concept_code": merged["concept_code"],
-        "opportunity_score": merged["opp_raw"].round(4),
-        "opportunity_pct": merged["opportunity_pct"],
-        "opportunity_source": merged["opp_src"],
+    df["concept_code"] = df["concept_code"].astype(str)
+    pos = pd.to_numeric(df["ppos250"], errors="coerce").clip(0, 1).fillna(0.5)
+    up = df["stage"].isin(HMM_UP_STAGES).astype(float)
+    hot = df["stage"].isin(HMM_HOT_STAGES).astype(float)
+    raw = (HMM_OPP_W_POS * (1.0 - pos)
+           + HMM_OPP_W_UP * up
+           - HMM_OPP_W_HOT * hot)
+    out = pd.DataFrame({
+        "concept_code": df["concept_code"],
+        "opportunity_score": raw.round(4),
+        "opportunity_pct": raw.rank(pct=True).round(6),
+        "opportunity_source": "structural",
     })
+    return out
 
 
 def _load_risk(date: str) -> pd.DataFrame:
@@ -218,6 +210,33 @@ def _load_q5b_tier(date: str) -> pd.DataFrame:
     return df[["concept_code", "q5b_tier"]]
 
 
+def _hmm_tag(o_pct: Optional[float], r_pct: Optional[float]) -> str:
+    """11 档 Q8 标签: 机会三分位 x 风险三分位.
+
+    实测(2026-08~11, 未来 10 日相对超额): 高机会/低风险 +1.51%, 高/中 +0.84%,
+    中/低 +0.86%, 高/高 +0.49%, 中/中 +0.31%, 低/低 +0.48%,
+    中/高 -0.49%, 低/中 -1.10%, 低/高 -3.08%。按此把九格并成五档, 不追均匀。
+    """
+    def lvl(x):
+        if x is None or pd.isna(x):
+            return 1  # 缺失按"中"处理, 不让缺值变成极端标签
+        if x >= HMM_TAG_HI:
+            return 2
+        if x <= HMM_TAG_LO:
+            return 0
+        return 1
+    o, r = lvl(o_pct), lvl(r_pct)
+    if o == 2 and r == 0:
+        return "强势机会"
+    if (o == 2 and r == 1) or (o == 1 and r == 0):
+        return "机会"
+    if (o == 0 and r == 2) :
+        return "高风险"
+    if (o == 1 and r == 2) or (o == 0 and r == 1):
+        return "谨慎"
+    return "中性观察"
+
+
 def _tag(s_pct: Optional[float], o_pct: Optional[float],
          r_pct: Optional[float], o_status: str, o_src: Optional[str]) -> str:
     """Q8 组合判断.
@@ -234,18 +253,9 @@ def _tag(s_pct: Optional[float], o_pct: Optional[float],
     gate = (o_status == OPPORTUNITY_STATUS and o_src in gate_sources()
             and o_pct is not None and not pd.isna(o_pct))
     if is_hmm():
-        sh = s_pct is not None and not pd.isna(s_pct) and s_pct >= 0.80
-        strong = o_src in HMM_STRONG_SOURCES
-        watch = str(o_src or "") in watch_sources()
-        if gate:
-            return "强势机会" if strong else "机会观察"
-        if rh:
-            return "风险优先"
-        if watch:
-            return "事件观察"
-        if sh:
-            return "强度观察"
-        return "无事件"
+        # 11 档(2026-11-27 二次定稿): 机会轴改成结构机会后, Q8 直接按
+        # 机会三分位 x 风险三分位出五档, 不再要求事件门控。
+        return _hmm_tag(o_pct, r_pct)
     sh = s_pct is not None and not pd.isna(s_pct) and s_pct >= 0.80
     sl = s_pct is not None and not pd.isna(s_pct) and s_pct < 0.50
     if gate:
@@ -284,18 +294,8 @@ def _tag_v2(s_pct: Optional[float], o_pct: Optional[float],
             and o_pct is not None and not pd.isna(o_pct))
     confirmed = str(q5b_tier or "") in ("burst", "rising")
     if is_hmm():
-        # 11 档: 结构确认只作门控后的前置条件, 分档与 _tag 同源(见 _tag 注释)。
-        if gate:
-            if not confirmed:
-                return "事件观察(待结构确认)"
-            return "强势机会" if o_src in HMM_STRONG_SOURCES else "机会观察"
-        if rh:
-            return "风险优先"
-        if str(o_src or "") in watch_sources():
-            return "事件观察"
-        if sh:
-            return "强度观察"
-        return "无事件"
+        # 11 档: 与 _tag 同源, 结构确认不再作为门槛(机会已是全市场连续量)。
+        return _hmm_tag(o_pct, r_pct)
     if gate:
         oh = o_pct >= 0.80
         om = 0.50 <= o_pct < 0.80
