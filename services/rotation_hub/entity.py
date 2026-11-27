@@ -812,6 +812,24 @@ ROW_ANSWER_HELP = {
           "中性观察→谨慎→高风险，弱市里高档标签少是真实画像，不追求分布均匀。",
 }
 
+# 11 档口径下会变义的行答案释义: 只覆盖真正换了问题的几行, 其余沿用 ROW_ANSWER_HELP
+ROW_ANSWER_HELP_HMM = {
+    **ROW_ANSWER_HELP,
+    "Q1": "11 档状态 = 位置（20/60/250 日相对高位）× 活跃度（有没有涨停梯队），由 HMM 逐日解出；"
+          "数字是当前档位连续停留的交易日数。强弱序：冰点 < 低位异动 < 低位启动 < 中位缩量 < "
+          "中位分歧 < 中位涨停 < 高位滞涨 < 高位横盘 < 主升 < 高位冲高 < 高潮。",
+    "Q3b": "未来 3 日「走高」到比自己更强档的概率（走高 = 落到向上动档且强弱序严格更高）；"
+           "起点限定静档（冰点/中位缩量/中位分歧/高位横盘），已在向上动档时显示「不可算」。",
+    "Q4b": "未来 3 日「走低」到更弱档的概率（走低 = 落到冰点/中位缩量/中位分歧且强弱序更低）；"
+           "起点限定中高位档，当日没有高位概念时整列为空并显示「当前无高位可退潮」。",
+    "Q4c": "未来 5 日出现 -8% 回撤的概率；主口径走波动+拥挤分桶（与状态无关）。"
+           "11 档下的截面参考：中位 8%、前 10% 约 20%。",
+    "Q5c": "未来 3 日出现爆发结构的概率（11 档模型，44 特征）；"
+           "当日截面参考：中位 4%、前 10% 约 19%、>30% 偏高。",
+    "Q6": "当日事件引擎识别到的结构事件；11 档口径用 evt_v7，九类 + E5 破位反转"
+          "（如 E1 首板扩散、E2 高位加速、E5 破位反转、B2 拥挤背离、B1a 首次高潮、B3 退潮）。",
+}
+
 
 def _build_row_answers(detail: Dict[str, Any],
                        signals: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -819,13 +837,14 @@ def _build_row_answers(detail: Dict[str, Any],
     stage = str(detail.get("stage") or "")
     stage_label = detail.get("stage_label") or "-"
     stage_days = detail.get("stage_days")
+    help_map = ROW_ANSWER_HELP_HMM if HMM_MAIN else ROW_ANSWER_HELP
     out: List[Dict[str, Any]] = []
 
     def add(q: str, label: str, answer: str, status: Any,
             horizon: int = 0) -> None:
         out.append({"question": q, "label": label, "answer": answer,
                     "status": status or "unavailable", "horizon": horizon,
-                    "desc": ROW_ANSWER_HELP.get(q, "")})
+                    "desc": help_map.get(q, "")})
 
     q0 = next((s for s in signals if s.get("question") == "Q0"
                and s.get("status") != "unavailable"), None)

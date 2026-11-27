@@ -57,6 +57,13 @@
     '重点观察', '风险优先', '待确认', '事件观察',
     '事件观察(待结构确认)', '强度观察', '弱势', '无事件',
   ];
+  // 11 档口径的决策标签: Q8 = 结构机会 × 风险三分位, 五档; 顺序即由好到差
+  const AXIS_TAG_ORDER_HMM = [
+    '强势机会', '机会', '中性观察', '谨慎', '高风险',
+  ];
+  const AXIS_TAG_SORT_RANK_HMM = {
+    '强势机会': 0, '机会': 1, '中性观察': 2, '谨慎': 3, '高风险': 4,
+  };
   // 当日爆发: 标签是主值, 分数只在同档内比较
   const DAY_TIER_RANK = {
     burst: 0, rising: 1, steady: 2, fading: 3, dormant: 4,
@@ -1434,8 +1441,10 @@
         return rows.filter(r => {
           if (this.marketStageFilter && r.stage !== this.marketStageFilter) return false;
           if (this.marketEventOnly) {
-            const hasEvent = r.axis_o_pct != null
-              && r.axis_o_source && r.axis_o_source !== 'none';
+            // 11 档: 只筛「当日真的触发了事件」; B1: 保留原"有事件机会"语义
+            const hasEvent = this.hmmMode
+              ? (r.events_n || 0) > 0
+              : (r.axis_o_pct != null && r.axis_o_source && r.axis_o_source !== 'none');
             if (!hasEvent) return false;
           }
           return true;
@@ -1463,7 +1472,9 @@
 
       marketTagOptions() {
         // 当前选中的标签即使被结构/事件筛选清空, 也保留 chip 以便取消
-        return AXIS_TAG_ORDER.filter(
+        // 标签集合随口径变: B1 八个决策标签 / 11 档五个行动标签
+        const order = this.hmmMode ? AXIS_TAG_ORDER_HMM : AXIS_TAG_ORDER;
+        return order.filter(
           t => this.marketTagCount(t) > 0 || t === this.marketTagFilter);
       },
 
@@ -1524,8 +1535,10 @@
             va = TREND_SORT_RANK[a.trend_state_label] ?? null;
             vb = TREND_SORT_RANK[b.trend_state_label] ?? null;
           } else if (key === 'axis_tag') {
-            va = AXIS_TAG_SORT_RANK[a.axis_tag] ?? null;
-            vb = AXIS_TAG_SORT_RANK[b.axis_tag] ?? null;
+            // 标签排序表随口径变: B1 八档 / 11 档五档
+            const tr = this.hmmMode ? AXIS_TAG_SORT_RANK_HMM : AXIS_TAG_SORT_RANK;
+            va = tr[a.axis_tag] ?? null;
+            vb = tr[b.axis_tag] ?? null;
           } else if (key === 'day_strength') {
             // 档位是主值: 爆发 > 走强 > 平稳 > 断板 > 休眠; 同档再比结构分
             const ta = DAY_TIER_RANK[a.day_strength_tier];
@@ -1735,6 +1748,17 @@
       },
 
       tagReason(tag) {
+        // 11 档口径: Q8 = 结构机会(绝对概率 0.60/0.40 分高低) × 风险三分位
+        if (this.hmmMode) {
+          const hmm = {
+            '强势机会': '结构机会高 + 风险低：该档未来 10 日走高概率高，且风险分位在低位',
+            '机会': '结构机会高 + 风险中，或结构机会中 + 风险低',
+            '中性观察': '结构机会与风险都不极端，继续观察',
+            '谨慎': '结构机会中但风险已高，或机会偏低 + 风险中',
+            '高风险': '结构机会低 + 风险高：先控回撤，不追',
+          };
+          return hmm[tag] || '按 Q7 结构机会、Q4a 风险分位组合';
+        }
         const map = {
           '重点观察': '事件机会高 + 强度确认 + 风险不高',
           '风险优先': '事件机会高，但风险分位高，先控回撤',
@@ -1748,6 +1772,12 @@
       },
 
       tagClass(tag) {
+        // 11 档五档标签: 与 B1 的 12 状态色板同一套语义(红=强/橙=机会/灰=中性/琥珀=谨慎/褐红=高风险)
+        if (tag === '强势机会') return 'bg-rose-50 text-rose-700';
+        if (tag === '机会') return 'bg-amber-50 text-amber-700';
+        if (tag === '中性观察') return 'text-gray-500';
+        if (tag === '谨慎') return 'bg-orange-50 text-orange-700';
+        if (tag === '高风险') return 'bg-stone-100 text-stone-700';
         if (tag === '重点观察') return 'bg-red-100 text-red-700';
         if (tag === '风险优先') return 'bg-amber-100 text-amber-700';
         if (tag === '待确认') return 'bg-blue-50 text-blue-700';
@@ -1948,6 +1978,15 @@
       },
 
       b1PointTitle(p) {
+        // 11 档口径: 方块只代表「档位 + 停留天数」, 没有趋势档/方向(B1 的双轴表述在 11 档下无意义)
+        if (this.hmmMode) {
+          const raw11 = p.stage_label || p.stage || '';
+          const label11 = (!raw11 || raw11 === 'unknown') ? '未识别' : this.stageName(p.stage) || raw11;
+          const parts11 = [p.date, label11];
+          if (p.stage_days != null) parts11.push('第' + p.stage_days + '天');
+          if ((p.events || []).length) parts11.push(p.events.join('/'));
+          return parts11.join(' · ');
+        }
         const raw = p.state_b1_label || p.stage_label;
         const label = (!raw || raw === 'unknown') ? '未识别' : raw;
         const parts = [p.date, label];

@@ -785,7 +785,7 @@
                 </button>
                 <label class="flex items-center gap-1 text-[11px] text-gray-600 ml-2">
                     <input type="checkbox" x-model="marketEventOnly" @change="marketPage = 0">
-                    <span>只看有事件机会</span>
+                    <span x-text="hmmMode ? '只看当日有事件' : '只看有事件机会'"></span>
                 </label>
             </div>
             <div class="flex flex-wrap items-center gap-1 mb-2">
@@ -852,11 +852,12 @@
                     <div><b class="text-gray-800">趋势</b>：RRG 位置，领先/改善偏强，疲软/滞后偏弱；按 领先→改善→疲软→滞后 排序。</div>
                     <div><b class="text-gray-800">广度</b>：成分股上涨占比 / 站上 MA20 占比；当日截面常见上涨10-45%、MA20 5-25%；按上涨占比，同值按 MA20。</div>
                     <div><b class="text-gray-800">龙头</b>：概念内最高连板股 + 板数；0=无连板，2板以上偏强；按最高板数排序。</div>
-                    <div><b class="text-gray-800">R 风险</b>：风险分位0-100，>=80为高风险；按分位降序。佐证：右侧风险原因标签（高位分歧/成交拥挤/断板/高位板/广度偏弱）。</div>
-                    <div><b class="text-gray-800">风险原因</b>：M8 风险标签；按严重度加权（高位分歧4/成交拥挤3/断板2/高位板1/广度偏弱1），同分按 R 风险。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">R 风险</b>：风险分位 0-100（换手 0.65 + 拥挤 0.35 的当日截面分位），≥80 为高风险；按分位降序。11 档下这个分位与状态正交——同一档位里风险也有高有低。<b>佐证</b> = 右侧风险原因标签（拥挤 / 高位板 / 高位分歧 / 断板风险，来自 11 档状态证据），以及该分箱的历史回撤率。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">风险原因</b>：来自 11 档状态证据的当日风险标记（拥挤 crowded / 高位板 high_board / 高位分歧 divergence / 断板风险 break_risk）；按严重度排序。弱市里多数概念停在低位，只有「拥挤」会触发，所以这一列经常是空的——那是真实情况，不是没算。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">O 事件机会</b>：事件门控机会分位0-100，仅 E1/T1T2 事件日有值，常见45-95，>=80高；无事件显示「无」。按机会分降序。佐证：Q5b 档位门控（burst 3日爆发 8.4% vs 3.6%）。</div>
                     <div x-show="hmmMode"><b class="text-gray-800">O 结构机会</b>：<b>主口径</b> = 该档位"未来 10 日走高到更强档"的转移概率（ice 0.77 / low_shift 0.63 / low_start 0.64 / mid_shrink 0.56 / mid_diverge 0.50 / high_stall 0.43 / mid_limit 0.41 / high_flat 0.25 / advance 0.18 / high_spike 0.11 / climax 0），<b>每个概念每天都有值</b>，不要求事件触发；≥0.60 算高、≤0.40 算低。它说的是"这一档历史上还有多大概率往上走"，不是"会不会爆发"，也不是收益预测。<b>佐证</b> = 点火/事件只在解释"为什么亮"，不参与打分（实测在爆发概率高分段内无增量）。<b>取值</b>：对"未来 10 日是否真的上行迁移" AUC 0.698（2025 0.747 / 2026 0.715），但对 10 日相对超额无 edge（顶 10% −0.03% vs 底 10% +0.22%）。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">标签</b>：Q8 组合判断；按 重点观察→风险优先→待确认→事件观察→事件观察(待结构确认)→强度观察→弱势→无事件。历史（194日）：重点观察+1.96%、风险优先+1.55%、待确认+1.42%、事件观察-0.33%、待结构确认0%、强度观察+0.33%。上方筛选条可按标签筛选。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">事件</b>：当日 evt_v7 引擎识别到的事件类型（E1 首板扩散、E2 高位加速、E5 破位反转、B1a 首次高潮、B3 退潮、B2 拥挤背离…），一个概念一天可能多个、用「/」连接；显示「-」表示当日没有事件。<b>只描述"今天发生了什么"，不参与机会打分</b>——机会那一列是档位给出的结构概率。勾选「只看当日有事件」可筛出这些行。</div>
                     <div x-show="hmmMode"><b class="text-gray-800">标签</b>：<b>主口径</b> Q8 组合判断（11 档版）= 结构机会（绝对概率 ≥0.60 高 / ≤0.40 低）× 风险三分位，五档：强势机会（高机会·低风险）→机会（高机会·中风险 或 中机会·低风险）→中性观察（其余）→谨慎（中机会·高风险 或 低机会·中风险）→高风险（低机会·高风险）。机会侧用绝对阈值而不是当日分位——当日若只有 3 个档，228 个并列的冰点会被分位压到中位、标签就反了。不自带事件条件、也不追求各档均匀——弱市里"高风险/谨慎"多、"强势机会"少是真实画像。<b>佐证</b> = 各档 10 日相对超额的实际分布。<b>取值</b>（2026-08~11，未来 10 日相对超额）：高机会/低风险 +1.51%、中机会/低风险 +0.86%、高机会/中风险 +0.84%、低机会/低风险 +0.48%、高机会/高风险 +0.49%、中机会/中风险 +0.31%、中机会/高风险 −0.49%、低机会/中风险 −1.10%、低机会/高风险 −3.08%，单调。上方筛选条可按标签筛选。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">今日变化</b>：结构轴（B1 的结构分项）前值→今值；跳级/反复优先，未变化显示「—」。</div>
                     <div x-show="hmmMode"><b class="text-gray-800">今日变化</b>：<b>主口径</b> 档位前值→今值（来自同一个 11 档状态序列，已做 A-B-A 平滑）。<b>佐证</b> = 未平滑的原始 Viterbi 档（Q1 佐证行 `q1_state_hmm11_raw`）：两者一致说明当日是稳定迁移；不一致说明当天落在 A-B-A 短段上、被平滑合并，页面按平滑后的主口径显示。<b>取值</b>：跳级（跨≥2 档）→反复（A-B-A）→迁移（相邻档）优先，未变化显示「—」。</div>
@@ -867,11 +868,11 @@
                     <div x-show="hmmMode"><b class="text-gray-800">3 日结构</b>：<b>主口径</b> Q2 模型 = 未来第 3 日最可能的 11 档 + 概率，主值定排序。<b>佐证</b> = 转移先验给出的最可能档 + 概率（不做平滑、不看当日特征，纯马尔可夫），与主口径不同属正常——模型的增量就在"当日特征把先验推到哪里"。<b>取值</b>：11 档条件熵 1.70 bit（6 档仅 0.70），top1 天然偏低；实际 top1 0.66 与"猜不变"0.68 同量级，所以主指标是 log-loss（0.97，比先验低 17.4%）与换档预警 AUC（0.73），13 个悬停后看完整 11 类分布。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">3 日退潮</b>：Q4b 未来 3 日进入退潮的概率，主值定排序；近20日 P10-P90 约 0.2%-5.7%，>6% 偏高；B1 基准 4.2%、Top10 lift 4.35。<b>第二行小字=佐证 v2 模型同日概率</b>（v2 Top10 命中 18.0%）。</div>
                     <div x-show="hmmMode"><b class="text-gray-800">3 日退潮</b>：<b>主口径</b> Q4b 模型 = 未来第 3 日"走低"到更弱档（冰点/中位缩量/中位分歧）的概率，起点白名单：中位涨停/主升/高潮/高位三档；已做过水平校准（近 15 日实际/预测比，当前乘数约 2.5），主值定排序。<b>佐证</b> = 转移先验按同一"走低"规则算出的概率，不参与排序。<b>取值</b>：第 3 日基率 中位涨停 20.7% / 高位横盘 21.0% / 高位滞涨 15.5% / 主升 9.7% / 高位冲高 8.4% / 高潮 5.0%，>20% 偏高。当日无高位概念时整列显示「当前无高位可退潮」——这是"没有对象"，不是"概率为 0"。</div>
-                    <div><b class="text-gray-800">5 日回撤</b>：Q4c 未来 5 日 -8% 回撤概率（主口径=波动+拥挤复合分桶校准），主值定排序；近20日 P10-P90 约 2.5%-16%，>18% 偏高；基准 7.3%、lift 2.22。<b>第二行小字=佐证 Q4a 风险分箱</b>：该概念所在 R 风险档的历史回撤率（V1 分箱校准值，逐日扩张窗口）。</div>
+                    <div><b class="text-gray-800">5 日回撤</b>：Q4c 未来 5 日 -8% 回撤概率（主口径=波动+拥挤复合分桶校准，与状态无关），主值定排序；11 档下当日截面中位约 8%、前 10% 约 20%；<b>第二行小字=佐证 Q4a 风险分箱</b>：该概念所在 R 风险档的历史回撤率（V1 分箱校准值，逐日扩张窗口）。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">3 日爆发</b>：Q5c 未来 3 日爆发概率，主值定排序；近20日 P10-P90 约 1%-27%，>30% 偏高；B1 基准 10.4%、Top10 lift 3.50。<b>第二行小字=佐证 v3 模型同日概率</b>（v3 Top10 命中 35.0%）。</div>
                     <div x-show="hmmMode"><b class="text-gray-800">3 日爆发</b>：<b>主口径</b> Q5c 模型 = 未来 3 日内出现 burst 档的概率（11 档版加了 23 个位置/派生特征），主值定排序。<b>佐证</b> = Q5b 结构档规则（爆发/走强/平稳/断板/休眠），回答"现在这一档历史上后续爆发率有多高"，不参与排序。<b>取值</b>：AUC 0.8849、基率 10.7%、顶 10% 命中 51.2%（lift 4.77）；平均预测比实际高约 2.7pp（偏自信，排序可用、绝对水平要打折）。</div>
                     <div x-show="!hmmMode"><b class="text-gray-800">关注度</b>：Q7 规则关注度 0-100 分位，>=80 高关注；只排关注顺序，不预测收益。<b>第二行小字=佐证 Q5b 档位</b>（强档 3 日爆发 8.4% vs 弱档 3.6%），显示该概念当日的 Q5b 结构档。</div>
-                    <div x-show="hmmMode"><b class="text-gray-800">关注度</b>：<b>主口径</b> Q7 事件机会 0-100 分位（门控源 B0/T1T2/E5，权重 25.6/29.2/7.2，事件 3 日内按 1.0/0.7/0.4 衰减，并与点火取大）。<b>佐证</b> = Q5b 结构档位门控（burst/rising），回答"现在这一档自身有多强"。<b>取值</b>：>=80 高关注；该组事件未来 3 日爆发率 0.43~0.45（基线 0.159），但未来 10 日超额 ≈0——它排的是"接下来会不会爆发"，不是"能不能赚"。</div>
+                    <div x-show="hmmMode"><b class="text-gray-800">关注度</b>：<b>主口径</b> 全市场强度候选分位 = 0.50×强度 + 0.30×未来3日爆发 + 0.20×(1−风险)，按当日截面取分位（0~100%），≥80% 为高关注。<b>佐证</b> = Q5b 结构档位（爆发/走强/平稳/断板/休眠），回答"现在这一档自身有多强"。<b>取值</b>：它只是排序用的强度候选、属佐证口径，<b>不是</b> Q7 结构机会，也不预测收益；实测该规则 193 日覆盖 100%，截面 AUC 0.574，顶底 20% 日价差 +0.43pp，增量不足。</div>
                     <div><b class="text-gray-800">列显示</b>：右上角可勾选变化/预测列；默认全部显示，取消勾选即可收起，表宽随列数自适应。</div>
                     <div><b class="text-gray-800">圆点</b>：该列主口径在信号注册表里的可信度；悬停列头可看来源与依赖。</div>
                     <div class="md:col-span-2 rounded-lg border border-[#e3e8ef] bg-[#fbfcfe] px-3 py-2 mt-1" x-show="hmmMode">
@@ -890,8 +891,8 @@
                                 <tr><td>Q3b 3 日启动</td><td>Q3b 模型：三日走高到更强档</td><td>转移先验同规则 + Q5b 档位规则</td><td>模型明显高于先验 = 这档当日正在加速</td></tr>
                                 <tr><td>Q4b 3 日退潮</td><td>Q4b 模型（已做水平校准）</td><td>转移先验同规则 + 位置分位</td><td>校准乘数≈2.5 表示当前行情比历史更容易退潮</td></tr>
                                 <tr><td>Q5c 3 日爆发</td><td>Q5c 模型（状态特征 + 23 个位置特征）</td><td>点火率 / Q5b 档位的历史爆发率</td><td>规则版只看"现在这一档"，模型还看位置与路径</td></tr>
-                                <tr><td>Q7 事件机会</td><td>事件门控分位（B0/T1T2/E5）</td><td>Q5b 档位门控 + 复合规则分</td><td>事件 vs 结构；两者都只答"会不会爆发"，不答收益</td></tr>
-                                <tr><td>Q8 标签</td><td>规则组合（机会 × 强度 × 风险）</td><td>Q5b 档位标记</td><td>标签是离散分档，佐证是连续档位，用于解释分档理由</td></tr>
+                                <tr><td>Q7 结构机会</td><td>P(未来 10 日走高|档位) 转移概率</td><td>档位历史超额 / 事件与点火</td><td>事件只解释"为什么今天亮"，不会改变档位给出的结构概率</td></tr>
+                                <tr><td>Q8 标签</td><td>结构机会（绝对概率）× 风险三分位</td><td>强度分位 / Q5b 档位</td><td>标签是离散分档；佐证解释"同一分档里强度差在哪"</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -902,11 +903,13 @@
                     <thead>
                         <tr>
                             <th rowspan="2" class="cursor-pointer align-bottom" title="统一分排名（当日 unified_score 从高到低的名次）+ 概念名；按名次升序" @click="setMarketSort('unified_rank')"># / 概念 <span x-text="sortMark('unified_rank')"></span></th>
-                            <th class="text-center border-l border-gray-200" colspan="1">状态 <span class="font-normal text-[9px] text-gray-400">Q1</span></th>
+                            <th class="text-center border-l border-gray-200 cursor-help" colspan="1"
+                                :title="hmmMode ? 'Q1 当前状态：主口径 = 11 档状态（HMM 逐日解码：位置 × 活跃度），与第二行「状态 / 天数」同口径；B1 复合状态只作对照列。' : 'Q1 当前状态：主口径 = B1 复合状态（结构确认阶段 × 趋势档 × 方向），明细见第二行「状态 / 天数」。'">状态 <span class="font-normal text-[9px] text-gray-400">Q1</span></th>
                             <th class="text-center border-l border-gray-200" colspan="1">强度 <span class="font-normal text-[9px] text-gray-400">Q5a</span></th>
                             <th class="text-center border-l border-gray-200" colspan="4">结构 <span class="font-normal text-[9px] text-gray-400">Q5b + S 输入</span></th>
                             <th class="text-center border-l border-gray-200" colspan="2">风险 <span class="font-normal text-[9px] text-gray-400">Q4a + 原因</span></th>
-                            <th class="text-center border-l border-gray-200" colspan="1">事件 <span class="font-normal text-[9px] text-gray-400">Q7 + 来源</span></th>
+                            <th class="text-center border-l border-gray-200 cursor-help" colspan="2"
+                                :title="hmmMode ? 'Q7 结构机会（左边一列）+ 当日事件（右边一列）：11 档下机会由档位推出，全市场每天都有值；事件单独成列，没有事件就显示「-」，两者不再混在一起。' : '事件 Q7：这一组只有「O 事件机会」一列；B1 口径下机会分由 E1/T1T2 事件门控，没事件就没有值。'"><span x-text="hmmMode ? '机会 + 事件' : '事件'"></span> <span class="font-normal text-[9px] text-gray-400" x-text="hmmMode ? 'Q7 / Q6' : 'Q7 + 来源'"></span></th>
                             <th class="text-center border-l border-gray-200" colspan="1">判断 <span class="font-normal text-[9px] text-gray-400">Q8</span></th>
                             <th class="text-center border-l border-gray-200" x-show="marketExtraColCount() > 0"
                                 :colspan="marketExtraColCount()">变化与预测 <span class="font-normal text-[9px] text-gray-400">Q1 + Q3a/Q3b/Q2/Q4b/Q4c/Q5c/Q7</span></th>
@@ -933,16 +936,16 @@
                             <th class="cursor-pointer" title="成分股上涨占比 / 站上 MA20 占比；当日截面常见上涨 10-45%、MA20 5-25%；按上涨占比，同值按 MA20" @click="setMarketSort('breadth_up_pct')">广度 <span x-text="sortMark('breadth_up_pct')"></span></th>
                             <th class="cursor-pointer" title="概念内最高连板股 + 板数；0=无连板，2板以上偏强；按最高板数排序" @click="setMarketSort('leader_board')">龙头 <span x-text="sortMark('leader_board')"></span></th>
                             <th class="border-l border-gray-200 cursor-pointer"
-                                title="风险分位 0-100，>=80 为高风险；按分位降序。佐证：右侧风险原因标签（高位分歧/成交拥挤/断板/高位板/广度偏弱）。"
+                                :title="hmmMode ? '风险分位 0-100（换手 0.65 + 拥挤 0.35 的当日截面分位），>=80 为高风险；与状态正交：同一档位里风险也有高有低。按分位降序。佐证=右侧风险原因标签（拥挤/高位板/高位分歧/断板风险）。' : '风险分位 0-100，>=80 为高风险；按分位降序。佐证：右侧风险原因标签（高位分歧/成交拥挤/断板/高位板/广度偏弱）。'"
                                 @click="setMarketSort('axis_r_pct')">R 风险
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q4a').status || 'unavailable')"></span>
                                 <span x-text="sortMark('axis_r_pct')"></span></th>
                             <th class="cursor-pointer"
-                                title="M8 风险标签；按严重度加权排序：高位分歧4 / 成交拥挤3 / 断板风险2 / 高位板1 / 广度偏弱1，同分按 R 风险"
+                                :title="hmmMode ? '11 档状态证据里的风险标记：拥挤 crowded / 高位板 high_board / 高位分歧 divergence / 断板风险 break_risk；按严重度排序。弱市里多数概念在低位，通常只有「拥挤」触发，列为空是真实情况。' : 'M8 风险标签；按严重度加权排序：高位分歧4 / 成交拥挤3 / 断板风险2 / 高位板1 / 广度偏弱1，同分按 R 风险'"
                                 @click="setMarketSort('risk_reason')">风险原因
                                 <span x-text="sortMark('risk_reason')"></span></th>
                             <th class="border-l border-gray-200 cursor-pointer"
-                                title="事件门控机会分位 0-100，仅 E1/T1T2 事件日有值，常见 45-95，>=80 高；无事件显示「无」，不填 0。按机会分降序。佐证：Q5b 档位门控（burst 3日爆发 8.4% vs 3.6%）。"
+                                :title="hmmMode ? 'O 结构机会 = 该档位「未来 10 日走高到更强档」的转移概率（0~100%，不是分位），每个概念每天都有值：冰点 77%、低位启动 64%、低位异动 63%、中位缩量 56%、中位分歧 50%、高位滞涨 43%、中位涨停 41%、高位横盘 25%、主升 18%、高位冲高 11%、高潮 0。按概率降序。它问的是结构空间，不承诺收益。' : '事件门控机会分位 0-100，仅 E1/T1T2 事件日有值，常见 45-95，>=80 高；无事件显示「无」，不填 0。按机会分降序。佐证：Q5b 档位门控（burst 3日爆发 8.4% vs 3.6%）。'"
                                 @click="setMarketSort('axis_o_pct')"><span x-text="hmmMode ? 'O 结构机会' : 'O 事件机会'"></span>
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q7').status || 'unavailable')"></span>
                                 <span x-text="sortMark('axis_o_pct')"></span></th>
@@ -992,12 +995,12 @@
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q4c').status || 'unavailable')"></span>
                                 <span x-text="sortMark('drawdown_5d')"></span></th>
                             <th x-show="marketExtraCols.burst_3d" class="cursor-pointer"
-                                title="Q5c 未来3日爆发概率；近20日 P10-P90 约 1%-27%，>30% 偏高；按概率降序。第二行小字=佐证 v3 同日概率（v3 Top10 命中 35.0%）。"
+                                :title="hmmMode ? 'Q5c = 11 档模型（hgb，44 特征）给出的未来 3 日爆发概率；当日截面中位 4%、前 10% 约 19%、>30% 已属高位；按概率降序。第二行小字=同一模型写入卡片的原始概率。' : 'Q5c 未来3日爆发概率；近20日 P10-P90 约 1%-27%，>30% 偏高；按概率降序。第二行小字=佐证 v3 同日概率（v3 Top10 命中 35.0%）。'"
                                 @click="setMarketSort('burst_3d')">3日爆发
                                 <span class="hub-dot" :class="'dot-' + (signalMeta('Q5c').status || 'unavailable')"></span>
                                 <span x-text="sortMark('burst_3d')"></span></th>
                             <th x-show="marketExtraCols.watch" class="cursor-pointer"
-                                title="Q7 规则关注度 0-100 分位，>=80 高关注；只排关注顺序，不预测收益；按分数降序。第二行小字=佐证 Q5b 当日档位（强档 3日爆发 8.4% vs 弱档 3.6%）。"
+                                :title="hmmMode ? '关注度 = 全市场强度候选的当日截面分位（0.50×强度 + 0.30×未来3日爆发 + 0.20×(1−风险)，缺失项按剩余权重归一），0~100%，≥80% 为高关注；只排关注顺序，是佐证口径，不预测收益、也不等于 Q7 结构机会。' : 'Q7 规则关注度 0-100 分位，>=80 高关注；只排关注顺序，不预测收益；按分数降序。第二行小字=佐证 Q5b 当日档位（强档 3日爆发 8.4% vs 弱档 3.6%）。'"
                                 @click="setMarketSort('watch_pct')">关注度
                                 <span x-text="sortMark('watch_pct')"></span></th>
                         </tr>
@@ -1069,10 +1072,20 @@
                                     :title="'风险标签按严重度排序：' + riskReasonText(r)"
                                     x-text="riskReasonText(r)"></td>
                                 <td class="hub-num border-l border-gray-100"
-                                    :title="r.axis_o_pct == null ? '无 E1/T1T2 事件，机会为空' : ('事件机会 ' + fmtPct(r.axis_o_pct, 0) + '；来源 ' + oppSourceLabel(r.axis_o_source))"
-                                    :class="r.axis_o_pct == null ? 'text-gray-300' : (r.axis_o_pct >= 0.8 ? 'text-red-700 font-semibold' : '')">
+                                    :title="hmmMode
+                                        ? ('结构机会 ' + fmtPct(r.axis_o_pct, 0) + ' = 该档位未来 10 日走高到更强档的转移概率（绝对概率，不是分位）')
+                                        : (r.axis_o_pct == null ? '无 E1/T1T2 事件，机会为空' : ('事件机会 ' + fmtPct(r.axis_o_pct, 0) + '；来源 ' + oppSourceLabel(r.axis_o_source)))"
+                                    :class="hmmMode
+                                        ? (r.axis_o_pct != null && r.axis_o_pct >= 0.60 ? 'text-red-700 font-semibold' : '')
+                                        : (r.axis_o_pct == null ? 'text-gray-300' : (r.axis_o_pct >= 0.8 ? 'text-red-700 font-semibold' : ''))">
                                     <span x-text="r.axis_o_pct == null ? '-' : (r.axis_o_source === 'none' ? '无' : fmtPct(r.axis_o_pct, 0))"></span>
-                                    <span class="text-[9px] text-gray-400 ml-1" x-show="r.axis_o_source && r.axis_o_source !== 'none'" x-text="oppSourceLabel(r.axis_o_source)"></span>
+                                    <span class="text-[9px] text-gray-400 ml-1" x-show="!hmmMode && r.axis_o_source && r.axis_o_source !== 'none'" x-text="oppSourceLabel(r.axis_o_source)"></span>
+                                </td>
+                                <td class="border-l border-gray-100">
+                                    <span class="text-[10px]"
+                                          :title="r.events_n ? ('当日事件：' + (r.events_text || '')) : '当日无事件'"
+                                          :class="r.events_n ? 'text-red-600' : 'text-gray-300'"
+                                          x-text="r.events_n ? r.events_text : '-'"></span>
                                 </td>
                                 <td class="border-l border-gray-100">
                                     <span class="text-[10px] px-1 rounded"
@@ -1403,7 +1416,7 @@
                                         <div x-show="row.days[d]"
                                              class="hub-cell"
                                              :class="row.days[d]?.stage_class || 'stage-na'"
-                                             :title="(row.days[d]?.state_b1_label || row.days[d]?.stage_label || '-')
+                                             :title="((hmmMode ? row.days[d]?.stage_label : (row.days[d]?.state_b1_label || row.days[d]?.stage_label)) || '-')
                                                      + ' · 统一分 ' + fmtNum(row.days[d]?.unified_score, 1)"
                                              @click="selectConcept(row.code, d)">
                                             <div class="hub-cell-name" x-text="row.days[d]?.stage_label || '-'"></div>

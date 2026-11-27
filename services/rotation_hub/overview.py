@@ -26,6 +26,7 @@ from services.rotation_state.store import (
 from services.rotation_state.versions import MAIN as STATE_VERSION
 from services.rotation_state.versions import STATE_MAIN
 from services.rotation_state.versions import is_hmm
+from services.rotation_hub.events import EVENT_VERSION as _EVENT_VERSION
 
 from .day_strength import attach as attach_day_strength
 from .burst_quality import attach as attach_burst_quality
@@ -99,7 +100,7 @@ _TABLE_FIELDS = (
     "burst_3d", "burst_3d_status", "burst_3d_v2",
     "next3_top_stage", "next3_top_label", "next3_top_prob",
     "next3_top_v2_label", "next3_top_v2_prob", "next3_dist",
-    "climax_next3", "watch_pct",
+    "climax_next3", "watch_pct", "events", "events_n", "events_text",
 )
 _SECTION3_FIELDS = (
     # 实体变化/预测已并入主表, 第三段只保留当日启动计数、近 5 日事件流与版本对照
@@ -1055,6 +1056,17 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
         """, (trade_date,))
     watch_map = {str(r["concept_code"]): float(r["value"])
                  for r in watch_rows if r.get("value") is not None}
+    # 当日事件: 主表"事件"列用(11 档口径下 O 列已改成结构机会, 事件需要单独一列才看得见)
+    ev_rows = execute_query(
+        f"""
+        SELECT concept_code, event_type
+        FROM rotation_event_label
+        WHERE trade_date = %s AND event_version = %s
+          AND event_type IS NOT NULL AND event_type <> ''
+        """, (trade_date, _EVENT_VERSION))
+    ev_map: Dict[str, List[str]] = {}
+    for r in ev_rows:
+        ev_map.setdefault(str(r["concept_code"]), []).append(str(r["event_type"]))
     # Q4c 佐证: Q4a 风险分箱校准值(V1), 只在"5日回撤"单元格第二行展示
     dd_v1_rows = execute_query(
         """
@@ -1072,6 +1084,10 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
     for r in market_table:
         code = str(r.get("concept_code"))
         r["watch_pct"] = watch_map.get(code)
+        evs = sorted(set(ev_map.get(code, [])))
+        r["events"] = evs
+        r["events_n"] = len(evs)
+        r["events_text"] = "/".join(evs) if evs else ""
         r["drawdown_5d_v1"] = dd_v1_map.get(code)
         chg = change_map.get(code) or {}
         r["prev_stage_label"] = chg.get("prev_stage_label")
