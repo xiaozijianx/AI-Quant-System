@@ -20,6 +20,7 @@ from services.rotation.table_router import rotation_table
 
 from . import dataset as ds
 from .member_quality import M3_VERSION
+from .eval_scope import is_hmm
 from .member_state_impact import build_member_state_impact
 
 DEFAULT_START = "2026-01-26"  # 回溯后概念轮动可用起点
@@ -55,6 +56,11 @@ ANCHORS = {
 _CACHE: "OrderedDict[tuple, tuple]" = OrderedDict()
 _CACHE_MAX = 8
 _CACHE_TTL = 300.0
+
+
+def _diverge_stages() -> Tuple[str, ...]:
+    """「分歧」在 6 档是 diverge, 11 档是 mid_diverge(中位分歧)。"""
+    return ("mid_diverge",) if is_hmm() else ("diverge",)
 
 
 def _r(v: Any, digits: int = 4) -> Optional[float]:
@@ -450,8 +456,8 @@ def _daily(
             "limit_up_breadth": _r((pool["limit_up_count"] > 0).mean(), 4),
             "dispersion": _r(pool["change_pct"].std(), 4),
             "market_max_board": _r(market_max_board, 2),
-            "diverge_share": _r((pool["stage"] == "diverge").mean(), 4),
-            "neutral_share": _r((pool["stage"] == "diverge").mean(), 4),
+            "diverge_share": _r(pool["stage"].isin(_diverge_stages()).mean(), 4),
+            "neutral_share": _r(pool["stage"].isin(_diverge_stages()).mean(), 4),
             "non_neutral_rows": int(len(non_neutral)),
             "confidence_mean": _r(e1, 4),
         }
@@ -546,7 +552,7 @@ def _daily(
             "top": [{"from": r["prev_stage"], "to": r["stage"],
                      "count": int(r["count"]), "prob": _r(r["prob"], 4)}
                     for _, r in top_trans.iterrows()],
-            "diverge_share": _r((df["stage"] == "diverge").mean(), 4),
+            "diverge_share": _r(df["stage"].isin(_diverge_stages()).mean(), 4),
             "stage_persistence_median": _r(pd.to_numeric(df["stage_days"], errors="coerce").median(), 1),
             "distribution": {str(k): int(v) for k, v in df["stage"].value_counts().items()},
         }

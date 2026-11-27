@@ -3005,5 +3005,9 @@ def load_state_card(date: str, top_n: int = 20) -> Dict[str, Any]:
                        else float(r["q5c_b1"])),
             "b1_status": r.get("b1_status"),
         })
+    if HMM_MAIN:
+        note = "11 档状态为主口径(状态/天数); 结构/结构→ebb/ferment 是 B1 残留对照; 模型列为状态与 n1/n3 状态"
+    else:
+        note = "B1 复合状态为主口径; p_next3_* 与 next1/next3 为 v2 对照"
     return {"ok": True, "date": date, "rows": len(items), "items": items,
-            "note": "B1 复合状态为主口径; p_next3_* 与 next1/next3 为 v2 对照"}
+            "note": note}

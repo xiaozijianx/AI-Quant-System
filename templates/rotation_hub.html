@@ -1468,8 +1468,10 @@
         <!-- M2 状态一致性 -->
         <div class="card" x-show="evalTab === 'research'">
             <div class="card-header">
-                <div class="card-title">状态一致性（M2 · v2 对照）<span class="text-[10px] text-gray-400 ml-2" x-text="'截至 ' + evalAsOf(stateData)"></span></div>
-                <div class="card-subtitle">评估统一分对 state_v2 六阶段描述的一致性；B1 已是状态主口径，本卡仅作 v2 对照，不改变评分、权重、阈值</div>
+                <div class="card-title" x-text="hmmMode ? '状态一致性（M2 · 11 档）' : '状态一致性（M2 · v2 对照）'"><span class="text-[10px] text-gray-400 ml-2" x-text="'截至 ' + evalAsOf(stateData)"></span></div>
+                <div class="card-subtitle" x-text="hmmMode
+                    ? '评估统一分对 11 档（stage_v2 hmm11）状态描述的一致性；只做对照，不改变评分、权重、阈值'
+                    : '评估统一分对 state_v2 六阶段描述的一致性；B1 已是状态主口径，本卡仅作 v2 对照，不改变评分、权重、阈值'"></div>
             </div>
             <div class="flex flex-wrap items-center gap-3">
                 <div class="flex items-center gap-1">
@@ -2049,8 +2051,10 @@
         </div>
         <div class="card" x-show="evalTab === 'health'">
             <div class="card-header">
-                <div class="card-title">状态卡（B1 主口径）</div>
-                <div class="card-subtitle">每个概念每天：B1 复合状态、结构轴、3 日结构分布、启动/退潮；n1/n3 为 v2 对照</div>
+                <div class="card-title" x-text="hmmMode ? '状态卡（11 档主口径）' : '状态卡（B1 主口径）'"></div>
+                <div class="card-subtitle" x-text="hmmMode
+                    ? '每个概念每天：11 档状态 + 停留天数、B1 结构（对照）、3 日启动/退潮、强度、模型状态'
+                    : '每个概念每天：B1 复合状态、结构轴、3 日结构分布、启动/退潮；n1/n3 为 v2 对照'"></div>
             </div>
             <div class="flex flex-wrap items-center gap-3">
                 <button class="btn btn-sm btn-secondary" :disabled="stateCardLoading"
@@ -2064,7 +2068,7 @@
                 <div class="overflow-auto mt-2" style="max-height: 420px;">
                     <table class="hub-table">
                         <thead><tr>
-                            <th>概念</th><th>B1 状态</th><th>B1 天数</th><th>结构</th><th>结构→ebb</th><th>结构→ferment</th>
+                            <th>概念</th><th x-text="hmmMode ? '状态' : 'B1 状态'"></th><th x-text="hmmMode ? '天数' : 'B1 天数'"></th><th>结构(B1)</th><th x-text="hmmMode ? '结构→ebb(B1)' : '结构→ebb'"></th><th x-text="hmmMode ? '结构→ferment(B1)' : '结构→ferment'"></th>
                             <th>启动</th><th>高潮</th><th title="佐证: 结构阶段 x 停留天数历史基线">退潮基线(佐证)</th><th>强度</th><th>模型</th><th>摘要</th>
                         </tr></thead>
                         <tbody>
@@ -2072,11 +2076,11 @@
                                 <tr @click="selectConcept(r.concept_code, stateCardData.date)" class="cursor-pointer">
                                     <td x-text="r.concept_name"></td>
                                     <td>
-                                        <span x-text="r.state_b1_label || stageName(r.current_stage)"></span>
-                                        <span class="text-[9px] text-amber-700 ml-1" x-show="r.state_b1_pending"
+                                        <span x-text="hmmMode ? stageName(r.current_stage) : (r.state_b1_label || stageName(r.current_stage))"></span>
+                                        <span class="text-[9px] text-amber-700 ml-1" x-show="!hmmMode && r.state_b1_pending"
                                               x-text="'→' + r.state_b1_pending"></span>
                                     </td>
-                                    <td class="hub-num" x-text="fmtNum(r.state_b1_days ?? r.stage_days, 0)"></td>
+                                    <td class="hub-num" x-text="fmtNum(hmmMode ? r.stage_days : (r.state_b1_days ?? r.stage_days), 0)"></td>
                                     <td x-text="stageName(r.structure || r.current_stage)"></td>
                                     <td class="hub-num text-amber-700" x-text="fmtPct(r.p_structure_b1?.ebb, 0)"></td>
                                     <td class="hub-num text-emerald-700" x-text="fmtPct(r.p_structure_b1?.ferment, 0)"></td>
@@ -2085,7 +2089,9 @@
                                     <td class="hub-num text-red-600" x-text="fmtPct(r.ebb_rule_3d, 0)"></td>
                                     <td class="hub-num" x-text="fmtPct(r.strength_pct, 0)"></td>
                                     <td class="text-[10px] text-gray-500"
-                                        x-text="'B1 ' + (r.b1_status || '-') + ' / v2 n3 ' + (r.next3_status || '-')"></td>
+                                        x-text="hmmMode
+                                            ? ('状态 ' + (r.state_status || '-') + ' / 明日 ' + (r.next1_status || '-') + ' / 3日 ' + (r.next3_status || '-'))
+                                            : ('B1 ' + (r.b1_status || '-') + ' / v2 n3 ' + (r.next3_status || '-'))"></td>
                                     <td class="text-[10px] text-gray-500" x-text="r.summary_text"></td>
                                 </tr>
                             </template>
@@ -2093,7 +2099,9 @@
                     </table>
                 </div>
             </template>
-            <div class="text-[10px] text-gray-400 mt-1">B1 状态为主口径；p_next3_*、n1/n3 仅保留 v2 对照；状态卡只读，不参与排序。</div>
+            <div class="text-[10px] text-gray-400 mt-1" x-text="hmmMode
+                ? '11 档状态为主口径；结构/结构→ebb/ferment 为 B1 残留对照；模型列为状态与 n1/n3'
+                : 'B1 状态为主口径；p_next3_*、n1/n3 为 v2 对照；状态列只读主口径。'"></div>
         </div>
 
         <div class="card" x-show="evalTab === 'research'">
@@ -2465,7 +2473,7 @@
                             <div class="hub-metric-value text-sm" x-text="fmtNum(riskScoreData.summary?.top10_mean, 1)"></div>
                         </div>
                         <div class="hub-metric">
-                            <div class="hub-metric-label">高潮/退潮数</div>
+                            <div class="hub-metric-label" x-text="hmmMode ? '阶段风险命中数' : '高潮/退潮数'">高潮/退潮数</div>
                             <div class="hub-metric-value text-sm" x-text="fmtNum(riskScoreData.summary?.stage_climax_ebb, 0)"></div>
                         </div>
                     </div>
