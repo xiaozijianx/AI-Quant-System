@@ -20,6 +20,10 @@ from psycopg2.extras import Json, execute_values
 from services.rotation.member_canon import snapshot_dates
 from services.rotation.rotation_core import execute_query, get_connection
 from services.rotation.table_router import rotation_table, state_table
+from services.rotation_state.state_roles import opp_gate_sources as gate_sources
+from services.rotation_state.versions import is_hmm
+
+from .eval_scope import event_version
 
 OUT_TABLE = "rotation_score_daily"
 OPP_CARRY_DAYS = 10
@@ -33,6 +37,19 @@ OPPORTUNITY_STATUS = "validated"
 # Q8 组合判断(2026-11-15): 机会只看 Q7 事件门控源, E4/B2 是观察类事件,
 # 只保留机会值供 Q7 写观察证据, 不参与 Q8 标签判定。
 DECISION_GATE_SOURCES = ("E1", "T1T2")
+
+# 11 档(2026-11-27 起): E1 在 evt_v7 下对未来 3 日 burst 的增量两切分不同号
+# (IS -4.9pp / OOS +3.7pp), 状态迁移 AUC 仅 0.495, 已不能当门控源。
+# 改用 evt_v7 事件对未来 3 日 burst 的两切分稳健增量(2026-01-26~11-26, 分界 09-01):
+#   B0 +28.9/+22.3, E5 +5.2/+9.2, E2 +7.2/+1.3, B1b +2.8/+2.4, B3 +2.0/+3.0
+# 权重取两段均值; E1/B1a/E4/B2/E3 两段不同号或为负, 不入机会分。
+HMM_OPP_WEIGHTS: Dict[str, float] = {
+    "B0": 25.6, "E5": 7.2, "E2": 4.3, "B1b": 2.6, "B3": 2.5,
+}
+HMM_OPP_CARRY_DAYS = 3
+# 门控源里"强"的一档: 未来 3 日 burst 0.43~0.45 (基线 0.159), 两切分同号;
+# E2 单测为负(窗口内 -2.5pp), 只放在权重里给分, 不单独算"强势机会"。
+HMM_STRONG_SOURCES = ("B0", "T1T2")
 # Risk 轴 2026-11-15 起与 Q4a 主口径 q4a_risk_v2 同源:
 # 换手 0.65 + 拥挤 0.35 的当日截面分位, 5 日 -8% 回撤 AUC 0.610 (旧 M8 0.579)。
 RISK_STATUS = "validated"
@@ -72,6 +89,8 @@ def _load_strength(date: str) -> pd.DataFrame:
 
 
 def _load_opportunity(date: str) -> pd.DataFrame:
+    if is_hmm():
+        return _load_opportunity_hmm(date)
     dates = _trading_dates(date, OPP_CARRY_DAYS)
     if not dates:
         return pd.DataFrame(columns=["concept_code", "opportunity_score",
@@ -98,6 +117,66 @@ def _load_opportunity(date: str) -> pd.DataFrame:
         "opportunity_source": df["signal_type"].map(OPP_SOURCE),
     })
     return out
+
+
+def _load_opportunity_hmm(date: str) -> pd.DataFrame:
+    """11 档机会轴: evt_v7 事件(B0/E5/E2/B1b/B3) 的稳健 burst 增量 + 点火延续.
+
+    做法是查表而非训练: 每个事件给一个历史增量权重, 事件后 3 日内按
+    距离衰减(1.0/0.7/0.4)携带, 同日同概念取最强的那个; 再与 T1T2(点火)
+    取较大者。分位 opportunity_pct 是当日截面 rank, 供 Q8 门控分档。
+    """
+    cols = ["concept_code", "opportunity_score", "opportunity_pct", "opportunity_source"]
+    dates = _trading_dates(date, HMM_OPP_CARRY_DAYS)
+    if not dates:
+        return pd.DataFrame(columns=cols)
+    decay = {d: (1.0 if d == dates[-1] else (0.7 if d == dates[-2] else 0.4)) for d in dates}
+    rows = execute_query(
+        """
+        SELECT trade_date, concept_code, event_type
+        FROM rotation_event_label
+        WHERE event_version = %s AND trade_date = ANY(%s::date[]) AND event_type = ANY(%s)
+        """, (event_version(), dates, list(HMM_OPP_WEIGHTS)))
+    ev = pd.DataFrame.from_records(rows)
+    parts = []
+    if not ev.empty:
+        ev["trade_date"] = ev["trade_date"].astype(str).str[:10]
+        ev["concept_code"] = ev["concept_code"].astype(str)
+        ev["w"] = ev["event_type"].map(HMM_OPP_WEIGHTS).astype(float) * ev["trade_date"].map(decay)
+        best = ev.sort_values("w", ascending=False).drop_duplicates("concept_code")
+        parts.append(pd.DataFrame({
+            "concept_code": best["concept_code"],
+            "opp_raw": best["w"],
+            "opp_src": best["event_type"],
+        }))
+    ign = execute_query(
+        """
+        SELECT entity_key AS concept_code, score, rank_pct
+        FROM rotation_ml_signal_daily
+        WHERE signal_type = 'ignition' AND trade_date = ANY(%s::date[])
+        """, (dates,))
+    ig = pd.DataFrame.from_records(ign)
+    if not ig.empty:
+        ig["concept_code"] = ig["concept_code"].astype(str)
+        ig["score"] = pd.to_numeric(ig["score"], errors="coerce")
+        best = ig.sort_values("score", ascending=False).drop_duplicates("concept_code")
+        parts.append(pd.DataFrame({
+            "concept_code": best["concept_code"],
+            "opp_raw": pd.to_numeric(best["score"], errors="coerce") * 100.0,
+            "opp_src": "T1T2",
+        }))
+    if not parts:
+        return pd.DataFrame(columns=cols)
+    merged = pd.concat(parts, ignore_index=True)
+    merged = merged.sort_values("opp_raw", ascending=False).drop_duplicates("concept_code")
+    merged = merged.dropna(subset=["opp_raw"])
+    merged["opportunity_pct"] = merged["opp_raw"].rank(pct=True)
+    return pd.DataFrame({
+        "concept_code": merged["concept_code"],
+        "opportunity_score": merged["opp_raw"].round(4),
+        "opportunity_pct": merged["opportunity_pct"],
+        "opportunity_source": merged["opp_src"],
+    })
 
 
 def _load_risk(date: str) -> pd.DataFrame:
@@ -140,21 +219,31 @@ def _load_q5b_tier(date: str) -> pd.DataFrame:
 
 def _tag(s_pct: Optional[float], o_pct: Optional[float],
          r_pct: Optional[float], o_status: str, o_src: Optional[str]) -> str:
-    """Q8 组合判断(2026-11-15 定口径): 机会门控 + 强度确认 + 风险提示.
+    """Q8 组合判断.
 
-    旧口径把 heuristic 的 0 分位当成机会参与判定, 导致 87.9% 的行落成
-    "证据不足", 另有大量无事件行被 0 分位判成"忽略/观察", 与 Q7 的门控
-    语义不一致。新口径:
-    1. 有事件机会(E1/T1T2)时按机会分位分档, 强度用于确认, 风险只做提示;
-    2. 无事件机会时不再评价机会, 只用强度给"强度观察/忽略/无事件"。
-    实测(193 日): 重点观察 +2.89%, 风险优先 +2.60%, 待确认 +2.34%,
-    事件观察 +1.09%, 忽略 -0.18%, 无事件 -0.02%, 强度观察 +0.33%。
+    六档(2026-11-15 口径): 机会门控(E1/T1T2) + 强度确认 + 风险提示。
+    11 档(2026-11-27 定): 门控源换成 B0/E5/E2/T1T2 后, 原"机会分位 ≥0.8 才算重点"
+    的分档在样本上不再单调(重点观察 0.151 < 待确认 0.249)。按 2026-10~11 实测
+    未来 3 日 burst 率重新分档:
+      强势机会(B0/T1T2) 0.443 | 高活跃 0.559 | 机会观察(E5/B3/B1b) 0.224
+      | 强度观察 0.120 | 忽略 0.080 (基线 0.159)
+    顺序按"事件强度 > 风险(高活跃) > 强度"取第一个成立者。
     """
+    rh = r_pct is not None and not pd.isna(r_pct) and r_pct >= 0.80
+    gate = (o_status == OPPORTUNITY_STATUS and o_src in gate_sources()
+            and o_pct is not None and not pd.isna(o_pct))
+    if is_hmm():
+        sh = s_pct is not None and not pd.isna(s_pct) and s_pct >= 0.80
+        strong = o_src in HMM_STRONG_SOURCES
+        if gate:
+            return "强势机会" if strong else "机会观察"
+        if rh:
+            return "风险优先"
+        if sh:
+            return "强度观察"
+        return "无事件"
     sh = s_pct is not None and not pd.isna(s_pct) and s_pct >= 0.80
     sl = s_pct is not None and not pd.isna(s_pct) and s_pct < 0.50
-    rh = r_pct is not None and not pd.isna(r_pct) and r_pct >= 0.80
-    gate = (o_status == OPPORTUNITY_STATUS and o_src in DECISION_GATE_SOURCES
-            and o_pct is not None and not pd.isna(o_pct))
     if gate:
         oh = o_pct >= 0.80
         om = 0.50 <= o_pct < 0.80
@@ -187,9 +276,20 @@ def _tag_v2(s_pct: Optional[float], o_pct: Optional[float],
     sm = s_pct is not None and not pd.isna(s_pct) and 0.50 <= s_pct < 0.80
     sl = s_pct is not None and not pd.isna(s_pct) and s_pct < 0.50
     rh = r_pct is not None and not pd.isna(r_pct) and r_pct >= 0.80
-    gate = (o_status == OPPORTUNITY_STATUS and o_src in DECISION_GATE_SOURCES
+    gate = (o_status == OPPORTUNITY_STATUS and o_src in gate_sources()
             and o_pct is not None and not pd.isna(o_pct))
     confirmed = str(q5b_tier or "") in ("burst", "rising")
+    if is_hmm():
+        # 11 档: 结构确认只作门控后的前置条件, 分档与 _tag 同源(见 _tag 注释)。
+        if gate:
+            if not confirmed:
+                return "事件观察(待结构确认)"
+            return "强势机会" if o_src in HMM_STRONG_SOURCES else "机会观察"
+        if rh:
+            return "风险优先"
+        if sh:
+            return "强度观察"
+        return "无事件"
     if gate:
         oh = o_pct >= 0.80
         om = 0.50 <= o_pct < 0.80

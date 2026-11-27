@@ -37,6 +37,7 @@ from services.rotation_state.model import STAGE_LABELS
 from services.rotation_state.state_roles import (
     HMM_LADDER, ebb_prob, in_role, prob_sum, project_to_six, start_prob,
 )
+from services.rotation_state.state_roles import opp_gate_sources as _opp_gate_sources
 from services.rotation_state.stage_hmm import STAGE_KEYS as HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS_BY_IDX
 from services.rotation_state.versions import HMM_VERSION, MAIN as STATE_VERSION
@@ -137,11 +138,19 @@ Q5C_TIER_GROUPS = {
 Q5C_IGNITE_TIERS = ("fading", "steady", "dormant")
 
 # Q7 机会(2026-11-15 定口径): 事件门控, 稀疏输出, 不再铺满全市场。
-# 复核依据: 事件口径全量覆盖 11.8%, 事件内头部超额 +1.58pp; 按来源拆开,
+# 复核依据(六档期): 事件口径全量覆盖 11.8%, 事件内头部超额 +1.58pp; 按来源拆开,
 # E1 AUC 0.701 / T1T2 0.660 有效, E4 0.416 与 B2 0.515 无增量(10 月 E4 单月 -2.88pp)。
 # 只用 E1/T1T2 做门控后: 覆盖 3.94%, 事件内 AUC 0.670, 头部超额 +2.49pp, 胜率 71.9%。
 # E4/B2 只作观察证据写入 q7_event_watch, 不计入机会分, 也不进 p_opportunity_5d。
-Q7_GATE_SOURCES = ("E1", "T1T2")
+# 11 档(2026-11-27): E1 的状态迁移 AUC 0.495、对 3 日 burst 的两切分增量不同号, 退出门控;
+# 门控源改由 state_roles.opp_gate_sources() 给出 —— B0/E5/E2(两切分稳健) + T1T2。
+Q7_GATE_SOURCES = _opp_gate_sources()
+# Q7 证据文案随口径: 六档是"事件内 AUC/超额"(收益口径), 11 档是"未来 3 日 burst 增量"。
+Q7_AUDIT_TEXT = (
+    "事件→未来3日 burst 增量(两切分稳健): B0 +28.9/+22.3, E5 +5.2/+9.2, E2 +7.2/+1.3pp"
+    if STATE_VERSION == HMM_VERSION
+    else "事件内 AUC 0.670, 头部超额 +2.49pp, 胜率 71.9%, 覆盖 3.94%"
+)
 # 旧规则合成的权重保留, 作为全市场强度候选(q7_rule_opportunity)的佐证口径
 Q7_WEIGHTS = {"strength_pct": 0.50, "burst_3d": 0.30, "risk_inv": 0.20}
 
@@ -1549,8 +1558,8 @@ def compute_day(date: str, prior: Dict[str, Any],
             opp_status = str(score.get("opportunity_status") or "validated")
             opp_src = str(score.get("opportunity_source") or "event")
 
-        # Q7 事件门控(2026-11-15): 只有 E1/T1T2 触发才记机会;
-        # E4/B2 与无事件一律输出无机会, 不用 0.5 或全市场分位填充。
+        # Q7 事件门控: 六档只认 E1/T1T2(2026-11-15); 11 档改认 B0/E5/E2/T1T2(2026-11-27,
+        # 依据是 evt_v7 事件对未来 3 日 burst 的两切分稳健增量, 见 state_roles.opp_gate_sources)。
         opp_gate = (opp_status == "validated" and opp_src in Q7_GATE_SOURCES)
         if opp_gate:
             opp_status = "shadow"
@@ -1562,7 +1571,7 @@ def compute_day(date: str, prior: Dict[str, Any],
                     "source": opp_src,
                     "gate": list(Q7_GATE_SOURCES),
                     "role": "主口径: 事件门控机会分位",
-                    "audit": "事件内 AUC 0.670, 头部超额 +2.49pp, 胜率 71.9%, 覆盖 3.94%",
+                    "audit": Q7_AUDIT_TEXT,
                 },
             })
         elif opp is not None and opp_status == "validated":

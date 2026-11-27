@@ -126,6 +126,25 @@ HMM_START_SRC: Tuple[str, ...] = ("ice", "mid_shrink", "mid_diverge", "high_flat
 HMM_EBB_SRC: Tuple[str, ...] = (
     "mid_limit", "advance", "climax", "high_stall", "high_flat", "high_spike",
 )
+# Q7/Q8 的"机会"门控源: 哪些事件算"接下来会更强"的证据。
+# 六档沿用 2026-11-15 定下的 E1 + 点火; 11 档下 E1 对未来 3 日 burst 的增量
+# 两切分不同号(IS -4.9pp / OOS +3.7pp), 状态迁移 AUC 只有 0.495, 已退出门控。
+OPP_GATE_SIX: Tuple[str, ...] = ("E1", "T1T2")
+# 11 档: B0/T1T2 是"强势机会"(burst 0.43~0.45), E5 是"机会观察"(0.224)。
+# E2 虽然两切分同号(+7.2/+1.3)但弱且在 2026-10~11 窗口内为负(-2.5pp),
+# 只保留在 Q7 机会权重里给分, 不进 Q8 的门控, 免得把"机会观察"稀释成基线。
+OPP_GATE_HMM: Tuple[str, ...] = ("B0", "E5", "T1T2")
+
+
+def opp_gate_sources(version: str = None) -> Tuple[str, ...]:
+    """Q7/Q8 机会门控源; version 缺省时按当前口径。"""
+    v = version or ("hmm11" if _is_hmm_role() else SIX)
+    return OPP_GATE_HMM if v == "hmm11" else OPP_GATE_SIX
+
+
+def _is_hmm_role() -> bool:
+    from .versions import is_hmm  # 延迟导入, 避免模块级循环
+    return bool(is_hmm())
 
 
 def rank_of(stage: str):
