@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from services.rotation.rotation_core import execute_query
+from services.rotation_state.versions import is_hmm
 from .events import PARAM_SET, PRODUCTION_EVENT_VERSION
 from .eval_scope import state_version
 
@@ -55,8 +56,14 @@ def _recent_events(limit: int = 20) -> List[Dict[str, Any]]:
     } for r in rows]
 
 
+def _baseline_name() -> str:
+    """基线产物按口径取: 11 档用 v7 版(2026-11-27 重算), 六档沿用 evt_v5 版。"""
+    name = "rotation_event_baseline_v7.json" if is_hmm() else "rotation_event_baseline.json"
+    return name if (DATA / name).exists() else "rotation_event_baseline.json"
+
+
 def build_event_report() -> Dict[str, Any]:
-    base = _load("rotation_event_baseline.json")
+    base = _load(_baseline_name())
     p3 = _load("rotation_event_p3.json")
     model = _load("rotation_event_model.json")
     validation = _load("rotation_event_validation.json")
@@ -67,15 +74,28 @@ def build_event_report() -> Dict[str, Any]:
 
     results = [r for r in base.get("results", []) if r.get("horizon") == 10]
     counts = {r["event_type"]: r for r in base.get("event_counts", [])}
-    consistency = (p3 or {}).get("split", {}).get("consistency", [])
+    # 双窗一致性: v7 基线自带宽窗结果; 六档旧基线仍在 p3 里。
+    split = base.get("split") or {}
+    consistency = (split.get("consistency")
+                   or (p3 or {}).get("split", {}).get("consistency", []))
     avoid = {r["signal"]: r for r in (p3 or {}).get("ebb_avoidance", {}).get("results", [])}
 
     types: List[Dict[str, Any]] = []
     full_pass: List[str] = []
     partial: List[str] = []
     definition_pass = 0
-    for etype in ("E1", "E2", "E3", "E4", "B1a", "B1b", "B2", "B3"):
-        label_valid = valid_map.get(etype)
+    # 事件定义审计(definition audit)只做过 evt_v5/v6 那一版, 产物是 v5 时代的;
+    # 11 档下不能拿它判 v7 事件的"定义是否通过", 否则整列会显示 invvalid 误导。
+    use_definition_audit = not is_hmm()
+    # 11 档下 p3 那套产物(H1/H2/背离/退潮回撤/P4 模型)仍是 evt_v5 + 六档语义算出来的,
+    # 展示出来会被当成"当前口径的结论"; 这里置空并在页面给提示, 等它们按 v7 重算再说。
+    stale = is_hmm()
+    # 只列当前产物里真实存在的类型: 老 evt_v5 基线没有 E5/B0, 强行列会出两行空表。
+    present = {r["event_type"] for r in results} | set(counts)
+    type_order = [t for t in ("E1", "E2", "E3", "E4", "E5", "B0",
+                              "B1a", "B1b", "B2", "B3") if t in present]
+    for etype in type_order:
+        label_valid = valid_map.get(etype) if use_definition_audit else None
         if label_valid and etype != "E3":
             definition_pass += 1
         rows = [r for r in results if r["event_type"] == etype and r["auc"] is not None]
@@ -108,6 +128,8 @@ def build_event_report() -> Dict[str, Any]:
             verdict, label = "partial", "单窗通过"
         if best and best["event_family"] == "start" and etype == "E4":
             label = "事件有效，但无信号可预测"
+        if not use_definition_audit and verdict not in ("observe",):
+            label = label + "（v7 定义未审计）"
         if verdict == "full":
             full_pass.append(etype)
         elif verdict == "partial":
@@ -151,13 +173,20 @@ def build_event_report() -> Dict[str, Any]:
             "ebb": sum(t["episodes"] for t in types if t["family"] == "退潮"),
             "observe": sum(t["episodes"] for t in types if t["family"] == "观察"),
             "full_pass": len(full_pass), "partial": len(partial),
-            "definition_pass": definition_pass,
+            "definition_pass": definition_pass if use_definition_audit else None,
+            "definition_audited": use_definition_audit,
         },
         "types": types,
-        "h1": diag.get("stage_lag", []),
-        "h2": diag.get("breadth_lag", []),
-        "divergence": diag.get("divergence"),
-        "ebb_avoidance": (p3 or {}).get("ebb_avoidance", {}).get("results", [])[:4],
+        "h1": diag.get("stage_lag", []) if not stale else [],
+        "h2": diag.get("breadth_lag", []) if not stale else [],
+        "divergence": diag.get("divergence") if not stale else None,
+        "ebb_avoidance": ((p3 or {}).get("ebb_avoidance", {}).get("results", [])[:4]
+                          if not stale else []),
+        "stale_sections": (["h1", "h2", "divergence", "ebb_avoidance", "model"]
+                           if stale else []),
+        "stale_note": ("H1/H2/背离/退潮回撤/P4 模型这几段仍来自 evt_v5 时代的 p3 产物, "
+                       "11 档下语义已变, 暂不展示; 请以上方实时评估卡片的数字为准。"
+                       if stale else ""),
         "model": {
             "horizon": 10, "gate_pass": bool(model_10 and model_10.get("gate_pass")),
             "full_pr": (model_10 or {}).get("models", {}).get("full", {}).get("pr_auc"),
@@ -165,6 +194,6 @@ def build_event_report() -> Dict[str, Any]:
             "const_pr": (model_10 or {}).get("models", {}).get("const", {}).get("pr_auc"),
             "cv_full": (model_10 or {}).get("cv", {}).get("full", {}).get("pr_auc"),
             "cv_crowding": (model_10 or {}).get("cv", {}).get("crowding", {}).get("pr_auc"),
-        },
+        } if not stale else None,
         "recent_events": _recent_events(),
     }

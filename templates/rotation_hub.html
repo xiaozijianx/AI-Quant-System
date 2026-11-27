@@ -1674,7 +1674,8 @@
                         </div>
                         <div class="hub-metric">
                             <div class="hub-metric-label">定义通过</div>
-                            <div class="hub-metric-value text-sm" x-text="fmtNum(eventsData.summary?.definition_pass, 0) + ' / 7'"></div>
+                            <div class="hub-metric-value text-sm"
+                                 x-text="eventsData.summary?.definition_pass == null ? ('未审计') : (fmtNum(eventsData.summary.definition_pass, 0) + ' / 7')"></div>
                         </div>
                         <div class="hub-metric">
                             <div class="hub-metric-label">启动事件</div>
@@ -1720,7 +1721,7 @@
                             </tbody>
                         </table>
                     </div>
-                    <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                    <div class="grid grid-cols-1 xl:grid-cols-2 gap-3" x-show="!(eventsData.stale_sections || []).length">
                         <div class="card p-2">
                             <div class="text-xs font-medium text-gray-700 mb-1">H1 阶段滞后（锚点 E1/E4）</div>
                             <template x-for="h in (eventsData.h1 || [])" :key="'h1' + h.event_type">
@@ -1734,8 +1735,11 @@
                             </template>
                         </div>
                     </div>
-                    <div class="text-xs text-gray-600" x-text="'广度背离对退潮：样本 ' + fmtNum(eventsData.divergence?.divergence_pairs, 0) + '，命中率 ' + fmtPct(eventsData.divergence?.precision) + '，基准 ' + fmtPct(eventsData.divergence?.base_rate) + '，lift ' + fmtNum(eventsData.divergence?.lift, 2)"></div>
-                    <div class="overflow-auto">
+                    <div class="text-xs text-amber-600 bg-amber-50 rounded px-2 py-1.5 leading-relaxed"
+                         x-show="(eventsData.stale_sections || []).length"
+                         x-text="eventsData.stale_note"></div>
+                    <div class="text-xs text-gray-600" x-show="!(eventsData.stale_sections || []).length" x-text="'广度背离对退潮：样本 ' + fmtNum(eventsData.divergence?.divergence_pairs, 0) + '，命中率 ' + fmtPct(eventsData.divergence?.precision) + '，基准 ' + fmtPct(eventsData.divergence?.base_rate) + '，lift ' + fmtNum(eventsData.divergence?.lift, 2)"></div>
+                    <div class="overflow-auto" x-show="!(eventsData.stale_sections || []).length">
                         <table class="hub-table">
                             <thead><tr><th>退潮回撤规避</th><th>Top20 回撤</th><th>全样本回撤</th><th>规避</th><th>门槛</th></tr></thead>
                             <tbody>
@@ -1752,7 +1756,7 @@
                             </tbody>
                         </table>
                     </div>
-                    <div class="text-xs text-gray-600" x-text="'P4 模型（E1，h=10）：留出 PR-AUC 全模型 ' + fmtNum(eventsData.model?.full_pr, 4) + ' vs crowding ' + fmtNum(eventsData.model?.crowding_pr, 4) + '；时间块 CV ' + fmtNum(eventsData.model?.cv_full, 4) + ' vs ' + fmtNum(eventsData.model?.cv_crowding, 4) + '；门槛=' + (eventsData.model?.gate_pass ? '通过' : '未通过')"></div>
+                    <div class="text-xs text-gray-600" x-show="!(eventsData.stale_sections || []).length" x-text="'P4 模型（E1，h=10）：留出 PR-AUC 全模型 ' + fmtNum(eventsData.model?.full_pr, 4) + ' vs crowding ' + fmtNum(eventsData.model?.crowding_pr, 4) + '；时间块 CV ' + fmtNum(eventsData.model?.cv_full, 4) + ' vs ' + fmtNum(eventsData.model?.cv_crowding, 4) + '；门槛=' + (eventsData.model?.gate_pass ? '通过' : '未通过')"></div>
                     <div>
                         <div class="text-xs font-medium text-gray-700 mb-1">最近事件</div>
                         <div class="overflow-auto" style="max-height: 240px;">
