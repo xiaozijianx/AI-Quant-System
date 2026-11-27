@@ -132,6 +132,15 @@ Q5C_STAGE_BUCKETS = {
     "advance": "up", "climax": "up", "ebb": "ebb", "diverge": "diverge",
     "ferment": "low", "ice": "low", "unknown": "low",
 }
+# 11 档 -> 同一个 4 桶(上行/退潮/分歧/低位)。不映射的话 11 档键全部落到 "low",
+# 同一格混进不同档的样本, Q5c 的 V1/V2 校准概率会失真(2026-11-27 修)。
+Q5C_STAGE_BUCKETS_HMM = {
+    "advance": "up", "climax": "up", "high_spike": "up",
+    "ice": "ebb", "mid_shrink": "ebb",
+    "mid_diverge": "diverge", "high_stall": "diverge",
+    "high_flat": "diverge",
+    "low_shift": "low", "low_start": "low",
+}
 # 16 格 = 4 档 x 4 阶段桶; 断板与休眠样本少且语义接近, 合并成弱档
 Q5C_TIER_GROUPS = {
     "burst": "burst", "rising": "rising", "steady": "steady",
@@ -179,6 +188,27 @@ HMM_MAIN = STATE_VERSION == HMM_VERSION
 # 全档位集合: 6 档定宽列用 STAGES, 11 档分布用 ALPHABET。
 # _dist 的兜底如果仍按 STAGES 建键, 11 档下的先验会整片归零(静默错)。
 ALPHABET = (tuple(HMM_KEYS[k] for k in sorted(HMM_KEYS)) if HMM_MAIN else STAGES)
+# ---- 11 档佐证实测基率 (2025-01-13~2026-11-24, 147,970 行, evt_v7 事件) ----
+# 口径: "3 日走高" = 未来 3 日内进入比当前更强的档(起点须在 HMM_START_SRC);
+#       "3 日走低" = 未来 3 日内进入更弱的档(起点须在 HMM_EBB_SRC)。
+# 只在"该档本身可算"时给值, 不可算的档写 unavailable 而不是 0。
+_STAGE_UP3_HMM = {
+    "ice": 0.400, "mid_shrink": 0.257, "mid_diverge": 0.477, "high_flat": 0.299,
+}
+_STAGE_DOWN3_HMM = {
+    "mid_limit": 0.317, "high_flat": 0.266, "high_stall": 0.242,
+    "advance": 0.158, "high_spike": 0.117, "climax": 0.069,
+}
+# 事件后的条件发生率(当日有该事件时取最高的一个作为佐证值)
+_EVENT_UP3_HMM = {
+    "B0": 0.525, "E5": 0.482, "B1a": 0.411, "B3": 0.357, "B1b": 0.353,
+    "B2": 0.331, "E2": 0.327, "E3": 0.324, "E1": 0.312, "E4": 0.311,
+}
+_EVENT_DOWN3_HMM = {
+    "E1": 0.368, "E4": 0.305, "B3": 0.287, "B1a": 0.275, "B2": 0.254,
+    "B1b": 0.224, "E3": 0.212, "E2": 0.179, "B0": 0.144,
+}
+_UP3_BASE_HMM = 0.342  # 静档(可算起点)整体的 3 日走高基率
 
 # Q3b/Q4b 的目标名：11 档下不再是固定集合，而是"相对当前档的走高/走低"，
 # 证据里用参数名标注，避免把 6 档的"发酵+推进"文案带到 11 档。
@@ -619,7 +649,8 @@ def build_q4c_series(start: str, end: str) -> Dict[str, Dict[str, Any]]:
 
 def _q5c_stage_bucket(stage: str) -> str:
     """阶段 -> 4 桶: 上行(推进/高潮)、退潮、分歧、低位(发酵/冰点/未判断)."""
-    return Q5C_STAGE_BUCKETS.get(str(stage), "low")
+    table = Q5C_STAGE_BUCKETS_HMM if HMM_MAIN else Q5C_STAGE_BUCKETS
+    return table.get(str(stage), "low")
 
 
 def _q5c_tier_group(tier: Optional[str]) -> Optional[str]:
@@ -1736,63 +1767,116 @@ def compute_day(date: str, prior: Dict[str, Any],
             "status": "heuristic" if p2_event is not None else "unavailable",
             "evidence": {"horizon": 3, "method": "事件后路径粗映射, 未校准"},
         })
-        # Q3b × EVENT: 事件窗口内的启动概率, 值按实测校准(2026-11-13)
-        # 实测: E1 之后 3 日内启动 25.7%, E4 之后 34.5%, 未启动基线 13.4%
-        if "E1" in ev_types:
-            p3_event = 0.26
-        elif "E4" in ev_types:
-            p3_event = 0.35
-        else:
+        # Q3b × EVENT: 事件窗口内的启动概率
+        # 6 档: E1 25.7% / E4 34.5%(2026-11-13 实测); 11 档: 每个事件未来 3 日
+        # "走高到更强档"的实测发生率(2025-01-13~2026-11-24, evt_v7)。
+        if HMM_MAIN:
             p3_event = None
+            hit = [(_EVENT_UP3_HMM.get(et), et) for et in ev_types
+                   if _EVENT_UP3_HMM.get(et) is not None]
+            if hit:
+                p3_event, ev_best = max(hit)
+            else:
+                ev_best = None
+            _ev_note = ("事件窗口: 11 档走高基率 "
+                        + " / ".join(f"{k} {v:.0%}" for k, v in
+                                     sorted(_EVENT_UP3_HMM.items(),
+                                            key=lambda x: -x[1])))
+        elif "E1" in ev_types:
+            p3_event, ev_best, _ev_note = 0.26, "E1", "实测校准(2026-11-13)"
+        elif "E4" in ev_types:
+            p3_event, ev_best, _ev_note = 0.35, "E4", "实测校准(2026-11-13)"
+        else:
+            p3_event, ev_best, _ev_note = None, None, None
         signals.append({
             "signal_key": "q3b_event_launch", "value": p3_event,
             "status": "heuristic" if p3_event is not None else "unavailable",
-            "evidence": {"horizon": 3, "method": "事件窗口, 实测校准",
-                         "role": "佐证: E1 25.7% / E4 34.5% 实际启动, 仅事件日有值"},
+            "evidence": {"horizon": 3, "event": ev_best,
+                         "method": "事件窗口, 实测基率",
+                         "baseline": _UP3_BASE_HMM if HMM_MAIN else 0.134,
+                         "role": "佐证: 今日事件对应的 3 日走高实测发生率"},
         })
-        # Q3b × RULE: 阶段基线与点火档位, 值按实测校准(2026-11-13)
-        # 实测: 点火日 34.4%; 分歧 19.1%; 退潮 10.7%; 冰点 8.4%; 未启动整体 13.4%
-        if tier in ("T1", "T2"):
-            p3_rule = 0.34
+        # Q3b × RULE: 阶段基线(11 档走用实测表, 6 档沿用原校准)
+        if HMM_MAIN:
+            p3_rule = _STAGE_UP3_HMM.get(stage)
+            if p3_rule is None:
+                p3_rule = None
+            p3_rule_status = "heuristic" if p3_rule is not None else "unavailable"
+            p3_rule_ev = {"horizon": 3, "stage": stage,
+                          "eligible": stage in _STAGE_UP3_HMM,
+                          "role": "佐证: 当前档的 3 日走高实测基率"
+                                  "(不可算的档不写值, 避免拿 0 冒充低概率)"}
+        elif tier in ("T1", "T2"):
+            p3_rule, p3_rule_status = 0.34, "heuristic"
+            p3_rule_ev = {"horizon": 3, "stage": stage, "tier": tier,
+                          "role": "佐证: 阶段基线+点火覆盖"}
         elif stage == "diverge":
-            p3_rule = 0.19
+            p3_rule, p3_rule_status = 0.19, "heuristic"
+            p3_rule_ev = {"horizon": 3, "stage": stage, "role": "佐证: 阶段基线"}
         elif stage == "ebb":
-            p3_rule = 0.11
+            p3_rule, p3_rule_status = 0.11, "heuristic"
+            p3_rule_ev = {"horizon": 3, "stage": stage, "role": "佐证: 阶段基线"}
         elif stage == "ice":
-            p3_rule = 0.08
+            p3_rule, p3_rule_status = 0.08, "heuristic"
+            p3_rule_ev = {"horizon": 3, "stage": stage, "role": "佐证: 阶段基线"}
         else:
-            p3_rule = 0.13
+            p3_rule, p3_rule_status = 0.13, "heuristic"
+            p3_rule_ev = {"horizon": 3, "stage": stage, "role": "佐证: 阶段基线"}
         signals.append({
             "signal_key": "q3b_rule_tier", "value": p3_rule,
-            "status": "heuristic",
-            "evidence": {"horizon": 3, "stage": stage, "tier": tier,
-                         "role": "佐证: 阶段基线+点火覆盖, 无模型时的对照"},
+            "status": p3_rule_status,
+            "evidence": p3_rule_ev,
         })
-        # Q4b × RULE: 阶段 x 停留天数 实测基线 (2026-11-13, 3 日视野)
-        # 实测退潮率: advance 6.6/13.2/21.0%; climax 10.6/24.6/26.7%;
-        # diverge 5.4/3.4/2.6%; ferment 0.5%; ice 0.3%; 其他 1.0%
-        # 风险档在阶段内几乎无增量(advance 三档 11.3/11.9/13.0), 故用天数
-        if stage == "advance":
+        # Q4b × RULE: 退潮实测基线
+        # 6 档按阶段×停留天数(2026-11-13); 11 档按档位(2025-01-13~2026-11-24):
+        # 中位涨停 31.7% / 高位横盘 26.6% / 高位滞涨 24.2% / 主升 15.8% /
+        # 高位冲高 11.7% / 高潮 6.9%; 低位与中位静档无"退潮"定义, 不写值。
+        if HMM_MAIN:
+            p4b_rule = _STAGE_DOWN3_HMM.get(stage)
+            p4b_rule_status = "heuristic" if p4b_rule is not None else "unavailable"
+            p4b_rule_ev = {"horizon": 3, "stage": stage,
+                           "role": "佐证: 当前档的 3 日走低实测基率"}
+        elif stage == "advance":
             p4b_rule = 0.07 if days <= 3 else (0.13 if days <= 7 else 0.21)
+            p4b_rule_status, p4b_rule_ev = "heuristic", {
+                "horizon": 3, "stage": stage, "stage_days": days,
+                "role": "佐证: 阶段x停留天数历史基线"}
         elif stage == "climax":
             p4b_rule = 0.11 if days <= 3 else (0.25 if days <= 7 else 0.27)
+            p4b_rule_status, p4b_rule_ev = "heuristic", {
+                "horizon": 3, "stage": stage, "stage_days": days,
+                "role": "佐证: 阶段x停留天数历史基线"}
         elif stage == "diverge":
             p4b_rule = 0.05 if days <= 3 else 0.03
+            p4b_rule_status, p4b_rule_ev = "heuristic", {
+                "horizon": 3, "stage": stage, "stage_days": days,
+                "role": "佐证: 阶段x停留天数历史基线"}
         elif stage == "ferment":
-            p4b_rule = 0.005
+            p4b_rule, p4b_rule_status = 0.005, "heuristic"
+            p4b_rule_ev = {"horizon": 3, "stage": stage, "role": "佐证: 阶段基线"}
         elif stage == "ice":
-            p4b_rule = 0.003
+            p4b_rule, p4b_rule_status = 0.003, "heuristic"
+            p4b_rule_ev = {"horizon": 3, "stage": stage, "role": "佐证: 阶段基线"}
         else:
-            p4b_rule = 0.01
+            p4b_rule, p4b_rule_status = 0.01, "heuristic"
+            p4b_rule_ev = {"horizon": 3, "stage": stage, "role": "佐证: 阶段基线"}
         signals.append({
             "signal_key": "q4b_rule_ebb", "value": p4b_rule,
-            "status": "heuristic",
-            "evidence": {"horizon": 3, "stage": stage, "stage_days": days,
-                         "role": "佐证: 阶段x停留天数历史基线"},
+            "status": p4b_rule_status,
+            "evidence": p4b_rule_ev,
         })
-        # Q4b × EVENT / Q4c × EVENT: 退潮事件后的条件概率 (2026-11-13 实测校准)
-        # B1a 之后 3 日退潮 25.7%; B3 仅 5.0% (触发时多在退潮中, 属确认不属预警)
-        if "B1a" in ev_types:
+        # Q4b × EVENT / Q4c × EVENT: 退潮事件后的条件概率
+        # 6 档: B1a 之后 3 日退潮 25.7%, B3 仅 5.0%(确认不属预警);
+        # 11 档: 各事件后 3 日走低实测率(E1 36.8% / E4 30.5% / B3 28.7% /
+        # B1a 27.5% / B2 25.4% / B1b 22.4% / E3 21.2% / E2 17.9% / B0 14.4%)。
+        if HMM_MAIN:
+            p4b_event = None
+            ev_down = [(_EVENT_DOWN3_HMM.get(et), et) for et in ev_types
+                       if _EVENT_DOWN3_HMM.get(et) is not None]
+            if ev_down:
+                p4b_event = max(ev_down)[0]
+            p4c_event = None
+        elif "B1a" in ev_types:
             p4b_event, p4c_event = 0.26, 0.50
         elif "B3" in ev_types:
             p4b_event, p4c_event = 0.05, 0.65

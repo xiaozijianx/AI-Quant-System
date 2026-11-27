@@ -696,9 +696,43 @@ def main() -> None:
                     "WHERE signal_key = 'q6_event_quality'",
                     (_json.dumps({"retired": "11 档下不展示: 原模型按 evt_v5 + 未来 10 日超额训练, "
                                              "实测事件对该口径无 edge"}, ensure_ascii=False),))
-                # 跨口径的旧佐证: 行保留(切回 B1 要能 restore), 但 hmm 下标 stale +
-                # 写明被谁替代。问题在于它们回答的是"另一套状态定义", 与主口径并排展示
-                # 等于把两个不同问题当成互相印证。
+                # Q3b/Q4b 的规则与事件佐证: 原来用写死的 6 档常数(11 档下 stage
+                # 永远匹配不上, 会静默落到 else 默认值)。改成 11 档实测基率表,
+                # 不可算的档写 unavailable 而不是 0。
+                for key, note in (
+                        ("q3b_event_launch",
+                         "11 档: 当日事件对应的 3 日走高实测率(B0 52.5% / E5 48.2% / "
+                         "B1a 41.1% / B3 35.7% / B1b 35.3% / B2 33.1% / E2 32.7% / "
+                         "E3 32.4% / E1 31.2% / E4 31.1%), 基线 34.2%"),
+                        ("q3b_rule_tier",
+                         "11 档: 当前档的 3 日走高实测率(冰点 40.0% / 中位缩量 25.7% / "
+                         "中位分歧 47.7% / 高位横盘 29.9%); 已在向上动档写 unavailable"),
+                        ("q4b_rule_ebb",
+                         "11 档: 当前档的 3 日走低实测率(中位涨停 31.7% / 高位横盘 26.6% / "
+                         "高位滞涨 24.2% / 主升 15.8% / 高位冲高 11.7% / 高潮 6.9%); "
+                         "低位与中位静档不写值"),
+                        ("q4b_event_ebb",
+                         "11 档: 当日事件对应的 3 日走低实测率(E1 36.8% / E4 30.5% / "
+                         "B3 28.7% / B1a 27.5% / B2 25.4% / B1b 22.4% / E3 21.2% / "
+                         "E2 17.9% / B0 14.4%)")):
+                    cur.execute(
+                        f"UPDATE {REGISTRY_TABLE} "
+                        "SET evidence = COALESCE(evidence, '{}'::jsonb) || %s::jsonb "
+                        "WHERE signal_key = %s",
+                        (_json.dumps({"state_version": "hmm11",
+                                      "method": "实测基率表(2025-01-13~2026-11-24, "
+                                                "147,970 行, evt_v7)",
+                                      "note": note}, ensure_ascii=False), key))
+
+                # Q5c 的 V1/V2 两条佐证是"当日档位 x 阶段桶"的历史爆发率, 11 档下
+                # 只要阶段桶映射对上(已在 state_card 修)就仍然有效, 之前被误标 stale,
+                # 这里显式恢复(ON CONFLICT 不覆盖 status, 必须单独 UPDATE)。
+                for key, status in (("q5c_burst_3d", "validated"),
+                                    ("q5c_burst_3d_v2", "experimental")):
+                    cur.execute(
+                        f"UPDATE {REGISTRY_TABLE} SET status = %s "
+                        "WHERE signal_key = %s", (status, key))
+
                 for old_key, new_key in (
                         ("q1_state_b1", "q1_state_hmm11"),
                         ("q1_state_v2", "q1_state_hmm11"),
@@ -711,8 +745,7 @@ def main() -> None:
                         ("q4b_b1_ebb", "q4b_n3_ebb"),
                         ("q5c_b1_burst_3d", "q5c_hmm_ml_burst_3d"),
                         ("q5c_ml_burst_3d", "q5c_hmm_ml_burst_3d"),
-                        ("q5c_burst_3d", "q5c_hmm_ml_burst_3d"),
-                        ("q5c_burst_3d_v2", "q5c_hmm_ml_burst_3d"),
+                        ("q5c_struct_3d", "q5c_burst_3d_v2"),
                         ("q6_event_evt_v5", "q6_event_evt_v7"),
                         ("q6_event_evt_v6", "q6_event_evt_v7"),
                         ("q8_rule_decision", "q8_rule_decision_v2")):
