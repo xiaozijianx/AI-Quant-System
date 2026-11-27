@@ -251,6 +251,21 @@ def run_steps(start: str, end: str, event_start: str,
     out: dict = {"start": start, "end": end, "event_start": event_start,
                  "steps": {}}
 
+    # 六档遗留链路: 11 档主口径下不再每日计算, 只保留"单独 --steps 重算"的回滚能力。
+    #   state_v2: 人工规则六档阶段(define_v2)      —— 只喂 B1 的结构轴
+    #   p5      : ebb 十日模型(ebb_p5)             —— 六档退潮概率
+    #   stage   : stage_ebb/ferment 转移模型       —— 六档阶段迁移先验
+    #   b1      : B1 复合状态 + q2/q5c 的 B1 模型  —— 2026-11-18 之前的线上主口径
+    LEGACY_STEPS = ("state_v2", "p5", "stage", "b1")
+    if is_hmm():
+        for _legacy in LEGACY_STEPS:
+            if _legacy in steps:
+                out["steps"][_legacy] = {
+                    "ok": True, "skipped": True,
+                    "reason": "11 档主口径不计算六档遗留链路; 回滚前用 --steps 单独补跑",
+                }
+        steps = {s for s in steps if s not in LEGACY_STEPS}
+
     def _do(name: str, fn):
         print(f"[START] {name}", flush=True)
         t0 = time.time()
@@ -339,13 +354,17 @@ def run_steps(start: str, end: str, event_start: str,
         _do("hmm", _hmm)
 
     if "events" in steps:
-        # 生产事件口径为 evt_v6 (与 15:10 调度一致); evt_v5 仅保留给旧评估/训练
+        # 11 档主口径只写 evt_v7; evt_v6 是六档遗留版本, 只有在切回 state_b1 时才需要
+        # (回滚前可单独跑一次 events 步骤补历史), 每日双写会让这一步多花约 2 分钟。
         from services.rotation_state.events_v2 import (
-            EVT_V7, persist_events)
+            EVT_V6, EVT_V7, persist_events)
 
         def _events():
-            out = {"v6": persist_events("2026-01-26", end)}
-            # 11 档契约的同一批触发, 单独打一个版本号; 两者并存, 互不覆盖
+            if is_hmm():
+                out = {"v7": persist_events("2025-01-13", end, version=EVT_V7)}
+                return {"v6": None, "v7": out["v7"].get("rows"),
+                        "note": "11 档下只写 evt_v7; evt_v6 为六档遗留, 回滚时单独补跑"}
+            out = {"v6": persist_events("2026-01-26", end, version=EVT_V6)}
             out["v7"] = persist_events("2025-01-13", end, version=EVT_V7)
             return {"v6": out["v6"].get("rows"), "v7": out["v7"].get("rows")}
 
@@ -370,16 +389,26 @@ def run_steps(start: str, end: str, event_start: str,
         _do("market_xsec", lambda: persist_xsec(end, end))
 
     if "ml" in steps:
-        from services.rotation_ml.predict import predict
-        from services.rotation_ml.evaluate import evaluate
-        def _ml():
-            res = predict()
-            if not res.get("ok"):
-                return {"ok": False, "message": res.get("message")}
-            ev = evaluate(res["model_version"])
-            return {"rows": res.get("rows"), "model": res.get("model_version"),
-                    "eval": ev.get("ok")}
-        _do("ml", _ml)
+        if is_hmm():
+            # 11 档下没有独立的"启动模型": Q3b 由 Q2 的次日/3日状态分布投影而来
+            # (q3b_n3_start), 老的 start 模型是用六档标签训练的, 选中它只会往库里写
+            # 六档语义的分数。这里显式跳过并说明, 而不是让 predict() 报"无可用启动模型"
+            # 把整条采集链判失败。
+            out.setdefault("steps", {})["ml"] = {
+                "ok": True, "skipped": True,
+                "reason": "11 档口径无独立启动模型(启动概率由 Q3b=Q2 分布投影), 六档 start 模型已停用",
+            }
+        else:
+            from services.rotation_ml.predict import predict
+            from services.rotation_ml.evaluate import evaluate
+            def _ml():
+                res = predict()
+                if not res.get("ok"):
+                    return {"ok": False, "message": res.get("message")}
+                ev = evaluate(res["model_version"])
+                return {"rows": res.get("rows"), "model": res.get("model_version"),
+                        "eval": ev.get("ok")}
+            _do("ml", _ml)
 
     if "three_axis" in steps:
         from services.rotation_eval.three_axis import compute_day, save_rows
@@ -551,7 +580,7 @@ def main():
     parser.add_argument("--catchup-days", type=int, default=30,
                         help="漏跑后自动补齐的最大交易日数")
     parser.add_argument("--event-days", type=int, default=30, help="事件重算交易日数")
-    parser.add_argument("--steps", default="members,micro_features,chain,state_v2,hmm,events,ignition,event_bridge,row_evidence,market_xsec,ml,three_axis,p5,stage,state_card,hmm_shadow,q5c_shadow,q5c_primary,b1,catchup,observation",
+    parser.add_argument("--steps", default="members,micro_features,chain,state_v2,hmm,events,ignition,event_bridge,row_evidence,market_xsec,ml,three_axis,p5,stage,state_card,hmm_shadow,q5c_shadow,q5c_primary,b1,catchup,observation,acceptance",
                         help="逗号分隔, 可选 members/micro_features/chain/state_v2/hmm/events/ignition/event_bridge/row_evidence/market_xsec/ml/three_axis/p5/stage/state_card/q5c_shadow/q5c_primary/b1/catchup/observation")
     args = parser.parse_args()
 

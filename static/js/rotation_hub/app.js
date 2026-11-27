@@ -1418,7 +1418,8 @@
           : `广 ${c.breadth_up_pct}% (覆盖 ${c.breadth_coverage_pct ?? '-'}%)`;
         const conf = c.confidence_pct === null || c.confidence_pct === undefined
           ? '置信 -' : `置信 ${c.confidence_pct}%`;
-        const b1 = c.state_b1_label ? `B1 ${c.state_b1_label} · ` : '';
+        // B1 复合状态只在六档口径下拼进提示; 11 档下不再出现 B1 字样
+        const b1 = (!this.hmmMode && c.state_b1_label) ? `B1 ${c.state_b1_label} · ` : '';
         return `${b1}${c.stage_label} · 涨停 ${c.limit_up_count} · 最高 ${c.highest_board} 板 · 晋级 ${pr} · 断板 ${c.break_count} · ${breadth} · ${conf}`;
       },
 

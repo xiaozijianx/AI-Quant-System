@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}轮动中心 - AI 量化交易系统{% endblock %}
 
 {% block head_extra %}
@@ -2081,7 +2081,7 @@
                 <div class="overflow-auto mt-2" style="max-height: 420px;">
                     <table class="hub-table">
                         <thead><tr>
-                            <th>概念</th><th x-text="hmmMode ? '状态' : 'B1 状态'"></th><th x-text="hmmMode ? '天数' : 'B1 天数'"></th><th>结构(B1)</th><th x-text="hmmMode ? '结构→ebb(B1)' : '结构→ebb'"></th><th x-text="hmmMode ? '结构→ferment(B1)' : '结构→ferment'"></th>
+                            <th>概念</th><th x-text="hmmMode ? '状态' : 'B1 状态'"></th><th x-text="hmmMode ? '天数' : 'B1 天数'"></th><th x-show="!hmmMode">结构(B1)</th><th x-show="!hmmMode" x-text="hmmMode ? '' : '结构→ebb'"></th><th x-show="!hmmMode" x-text="hmmMode ? '' : '结构→ferment'"></th>
                             <th>启动</th><th>高潮</th><th title="佐证: 结构阶段 x 停留天数历史基线">退潮基线(佐证)</th><th>强度</th><th>模型</th><th>摘要</th>
                         </tr></thead>
                         <tbody>
@@ -2094,9 +2094,9 @@
                                               x-text="'→' + r.state_b1_pending"></span>
                                     </td>
                                     <td class="hub-num" x-text="fmtNum(hmmMode ? r.stage_days : (r.state_b1_days ?? r.stage_days), 0)"></td>
-                                    <td x-text="stageName(r.structure || r.current_stage)"></td>
-                                    <td class="hub-num text-amber-700" x-text="fmtPct(r.p_structure_b1?.ebb, 0)"></td>
-                                    <td class="hub-num text-emerald-700" x-text="fmtPct(r.p_structure_b1?.ferment, 0)"></td>
+                                    <td x-show="!hmmMode" x-text="stageName(r.structure || r.current_stage)"></td>
+                                    <td x-show="!hmmMode" class="hub-num text-amber-700" x-text="fmtPct(r.p_structure_b1?.ebb, 0)"></td>
+                                    <td x-show="!hmmMode" class="hub-num text-emerald-700" x-text="fmtPct(r.p_structure_b1?.ferment, 0)"></td>
                                     <td x-text="startStateName(r.start_state)"></td>
                                     <td x-text="climaxName(r.climax_level)"></td>
                                     <td class="hub-num text-red-600" x-text="fmtPct(r.ebb_rule_3d, 0)"></td>
@@ -2113,7 +2113,7 @@
                 </div>
             </template>
             <div class="text-[10px] text-gray-400 mt-1" x-text="hmmMode
-                ? '11 档状态为主口径；结构/结构→ebb/ferment 为 B1 残留对照；模型列为状态与 n1/n3'
+                ? '11 档状态为主口径；B1 的结构/结构→ebb/ferment 列在 11 档下不展示（要对照请切回 state_b1 口径）；模型列为状态与 n1/n3'
                 : 'B1 状态为主口径；p_next3_*、n1/n3 为 v2 对照；状态列只读主口径。'"></div>
         </div>
 
@@ -3091,7 +3091,7 @@
                     <div class="hub-kv"><span class="k">近 5 日排名变化</span><span class="v" x-text="rankChangeText(5)"></span></div>
                     <div class="hub-kv"><span class="k">强度分位 / 方向</span><span class="v" x-text="(detail?.detail?.strength_pct == null ? '-' : fmtPct(detail.detail.strength_pct, 0)) + ' / ' + strengthDirShort(detail?.detail?.strength_direction)"></span></div>
                     <div class="hub-kv"><span class="k">当日档位 / 质量</span><span class="v" x-text="(detail?.detail?.day_strength_label || '-') + (detail?.detail?.burst_quality_label ? ' · ' + detail.detail.burst_quality_label : '')"></span></div>
-                    <div class="hub-kv"><span class="k">趋势状态</span><span class="v"><span class="hub-stage" :class="detail?.detail?.trend_state_class || 'trend-na'" x-text="detail?.detail?.trend_state_label || '-'"></span></span></div>
+                    <div class="hub-kv" x-show="!hmmMode"><span class="k">趋势状态</span><span class="v"><span class="hub-stage" :class="detail?.detail?.trend_state_class || 'trend-na'" x-text="detail?.detail?.trend_state_label || '-'"></span></span></div>
                 </div>
                 <div class="text-[10px] text-gray-600 bg-gray-50 rounded p-2 mt-2"
                      x-text="hmmMode

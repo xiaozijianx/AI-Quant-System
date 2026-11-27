@@ -105,6 +105,16 @@ def _gaps(days: List[str], end: str) -> Dict[str, Any]:
     for name, (sql, params) in checks.items():
         have = _dates_of(sql, params)
         miss = [d for d in days if d not in have]
+        if name == "Q4b" and miss:
+            # Q4b 是条件信号: 当天没有任何概念处在"高位可退潮"的档位时, 全市场都为空,
+            # 这是正确结果而不是链路缺口(否则每个空仓日都会被记成"Q4b 缺数据")。
+            elig = _dates_of(
+                "SELECT DISTINCT trade_date::text AS d FROM trade_rotation_state_stage_v2 "
+                "WHERE entity_type='concept' AND state_version=%s "
+                "AND trade_date BETWEEN %s AND %s AND stage IN "
+                "('mid_limit','advance','climax','high_stall','high_flat','high_spike')",
+                (STATE_VERSION, start, end))
+            miss = [d for d in miss if d in elig]
         out[name] = {"有": len(days) - len(miss), "共": len(days),
                      "缺": miss}
     return out
