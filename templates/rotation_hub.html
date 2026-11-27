@@ -3035,10 +3035,11 @@
                     <div class="hub-kv"><span class="k">机会 O / 来源</span><span class="v" x-text="(detail?.detail?.opportunity_source === 'none' ? '无事件' : (detail?.detail?.opportunity_pct == null ? '-' : fmtPct(detail.detail.opportunity_pct, 0))) + ' / ' + (detail?.detail?.opportunity_source || '-')"></span></div>
                     <div class="hub-kv"><span class="k">风险 R / 原因</span><span class="v" x-text="(detail?.detail?.risk_pct == null ? '-' : fmtPct(detail.detail.risk_pct, 0)) + ' / ' + ((detail?.detail?.risk_labels || []).join('、') || '-')"></span></div>
                     <div class="hub-kv"><span class="k">当期启动 / 读法</span><span class="v" x-text="fmtPct(detail?.detail?.p_start_now, 0) + ' / ' + (detail?.detail?.start_read || '-')"></span></div>
-                    <div class="hub-kv"><span class="k">未来启动 / 佐证 v2</span><span class="v" x-text="fmtPct(detail?.detail?.p_start_next3, 0) + ' / ' + fmtPct(detail?.detail?.p_start_next3_v2, 0)"></span></div>
-                    <div class="hub-kv"><span class="k">3 日退潮 / 佐证 v2</span><span class="v" x-text="fmtPct(detail?.detail?.p_ebb_10d, 0) + ' / ' + fmtPct(detail?.detail?.p_ebb_10d_v2, 0)"></span></div>
+                    <div class="hub-kv"><span class="k" x-text="hmmMode ? '未来启动 / 转移先验' : '未来启动 / 佐证 v2'"></span><span class="v" x-text="fmtPct(detail?.detail?.p_start_next3, 0) + ' / ' + fmtPct(hmmMode ? detail?.detail?.p_start_next3_prior : detail?.detail?.p_start_next3_v2, 0)"></span></div>
+                    <div class="hub-kv"><span class="k" x-text="hmmMode ? '3 日退潮 / 转移先验' : '3 日退潮 / 佐证 v2'"></span><span class="v" x-text="fmtPct(detail?.detail?.p_ebb_10d, 0) + ' / ' + fmtPct(hmmMode ? detail?.detail?.p_ebb_10d_prior : detail?.detail?.p_ebb_10d_v2, 0)"></span></div>
                     <div class="hub-kv"><span class="k">5 日回撤 / 佐证 Q4a</span><span class="v" x-text="fmtPct(detail?.detail?.p_drawdown_5d, 0) + ' / ' + fmtPct(detail?.detail?.p_drawdown_5d_v1, 0)"></span></div>
-                    <div class="hub-kv"><span class="k">3 日爆发 / 佐证 v3</span><span class="v" x-text="fmtPct(detail?.detail?.p_burst_3d, 0) + ' / ' + fmtPct(detail?.detail?.p_burst_3d_v2, 0)"></span></div>
+                    <div class="hub-kv" x-show="!hmmMode"><span class="k">3 日爆发 / 佐证 v3</span><span class="v" x-text="fmtPct(detail?.detail?.p_burst_3d, 0) + ' / ' + fmtPct(detail?.detail?.p_burst_3d_v2, 0)"></span></div>
+                    <div class="hub-kv" x-show="hmmMode"><span class="k">3 日爆发</span><span class="v" x-text="fmtPct(detail?.detail?.p_burst_3d, 0) + '（Q5c 11 档模型，AUC 0.885 / 顶 10% 命中 51%）'"></span></div>
                     <div class="hub-kv"><span class="k">状态迁移</span><span class="v" x-text="detail?.detail?.prev_stage_label ? (detail.detail.prev_stage_label + ' → ' + (detail.detail.stage_label || '-')) : '-'"></span></div>
                 </div>
                 <div class="text-[10px] text-gray-500 mt-1" x-show="hmmMode"

@@ -16,7 +16,7 @@ from services.rotation_state.model import STAGE_LABELS
 from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
 from services.rotation_state.store import get_detail, load_entity_history
-from services.rotation_state.state_roles import in_role
+from services.rotation_state.state_roles import ebb_prob, in_role, start_prob
 from services.rotation_state.versions import MAIN as STATE_VERSION
 from services.rotation_state.versions import is_hmm
 
@@ -489,7 +489,23 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                         or c.get("current_stage") or ""), None)
                 detail["stage"] = hmm_state
                 detail["stage_label"] = HMM_LABELS.get(hmm_state, hmm_state)
+                # 11 档每档一个 CSS class(与前端色板同色相); 不覆盖会留着 6 档的投影类,
+                # 页面就会把"低位启动"画成发酵的绿(2026-11-27 修)
+                detail["stage_class"] = (f"stage-{hmm_state}"
+                                         if hmm_state in HMM_LABELS else "stage-na")
                 detail["stage_days"] = i(c.get("state_days_hmm"))
+                # 状态说明也要换成 11 档那句(含当日证据), 否则标签是"低位启动"、
+                # 说明还在讲六档"结构未确认"的规则, 读起来自相矛盾。
+                try:
+                    rr = execute_query(
+                        """SELECT stage_reason FROM trade_rotation_state_stage_v2
+                           WHERE trade_date = %s AND entity_type = %s
+                             AND entity_key = %s AND state_version = %s""",
+                        (actual_date, entity_type, entity_key, STATE_VERSION))
+                except Exception:
+                    rr = None
+                if rr and rr[0].get("stage_reason"):
+                    detail["stage_reason"] = rr[0]["stage_reason"]
                 detail["state_hmm"] = hmm_state
                 detail["state_hmm_label"] = HMM_LABELS.get(hmm_state, hmm_state)
                 detail["state_prob_hmm"] = f(c.get("state_prob_hmm"))
@@ -510,6 +526,17 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                     detail["prior3_dist"] = {k: round(float(v), 4)
                                              for k, v in prior3.items()
                                              if v is not None}
+                    # 11 档下"佐证"这一栏应该是转移先验, 不是 v2 模型残值:
+                    # 用与状态卡同一套 start_prob/ebb_prob, 避免两处各算一套。
+                    try:
+                        sp, _tg = start_prob(prior3, hmm_state)
+                        ep, _tw = ebb_prob(prior3, hmm_state)
+                    except Exception:
+                        sp, ep = None, None
+                    detail["p_start_next3_prior"] = (
+                        round(float(sp), 4) if sp is not None else None)
+                    detail["p_ebb_10d_prior"] = (
+                        round(float(ep), 4) if ep is not None else None)
     # Q4c 佐证(2026-11-14): 波动+拥挤复合分桶的历史命中率, 只落长表
     # Q4c 主口径字段: 按注册表解析, 避免主口径切 V2 后详情仍读 V1
     vc_rows = execute_query(
@@ -1139,8 +1166,10 @@ def build_entity_timeline(entity_key: str, days: int = 60,
             burst_3d_status_v = "experimental"
         else:
             stage_v = c.get("current_stage")
-            stage_label_v = STAGE_LABELS.get(str(c.get("current_stage")),
-                                             c.get("current_stage"))
+            # 11 档: current_stage 存的是英文键, 中文名要从 stage_hmm 的表取;
+            # 6 档仍走 STAGE_LABELS(表里有"未判断"兜底)。
+            stage_label_v = (HMM_LABELS.get(str(stage_v), stage_v) if HMM_MAIN
+                             else STAGE_LABELS.get(str(stage_v), stage_v))
             stage_days_v = i(c.get("stage_days"))
             start_next3_v = f(c.get("p_start_next3_primary"))
             start_next3_status_v = c.get("start_next3_status")
@@ -1152,6 +1181,10 @@ def build_entity_timeline(entity_key: str, days: int = 60,
             "date": d,
             "stage": stage_v,
             "stage_label": stage_label_v,
+            # 状态条/热力图按这个 class 上色; 11 档每档一个, 6 档沿用 stage-xxx
+            "stage_class": (f"stage-{stage_v}"
+                            if HMM_MAIN and str(stage_v) in HMM_LABELS
+                            else (None if HMM_MAIN else f"stage-{stage_v}")),
             "stage_days": stage_days_v,
             "state_b1": c.get("current_state_b1") if b1_main else None,
             "state_b1_label": (_b1_text(c.get("current_state_b1"))
