@@ -1474,6 +1474,11 @@
         // 当前选中的标签即使被结构/事件筛选清空, 也保留 chip 以便取消
         // 标签集合随口径变: B1 八个决策标签 / 11 档五个行动标签
         const order = this.hmmMode ? AXIS_TAG_ORDER_HMM : AXIS_TAG_ORDER;
+        if (this.hmmMode) {
+          // 11 档: 固定展示五档(含当日为 0 的档), 让读者知道标签体系本身,
+          // 而不是"今天只出现几种就只显示几个" —— 与状态筛选条(11 档图例)保持一致
+          return order.slice();
+        }
         return order.filter(
           t => this.marketTagCount(t) > 0 || t === this.marketTagFilter);
       },
