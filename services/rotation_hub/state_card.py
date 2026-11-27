@@ -49,7 +49,6 @@ from services.rotation_eval.eval_scope import event_target  # noqa: E402
 from .day_strength import compute as compute_day_strength
 from .day_strength import compute_panel as compute_day_panel
 from .day_strength import covered as day_strength_covered
-from .opportunity_v2 import as_map as load_opportunity_v2
 from .structure import load_day as load_structure_day
 from .structure import load_panel as load_structure_panel
 
@@ -214,6 +213,22 @@ _UP3_BASE_HMM = 0.342  # 静档(可算起点)整体的 3 日走高基率
 # 证据里用参数名标注，避免把 6 档的"发酵+推进"文案带到 11 档。
 Q3B_TARGET = "rise_rank" if HMM_MAIN else "enter_ferment_or_advance"
 Q4B_TARGET = "lower_weak" if HMM_MAIN else "enter_ebb"
+
+# evt_v7 的事件靶子表(事件 -> 目标档), 供 Q2 事件路径 / Q1 事件佐证用。
+# 延迟导入 + 缓存: eval_scope 依赖 rotation_state, 避免模块加载期互相牵连。
+_EVENT_TARGET_CACHE: Dict[str, Tuple[str, ...]] = {}
+
+
+def _event_target_map() -> Dict[str, Tuple[str, ...]]:
+    if not _EVENT_TARGET_CACHE:
+        try:
+            from services.rotation_eval.eval_scope import (
+                event_target as _et)
+            _EVENT_TARGET_CACHE.update(
+                {k: tuple(v) for k, v in _et().items()})
+        except Exception:  # noqa: BLE001 — 评估模块不可用时退回空表
+            pass
+    return _EVENT_TARGET_CACHE
 
 # Q3a 主口径 = 当日启动事件。6 档下只有 E1(低位异动);
 # 11 档下"启动"按走高定义, E1 与 E5(破位反转) 都指向 low_shift, 二者合并即当期启动。
@@ -1153,8 +1168,6 @@ def compute_day(date: str, prior: Dict[str, Any],
         """, (date,))
     q5c_struct_map = {str(r["entity_code"]): float(r["value"])
                       for r in struct_rows if r.get("value") is not None}
-    # P4-1 Q7 机会窗口 v2: 3 日衰减 + 事件质量 + Q5b 结构确认
-    opp_v2_map = load_opportunity_v2(date)
 
     rows: List[Dict[str, Any]] = []
     for r in state.itertuples():
@@ -1639,40 +1652,6 @@ def compute_day(date: str, prior: Dict[str, Any],
         else:
             p_opp, opp_status, opp_src = None, "unavailable", "none"
 
-        # P4-1 Q7 窗口 v2: shadow, 不改变 q7_event_opportunity 主口径
-        ov = opp_v2_map.get(code)
-        if ov is not None:
-            signals.append({
-                "signal_key": "q7_event_opportunity_v2",
-                "value": ov["pct"],
-                "value_text": f"{ov['source']}|d{ov['window_day']}",
-                "status": "shadow",
-                "evidence": {
-                    "raw_score": ov["raw_score"],
-                    "quality": ov["quality"],
-                    "weight": ov["weight"],
-                    "window_day": ov["window_day"],
-                    "source": ov["source"],
-                    "q5b_tier": ov["q5b_tier"],
-                    "confirmed": ov["confirmed"],
-                    "formula": "max(weight*quality), 事件日/+1/+2 权重 1.0/0.7/0.4",
-                },
-            })
-            signals.append({
-                "signal_key": "q7_confirmed_opportunity",
-                "value": ov["pct"] if ov["confirmed"] else None,
-                "value_text": "结构确认" if ov["confirmed"] else None,
-                "status": "shadow" if ov["confirmed"] else "unavailable",
-                "evidence": {
-                    "raw_score": ov["raw_score"],
-                    "window_day": ov["window_day"],
-                    "source": ov["source"],
-                    "q5b_tier": ov["q5b_tier"],
-                    "confirmed": ov["confirmed"],
-                    "rule": "Q5b tier in burst/rising",
-                },
-            })
-
         strength = score.get("strength_pct")
         strength = None if strength is None else float(strength)
         risk_pct_v = score.get("risk_pct")
@@ -1761,18 +1740,41 @@ def compute_day(date: str, prior: Dict[str, Any],
                                   if HMM_MAIN else
                                   "E1/E4 -> 发酵, B3/B1a -> 退潮, 只作阶段佐证")},
         })
-        # Q2 × EVENT: 事件后 3 日路径 (粗映射, 标注未校准)
-        if "E1" in ev_types or "E4" in ev_types:
-            p2_event, t2_event = 0.55, "ferment"
-        elif "B3" in ev_types or "B1a" in ev_types:
-            p2_event, t2_event = 0.60, "ebb"
+        # Q2 × EVENT: 事件路径 -> 次日分布
+        # 6 档时代这条是"粗映射"(E1/E4 -> ferment 0.55, B3/B1a -> ebb 0.60), 未校准。
+        # 11 档下改成有定义的口径: 取当日事件在 evt_v7 契约里指向的目标档
+        # (event_target), value = 模型次日分布落在这些档的合计概率。
+        # 读法: 事件说"该去 A 档", 模型给 A 档的概率合计是多少; 两者背离时以主口径
+        # 为准, 这条只提示"事件与分布是否同向"。这条是契约(规则)给出, 不是模型。
+        if HMM_MAIN:
+            tgt: List[str] = []
+            for et in sorted(ev_types):
+                for st in _event_target_map().get(et, ()):
+                    if st not in tgt:
+                        tgt.append(st)
+            if tgt:
+                p2_event = round(sum(float(p1.get(st) or 0.0)
+                                     for st in tgt), 4)
+                t2_event = "+".join(HMM_LABELS.get(st, st) for st in tgt)
+                _p2_note = ("事件靶子表(v7)指向的档位; value=模型次日分布在这些档"
+                            "的合计概率")
+            else:
+                p2_event, t2_event = None, None
+                _p2_note = "当日事件在 v7 契约里没有目标档"
         else:
-            p2_event, t2_event = None, None
+            if "E1" in ev_types or "E4" in ev_types:
+                p2_event, t2_event = 0.55, "ferment"
+            elif "B3" in ev_types or "B1a" in ev_types:
+                p2_event, t2_event = 0.60, "ebb"
+            else:
+                p2_event, t2_event = None, None
+            _p2_note = "事件后路径粗映射, 未校准"
         signals.append({
             "signal_key": "q2_event_path", "value": p2_event,
             "value_text": t2_event,
             "status": "heuristic" if p2_event is not None else "unavailable",
-            "evidence": {"horizon": 3, "method": "事件后路径粗映射, 未校准"},
+            "evidence": {"horizon": 1, "method": _p2_note,
+                         "events": sorted(ev_types) or None},
         })
         # Q3b × EVENT: 事件窗口内的启动概率
         # 6 档: E1 25.7% / E4 34.5%(2026-11-13 实测); 11 档: 每个事件未来 3 日

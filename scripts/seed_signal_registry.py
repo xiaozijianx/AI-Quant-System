@@ -108,11 +108,13 @@ SIGNALS = [
      "rotation_signal_daily", "value_text", {"signal_key": "q2_rule_mode_stage"}, "R5.2",
      {"role": "佐证", "audit": "top1 0.719 与 ML 持平, 但只给单阶段无概率分布, 只能作点预测对照",
       "note": "历史阶段转移众数"}),
-    ("q2_event_path", "Q2", "event", "stage_distribution", 3, "probability", "heuristic", False,
+    ("q2_event_path", "Q2", "event", "stage_distribution", 1, "probability", "heuristic", False,
      "rotation_signal_daily", "value", {"signal_key": "q2_event_path"}, "state_card",
-     {"role": "佐证", "method": "事件后路径粗映射",
-      "audit": "top1 0.381 低于持续性 0.665, 各阶段 AUC 0.485-0.564",
-      "known_issue": "仅 6.7% 行有事件(4,188/62,423), 无事件行按均匀分布处理, 无全量区分力; 保留仅作事件窗口内参考"}),
+     {"role": "佐证", "method": "11 档: 当日事件在 evt_v7 靶子表里指向的档位, "
+                                "value = 模型次日分布落在这些档的合计概率; 6 档: 路径粗映射",
+      "audit": "6 档 top1 0.381 低于持续性 0.665; 11 档改成'事件指向的档 vs 模型给的"
+               "概率合计'的对照, 用来判断事件是否走在分布前面",
+      "known_issue": "只在当日有事件时才有值; 它与主口径背离时以主口径为准"}),
 
     # Q2 HMM 11 档口径(2026-11-26): 模型预测下一档分布 + 转移概率先验, 两条互为对照
     ("q2_hmm_ml_n1", "Q2", "ml", "stage_distribution", 1, "probability", "validated", False,
@@ -700,6 +702,16 @@ def main() -> None:
                                   "ml_variant": "rotation_ml/event_quality 已退役: "
                                                 "evt_v5 + 未来 10 日超额训练, 实测无 edge",
                                   "state_version": "hmm11"}, ensure_ascii=False),))
+                # Q2 的事件路径佐证在 11 档下重新定义过(事件靶子表 -> 次日分布
+                # 的合计概率), 之前 DB 里是手工标成 stale/deprecated 的, 这里恢复。
+                cur.execute(
+                    f"UPDATE {REGISTRY_TABLE} SET status = 'heuristic', "
+                    "role = 'corroborate' WHERE signal_key = 'q2_event_path'")
+                # q5c_struct_3d 由 row_evidence 按 advance/mid_diverge/high_stall
+                # 写(11 档映射), 仍有效; 之前误列入 stale 名单, 这里恢复。
+                cur.execute(
+                    f"UPDATE {REGISTRY_TABLE} SET status = 'shadow' "
+                    "WHERE signal_key = 'q5c_struct_3d'")
                 # Q3b/Q4b 的规则与事件佐证: 原来用写死的 6 档常数(11 档下 stage
                 # 永远匹配不上, 会静默落到 else 默认值)。改成 11 档实测基率表,
                 # 不可算的档写 unavailable 而不是 0。
@@ -749,7 +761,6 @@ def main() -> None:
                         ("q4b_b1_ebb", "q4b_n3_ebb"),
                         ("q5c_b1_burst_3d", "q5c_hmm_ml_burst_3d"),
                         ("q5c_ml_burst_3d", "q5c_hmm_ml_burst_3d"),
-                        ("q5c_struct_3d", "q5c_burst_3d_v2"),
                         ("q6_event_evt_v5", "q6_event_evt_v7"),
                         ("q6_event_evt_v6", "q6_event_evt_v7"),
                         ("q8_rule_decision", "q8_rule_decision_v2")):

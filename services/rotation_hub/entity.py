@@ -16,7 +16,8 @@ from services.rotation_state.model import STAGE_LABELS
 from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
 from services.rotation_state.store import get_detail, load_entity_history
-from services.rotation_state.state_roles import ebb_prob, in_role, start_prob
+from services.rotation_state.state_roles import (HMM_UP, ebb_prob, in_role,
+                                                 start_prob)
 from services.rotation_state.versions import MAIN as STATE_VERSION
 from services.rotation_state.versions import is_hmm
 
@@ -907,14 +908,20 @@ def _build_row_answers(detail: Dict[str, Any],
     # "已启动" 用状态角色判定: 六档是 ferment/advance/climax, 11 档是向上动档,
     # 写死档名在切换口径后会永远走 else 分支(显示"未来启动未覆盖")。
     started_now = in_role(stage, "started") if stage else False
+    # 11 档的"向上动档"里还有低位异动/高位滞涨/高位冲高这类不在 started 里的档:
+    # 它们已经在向上动的路上, 起点白名单(冰点/缩量/分歧/高位横盘)不包含它们,
+    # 所以概率无定义, 文案要说清"已在向上动档"而不是"未覆盖"。
+    up_now = bool(stage) and is_hmm() and (stage in HMM_UP)
     if started_now:
         ans = f"已在{_label_of(stage)}，不算新启动"
+    elif up_now:
+        ans = f"已在向上动档（{_label_of(stage)}），不再计算启动概率"
     elif p_next is not None:
         ans = f"未来 3 日启动 {_pct_text(p_next)}{q3b_tag}"
     else:
-        ans = "未来启动未覆盖"
+        ans = "当前档不在启动起点集合（非静档），启动概率无定义"
     add("Q3b", "未来启动", ans,
-        ("not_applicable" if started_now
+        ("not_applicable" if (started_now or up_now)
          else ("shadow" if q3b_tag else detail.get("start_next3_status"))
          or ("shadow" if p_next is not None else "unavailable")), 3)
 
