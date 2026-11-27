@@ -359,6 +359,12 @@ def run_steps(start: str, end: str, event_start: str,
         from services.rotation_hub.row_evidence import build_day as build_row_evidence
         _do("row_evidence", lambda: build_row_evidence(end))
 
+    # Q0 市场环境(q0_xsec_market_regime)原来只由 manual 脚本 run_row_healthcheck.py
+    # 写, 不进每日链路 → 2026-11-16 之后停更。这里补进默认步骤。
+    if "market_xsec" in steps:
+        from services.rotation_hub.market_xsec import persist as persist_xsec
+        _do("market_xsec", lambda: persist_xsec(end, end))
+
     if "ml" in steps:
         from services.rotation_ml.predict import predict
         from services.rotation_ml.evaluate import evaluate
@@ -519,8 +525,8 @@ def main():
     parser.add_argument("--catchup-days", type=int, default=30,
                         help="漏跑后自动补齐的最大交易日数")
     parser.add_argument("--event-days", type=int, default=30, help="事件重算交易日数")
-    parser.add_argument("--steps", default="members,micro_features,chain,state_v2,hmm,events,ignition,event_bridge,row_evidence,ml,three_axis,p5,stage,state_card,hmm_shadow,q5c_shadow,q5c_primary,b1,catchup,observation",
-                        help="逗号分隔, 可选 members/micro_features/chain/state_v2/hmm/events/ignition/event_bridge/row_evidence/ml/three_axis/p5/stage/state_card/q5c_shadow/q5c_primary/b1/catchup/observation")
+    parser.add_argument("--steps", default="members,micro_features,chain,state_v2,hmm,events,ignition,event_bridge,row_evidence,market_xsec,ml,three_axis,p5,stage,state_card,hmm_shadow,q5c_shadow,q5c_primary,b1,catchup,observation",
+                        help="逗号分隔, 可选 members/micro_features/chain/state_v2/hmm/events/ignition/event_bridge/row_evidence/market_xsec/ml/three_axis/p5/stage/state_card/q5c_shadow/q5c_primary/b1/catchup/observation")
     args = parser.parse_args()
 
     end = args.end or _latest_trade_date()

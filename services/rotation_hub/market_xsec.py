@@ -277,16 +277,28 @@ def latest_state(start: str, end: str,
 
 def persist(start: str, end: str,
             signal_key: str = "q0_xsec_market_regime",
-            status: str = "shadow") -> Dict[str, Any]:
-    """影子写入长表: entity_type=market, entity_code=ALL."""
+            status: str = "shadow",
+            lookback_days: int = 420) -> Dict[str, Any]:
+    """影子写入长表: entity_type=market, entity_code=ALL.
+
+    score 里的截面分位与滚动分位需要长历史, 只给 start..end 会让 level 全空
+    (2026-11-27 实测: 只传 11-16~11-26 时 level 非空 0/9)。所以这里用
+    start-lookback_days 起算, 但只删/写 [start, end] 区间, 不动更早历史。
+    """
+    from datetime import date, timedelta
+
     from psycopg2.extras import Json, execute_values
 
     from services.rotation.rotation_core import get_connection
 
-    df = build_xsec(start, end)
+    build_start = (date.fromisoformat(start)
+                   - timedelta(days=lookback_days)).isoformat()
+    df = build_xsec(build_start, end)
     if df.empty:
         return {"ok": False, "message": "无市场情绪数据"}
     df = df[df["level"].notna()]
+    # 只回填请求区间, 其余历史保持原样
+    df = df[df["trade_date"].astype(str) >= start]
     params = []
     for r in df.itertuples():
         ev = {

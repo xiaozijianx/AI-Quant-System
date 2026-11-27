@@ -688,14 +688,18 @@ def main() -> None:
                                  "强度观察 0.119 / 事件观察 0.094 / 无事件 0.079",
                         "state_version": "hmm11",
                     }, ensure_ascii=False),))
-                # 11 档下事件质量分不参与展示(train() 已 SystemExit), 标记过期
-                # (status 枚举只有 validated/shadow/experimental/heuristic/stale/unavailable)
+                # 注意: q6_event_quality 有两条来源——row_evidence 的规则型
+                # (B1a/B3 退潮确认强度, 仍然有效) 与 rotation_ml/event_quality 的
+                # ML 版(evt_v5 + 未来 10 日超额, 已退役)。只有后者退役, 前者继续
+                # 作为 Q6 的佐证展示, 所以这里保持 shadow, 只在 evidence 里注明。
                 cur.execute(
-                    f"UPDATE {REGISTRY_TABLE} SET status = 'stale', "
+                    f"UPDATE {REGISTRY_TABLE} SET status = 'shadow', "
                     "evidence = COALESCE(evidence, '{}'::jsonb) || %s::jsonb "
                     "WHERE signal_key = 'q6_event_quality'",
-                    (_json.dumps({"retired": "11 档下不展示: 原模型按 evt_v5 + 未来 10 日超额训练, "
-                                             "实测事件对该口径无 edge"}, ensure_ascii=False),))
+                    (_json.dumps({"producer": "row_evidence(规则型): B1a/B3 退潮确认强度",
+                                  "ml_variant": "rotation_ml/event_quality 已退役: "
+                                                "evt_v5 + 未来 10 日超额训练, 实测无 edge",
+                                  "state_version": "hmm11"}, ensure_ascii=False),))
                 # Q3b/Q4b 的规则与事件佐证: 原来用写死的 6 档常数(11 档下 stage
                 # 永远匹配不上, 会静默落到 else 默认值)。改成 11 档实测基率表,
                 # 不可算的档写 unavailable 而不是 0。

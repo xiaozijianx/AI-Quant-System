@@ -887,11 +887,18 @@ def _load_parts(date: str) -> Dict[str, Any]:
                s.breadth_up_ratio, s.turnover_pct, s.inputs, s.data_quality,
                s.risk_flags,
                v.evidence AS v2_evidence,
+               -- 11 档下 v.evidence 是 HMM 证据(没有 v5_s/accel_s), 但 Q3a 的截面
+               -- 启动分仍需要这两列, 所以额外取一份 state_v2 的证据做兜底(v2 每日
+               -- 仍在算, 只是不再是主口径)。六档口径下两者相同。
+               v2e.evidence AS v2_evidence_aux,
                (v.stage IS NOT NULL) AS has_v2
         FROM {state_table()} s
         LEFT JOIN trade_rotation_state_stage_v2 v
           ON v.trade_date = s.trade_date AND v.entity_key = s.entity_key
          AND v.state_version = '{STATE_VERSION}' AND v.entity_type = 'concept'
+        LEFT JOIN trade_rotation_state_stage_v2 v2e
+          ON v2e.trade_date = s.trade_date AND v2e.entity_key = s.entity_key
+         AND v2e.state_version = 'state_v2' AND v2e.entity_type = 'concept'
         WHERE s.trade_date = %s AND s.entity_type = 'concept'
         """, (date,))
     scores = execute_query(
@@ -2125,14 +2132,22 @@ def compute_day(date: str, prior: Dict[str, Any],
         })
 
     # Q3a × XSEC: 当日启动候选分的截面分位 (连续量, 非二值)
+    # 11 档下主口径证据只有 HMM 字段, v5_s/accel_s 仍在 state_v2 证据里
+    # (v2_evidence_aux), 用它补, 否则整列会变成 None(2026-11-27 修)。
+    def _xsec_ev(r: Dict[str, Any]) -> Dict[str, Any]:
+        ev = r.get("v2_evidence")
+        if not isinstance(ev, dict) or ev.get("v5_s") is None:
+            ev = r.get("v2_evidence_aux")
+        return ev if isinstance(ev, dict) else {}
+
     xdf = pd.DataFrame.from_records([
         {"code": str(r["concept_code"]),
-         "v5_s": (r.get("v2_evidence") or {}).get("v5_s"),
-         "accel_s": (r.get("v2_evidence") or {}).get("accel_s"),
-         "breadth": (r.get("v2_evidence") or {}).get("breadth_up_ratio"),
-         "ppos": (r.get("v2_evidence") or {}).get("ppos")}
+         "v5_s": _xsec_ev(r).get("v5_s"),
+         "accel_s": _xsec_ev(r).get("accel_s"),
+         "breadth": _xsec_ev(r).get("breadth_up_ratio"),
+         "ppos": _xsec_ev(r).get("ppos")}
         for r in parts["state"]
-        if isinstance(r.get("v2_evidence"), dict)
+        if _xsec_ev(r)
     ])
     xs_map: Dict[str, float] = {}
     if not xdf.empty:

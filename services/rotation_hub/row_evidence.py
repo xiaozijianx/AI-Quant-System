@@ -32,7 +32,16 @@ SIGNAL_KEYS = ("q1_structure_conflict", "q4a_micro_fragility",
                "q6_event_quality", "q3b_evidence_3d", "q5c_struct_3d")
 MICRO_KEYS = ("seal_n", "seal_rate", "fail_rate", "open_times_med",
               "first_seal_min", "margin_net_ratio", "touch_n", "lhb_n")
-WEAK_STAGES = ("ice", "unknown", "ebb", "diverge")
+# 阶段集合随状态口径走。六档写的是人工规则阶段名, 11 档下 ebb/diverge 不存在,
+# 直接沿用会让"弱阶段/结构证据"这两个佐证静默命中 0 行(2026-11-27 修)。
+# 11 档的对应关系取自 STATE_ROLES 的 PROJECTION_11_TO_6: ebb←mid_shrink,
+# diverge←mid_diverge/high_stall。
+if is_hmm():
+    WEAK_STAGES = ("ice", "mid_shrink", "mid_diverge", "high_stall")
+    Q5C_STRUCT_STAGES = ("advance", "mid_diverge", "high_stall")
+else:
+    WEAK_STAGES = ("ice", "unknown", "ebb", "diverge")
+    Q5C_STRUCT_STAGES = ("advance", "diverge")
 EVENT_TYPES = ("E1", "B1a", "B3")
 _REGISTRY_READY = False
 
@@ -273,7 +282,7 @@ def build_day(date: str) -> Dict[str, Any]:
             ("seal_n", "touch_n")):
         rows.append((code, key, value, label, ev))
     for code, key, value, label, ev in _stage_evidence(
-            micro, stages, ("advance", "diverge"), "q5c_struct_3d",
+            micro, stages, Q5C_STRUCT_STAGES, "q5c_struct_3d",
             ("lhb_n", "seal_n", "touch_n")):
         rows.append((code, key, value, label, ev))
 
