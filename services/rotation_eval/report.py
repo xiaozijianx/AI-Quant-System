@@ -14,6 +14,9 @@ import pandas as pd
 
 from . import dataset as ds
 from . import metrics as mt
+from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
+from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS_BY_IDX
+from services.rotation_state.versions import is_hmm
 
 STAGE_LABELS = {
     "advance": "主升",
@@ -24,6 +27,14 @@ STAGE_LABELS = {
     "ebb": "退潮",
     "ice": "冰点",
 }
+
+# 11 档: stage_v2 里就是英文键, 直接映射到中文, 不走六档那张表。
+HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS_BY_IDX[k] for k in _HMM_KEYS}
+
+
+def _stage_label(group: Any) -> Any:
+    table = HMM_LABELS if is_hmm() else STAGE_LABELS
+    return table.get(group, group)
 
 FACTORS = [
     ("mom10_z", "动量 Z(10)"),
@@ -111,7 +122,7 @@ def _round_groups(rows, ret_cols) -> list:
     out = []
     for r in rows:
         item = {"group": r["group"], "rows": r["rows"], "days": r["days"],
-                "label": STAGE_LABELS.get(r["group"], r["group"])}
+                "label": _stage_label(r["group"])}
         for c in ret_cols:
             item[c] = _r(r.get(c), 5)
         out.append(item)
@@ -272,12 +283,14 @@ def _stage_review(stages: list) -> dict:
     top = max(stages, key=lambda x: x.get("rows") or 0)
     share = top.get("share") or 0.0
     note = (
-        "当前阈值: 热度 0.55/0.75/0.30, 广度 0.50/0.30, 拥挤 0.70, 断板 0.70; "
-        f"{top.get('label') or top.get('group')} 占 {share * 100:.1f}%, "
-        "阶段区分度不足。本报告只复核, 不修改阈值。"
+        ("阶段由 HMM 11 档模型给出(Emission 驱动), 没有人工阈值可复核; " if is_hmm() else
+         "当前阈值: 热度 0.55/0.75/0.30, 广度 0.50/0.30, 拥挤 0.70, 断板 0.70; ") +
+        f"{top.get('label') or top.get('group')} 占 {share * 100:.1f}%"
+        + ("" if is_hmm() else ", 阶段区分度不足")
+        + "。本报告只复核, 不修改阈值。"
     )
     return {
-        "thresholds": STAGE_THRESHOLDS,
+        "thresholds": None if is_hmm() else STAGE_THRESHOLDS,
         "top_stage": top.get("group"),
         "top_label": top.get("label"),
         "top_share": share,
