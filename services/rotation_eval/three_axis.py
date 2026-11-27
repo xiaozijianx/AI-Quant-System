@@ -21,6 +21,7 @@ from services.rotation.member_canon import snapshot_dates
 from services.rotation.rotation_core import execute_query, get_connection
 from services.rotation.table_router import rotation_table, state_table
 from services.rotation_state.state_roles import opp_gate_sources as gate_sources
+from services.rotation_state.state_roles import opp_watch_sources as watch_sources
 from services.rotation_state.versions import is_hmm
 
 from .eval_scope import event_version
@@ -235,10 +236,13 @@ def _tag(s_pct: Optional[float], o_pct: Optional[float],
     if is_hmm():
         sh = s_pct is not None and not pd.isna(s_pct) and s_pct >= 0.80
         strong = o_src in HMM_STRONG_SOURCES
+        watch = str(o_src or "") in watch_sources()
         if gate:
             return "强势机会" if strong else "机会观察"
         if rh:
             return "风险优先"
+        if watch:
+            return "事件观察"
         if sh:
             return "强度观察"
         return "无事件"
@@ -287,6 +291,8 @@ def _tag_v2(s_pct: Optional[float], o_pct: Optional[float],
             return "强势机会" if o_src in HMM_STRONG_SOURCES else "机会观察"
         if rh:
             return "风险优先"
+        if str(o_src or "") in watch_sources():
+            return "事件观察"
         if sh:
             return "强度观察"
         return "无事件"

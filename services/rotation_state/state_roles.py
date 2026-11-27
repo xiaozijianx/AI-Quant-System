@@ -134,6 +134,15 @@ OPP_GATE_SIX: Tuple[str, ...] = ("E1", "T1T2")
 # E2 虽然两切分同号(+7.2/+1.3)但弱且在 2026-10~11 窗口内为负(-2.5pp),
 # 只保留在 Q7 机会权重里给分, 不进 Q8 的门控, 免得把"机会观察"稀释成基线。
 OPP_GATE_HMM: Tuple[str, ...] = ("B0", "E5", "T1T2")
+# 非门控但仍有增量的事件(实测 burst: B3 +12.4pp / B1b +4.1pp / E2 -2.5pp)。
+# 它们不给"机会"主口径, 但要能在页面上看见, 不能被抹成"无事件机会"。
+OPP_WATCH_HMM: Tuple[str, ...] = ("B3", "B1b", "E2")
+
+
+def opp_watch_sources(version: str = None) -> Tuple[str, ...]:
+    """Q7 观察类事件源(不进机会主口径, 只做可见的佐证)。"""
+    v = version or ("hmm11" if _is_hmm_role() else SIX)
+    return OPP_WATCH_HMM if v == "hmm11" else ("E4", "B2")
 
 
 def opp_gate_sources(version: str = None) -> Tuple[str, ...]:

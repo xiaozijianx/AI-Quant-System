@@ -38,6 +38,7 @@ from services.rotation_state.state_roles import (
     HMM_LADDER, ebb_prob, in_role, prob_sum, project_to_six, start_prob,
 )
 from services.rotation_state.state_roles import opp_gate_sources as _opp_gate_sources
+from services.rotation_state.state_roles import opp_watch_sources as _opp_watch_sources
 from services.rotation_state.stage_hmm import STAGE_KEYS as HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS_BY_IDX
 from services.rotation_state.versions import HMM_VERSION, MAIN as STATE_VERSION
@@ -143,8 +144,10 @@ Q5C_IGNITE_TIERS = ("fading", "steady", "dormant")
 # 只用 E1/T1T2 做门控后: 覆盖 3.94%, 事件内 AUC 0.670, 头部超额 +2.49pp, 胜率 71.9%。
 # E4/B2 只作观察证据写入 q7_event_watch, 不计入机会分, 也不进 p_opportunity_5d。
 # 11 档(2026-11-27): E1 的状态迁移 AUC 0.495、对 3 日 burst 的两切分增量不同号, 退出门控;
-# 门控源改由 state_roles.opp_gate_sources() 给出 —— B0/E5/E2(两切分稳健) + T1T2。
+# 门控源改由 state_roles.opp_gate_sources() 给出 —— B0/E5/T1T2(两切分同号且非负);
+# E2 两切分同号但窗口内为负, 放观察源; B3/B1b 有 +4~+12pp 增量, 也放观察源。
 Q7_GATE_SOURCES = _opp_gate_sources()
+Q7_WATCH_SOURCES = _opp_watch_sources()
 # Q7 证据文案随口径: 六档是"事件内 AUC/超额"(收益口径), 11 档是"未来 3 日 burst 增量"。
 Q7_AUDIT_TEXT = (
     "事件→未来3日 burst 增量(两切分稳健): B0 +28.9/+22.3, E5 +5.2/+9.2, E2 +7.2/+1.3pp"
@@ -1575,15 +1578,24 @@ def compute_day(date: str, prior: Dict[str, Any],
                 },
             })
         elif opp is not None and opp_status == "validated":
-            # 观察类事件(E4/B2): 只留证据, 不进机会
+            # 观察类事件(E4/B2 六档; B3/B1b/E2 十一档): 只留证据, 不进机会主口径。
+            # 十一档下这些源对未来 3 日 burst 仍有 +4~+12pp 的增量, 所以保留数值并
+            # 标 experimental, 否则页面会把"有事件"错显示成"无事件机会"。
+            watch = opp_src in Q7_WATCH_SOURCES
             signals.append({
                 "signal_key": "q7_event_watch",
                 "value": round(float(opp), 4),
                 "status": "experimental",
+                "value_text": opp_src,
                 "evidence": {"source": opp_src,
-                             "note": "观察类事件, 不计入机会分"},
+                             "gate": list(Q7_GATE_SOURCES),
+                             "note": "观察类事件, 不计入机会主口径",
+                             "audit": Q7_AUDIT_TEXT},
             })
-            p_opp, opp_status, opp_src = None, "unavailable", "none"
+            if watch:
+                p_opp, opp_status = float(opp), "experimental"
+            else:
+                p_opp, opp_status, opp_src = None, "unavailable", "none"
         else:
             p_opp, opp_status, opp_src = None, "unavailable", "none"
 
