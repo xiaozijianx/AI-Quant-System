@@ -36,7 +36,7 @@ else:
     os.environ.setdefault("ROTATION_SHADOW", "1")
 
 from services.rotation.rotation_core import execute_query  # noqa: E402
-from services.rotation_state import q4b_calib, versions  # noqa: E402
+from services.rotation_state import level_calib, versions  # noqa: E402
 from services.rotation_hub import state_card  # noqa: E402
 from services.rotation_ml.state_model import predict_range  # noqa: E402
 
@@ -64,11 +64,11 @@ def backfill(start: str, end: str) -> Dict[str, Any]:
     priors = state_card.build_prior_series(prior_start, dates[-1])
     m1 = predict_range(dates[0], dates[-1], 1)
     m3 = predict_range(dates[0], dates[-1], 3)
-    # Q4b 水平校准要用"当日的预测", 回填期间逐日读影子表会拿不到早期的预测,
+    # Q3b/Q4b 水平校准要用"当日的预测", 回填期间逐日读信号表会拿不到早期的预测,
     # 直接把整窗预测灌进去(仍是逐日 point-in-time 的模型输出, 不含未来信息)。
-    primed = q4b_calib.prime_predictions(m3["probs"], prior_start, dates[-1])
-    print("prior+predict %.1fs, %d 个交易日, 校准预测 %d 行" % (
-        time.time() - t0, len(dates), primed))
+    primed = level_calib.prime_predictions(m3["probs"], prior_start, dates[-1])
+    print("prior+predict %.1fs, %d 个交易日, 校准预测 Q4b %d / Q3b %d 行" % (
+        time.time() - t0, len(dates), primed.get("q4b", 0), primed.get("q3b", 0)))
 
     out: Dict[str, Any] = {"ok": True, "days": 0, "signals": 0,
                            "card": 0, "q2": 0, "start": dates[0],
