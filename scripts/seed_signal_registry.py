@@ -671,15 +671,17 @@ def main() -> None:
                     (_json.dumps({"axis": "opportunity",
                                   "sources": ["structural"]}, ensure_ascii=False),
                      _json.dumps({
-                         "method": "structural_opportunity",
-                         "formula": "0.45*(1-ppos250) + 0.35*up_behavior - 0.20*overheat",
-                         "note": "11 档: 机会 = 结构机会(位置空间 + 上行迹象 - 过热),"
-                                 " 所有概念每天都有值, 不再要求事件触发; 事件/点火只作解释",
-                         "audit": "近 4 个月 10 日相对超额 top 五分位 +1.18% vs bottom"
-                                  " -1.59%; 全历史 +0.53% vs +0.41%(方向一致但弱);"
-                                  " 属结构筛选, 非收益预测",
-                         "replaced": "2026-11-27 前的门控版(事件 B0/E5/E2/T1T2)只覆盖"
-                                     " 7/324 行, 且事件对未来 10 日超额无增量",
+                         "method": "structural_migration_p10",
+                         "formula": "P(未来 10 日走高到更强档 | 当日档位), 全历史转移先验",
+                         "note": "11 档: 结构机会 = 档位的上行迁移概率(ice 0.766 / low_shift 0.626"
+                                 " / mid_diverge 0.498 / high_flat 0.250 / advance 0.183),"
+                                 " 所有概念每天都有值; 绝对阈值 0.60/0.40 分高中低",
+                         "audit": "对'未来 10 日是否真的上行迁移' AUC 0.698"
+                                  "(2025 0.747 / 2026 0.715); 对 10 日相对超额无 edge"
+                                  "(顶 10% -0.03% / 底 10% +0.22%), 属结构筛选, 非收益预测",
+                         "replaced": "2026-11-27 的门控版(7/324 行有值)与线性版"
+                                     "(位置+迹象-过热, 迁移 AUC 仅 0.669);"
+                                     " 收益拟合版会随窗口翻转(climax 全历史 +0.64% vs 近 4 月 -4.65%)",
                          "state_version": "hmm11",
                      }, ensure_ascii=False)))
                 cur.execute(

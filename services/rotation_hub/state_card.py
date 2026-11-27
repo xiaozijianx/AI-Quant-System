@@ -158,9 +158,10 @@ Q5C_IGNITE_TIERS = ("fading", "steady", "dormant")
 # E2 两切分同号但窗口内为负, 放观察源; B3/B1b 有 +4~+12pp 增量, 也放观察源。
 Q7_GATE_SOURCES = _opp_gate_sources()
 Q7_WATCH_SOURCES = _opp_watch_sources()
-# Q7 证据文案随口径: 六档是"事件内 AUC/超额"(收益口径), 11 档是"未来 3 日 burst 增量"。
+# Q7 证据文案随口径: 六档是"事件内 AUC/超额"(收益口径), 11 档是"结构上行迁移概率"。
 Q7_AUDIT_TEXT = (
-    "结构机会: 0.45x位置空间(1-ppos250) + 0.35x上行迹象 - 0.20x过热; 非收益预测"
+    "结构机会: 该档位未来 10 日走高到更强档的转移概率(全历史估计); "
+    "对上行迁移 AUC 0.698(2025 0.747 / 2026 0.715), 对 10 日超额无 edge, 非收益预测"
     if STATE_VERSION == HMM_VERSION
     else "事件内 AUC 0.670, 头部超额 +2.49pp, 胜率 71.9%, 覆盖 3.94%"
 )
@@ -1618,16 +1619,17 @@ def compute_day(date: str, prior: Dict[str, Any],
         # 依据是 evt_v7 事件对未来 3 日 burst 的两切分稳健增量, 见 state_roles.opp_gate_sources)。
         opp_gate = (opp_status == "validated" and opp_src in Q7_GATE_SOURCES)
         if HMM_MAIN:
-            # 11 档二次定稿(2026-11-27): 机会轴改为**结构机会**(位置空间+上行迹象-过热),
-            # 不再要求事件触发, 324 行每天都有值。理由: 事件门控版只有 7/324 行有值;
-            # 事件对未来 10 日超额没有增量; 用历史超额拟合档位会随窗口翻转。
+            # 11 档三次定稿(2026-11-27): 机会轴 = 结构上行迁移概率(该档位未来 10 日
+            # 走高到更强档的转移先验), 不再要求事件触发, 324 行每天都有值。
+            # 理由: 事件门控版只有 7/324 行有值; 事件对未来 10 日超额无增量;
+            # 用历史超额拟合档位会随窗口翻转; 线性"位置+迹象-过热"对上行迁移 AUC 只有 0.669。
             signals.append({
                 "signal_key": "q7_event_opportunity",
                 "value": round(p_opp, 4),
                 "status": "validated",
                 "evidence": {
                     "source": opp_src,
-                    "role": "主口径: 结构机会(位置空间+上行迹象-过热), 非收益预测",
+                    "role": "主口径: 结构机会 = P(未来 10 日走高|档位), 非收益预测",
                     "audit": Q7_AUDIT_TEXT,
                 },
             })

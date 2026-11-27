@@ -53,21 +53,19 @@ HMM_OPP_CARRY_DAYS = 3
 # E2 单测为负(窗口内 -2.5pp), 只放在权重里给分, 不单独算"强势机会"。
 HMM_STRONG_SOURCES = ("B0", "T1T2")
 
-# 11 档机会轴(2026-11-27 二次定稿): 事件门控版在 11 档下只有 7/324 行有值,
-# 且事件在 "未来 10 日相对超额" 上没有增量(E1 +0.46pp / E4 +0.27 / B2 -0.10);
-# 用历史超额拟合档位又会随窗口翻转(climax 全历史 +0.64% vs 近 4 月 -4.65%),
-# 所以机会轴改为**结构机会**, 不预测收益:
-#   机会 = 位置空间(1-ppos250) x 0.45 + 上行迹象(低位启动/中位涨停/主升) x 0.35
-#          - 过热(高位滞涨/横盘/冲高/高潮) x 0.20
-# 验收(2026-11-27): 近 4 个月 top 五分位 10 日超额 +1.18% vs bottom -1.59%;
-# 全历史 +0.53% vs +0.41%(方向一致但很弱)。页面须标注"结构性指标, 非收益预测"。
-HMM_OPP_W_POS = 0.45
-HMM_OPP_W_UP = 0.35
-HMM_OPP_W_HOT = 0.20
-HMM_UP_STAGES = ("low_start", "mid_limit", "advance")
-HMM_HOT_STAGES = ("high_stall", "high_flat", "high_spike", "climax")
-# Q8 分档阈值: 机会分位与风险分位各按三分位切(实测九宫格 10 日超额单调:
-# 高机会/低风险 +1.51% -> 低机会/高风险 -3.08%)。
+# 11 档机会轴(2026-11-27 三次定稿): 结构机会 = 该档位"未来 10 日走高到更强档"的
+# 转移先验概率, 来自 trade_rotation_state_transition(horizon=10, 全历史估计)。
+# 定稿依据:
+#   1) 事件门控版只有 7/324 行有值, 且事件对未来 10 日超额无增量;
+#   2) 用历史超额拟合档位会随窗口翻转(climax 全历史 +0.64% vs 近 4 月 -4.65%);
+#   3) 线性"位置+迹象-过热"版对 10 日超额顶底差 +0.80pp, 但对上行迁移 AUC 仅 0.669;
+#      纯转移概率版对"是否真的上行迁移" AUC 0.698(2025 0.747 / 2026 0.715), 更稳。
+# 它不预测收益(纯概率版 10 日相对超额顶底差 -0.25pp), 页面须标注"结构性指标, 非收益预测"。
+HMM_OPP_HORIZON = 10
+# 机会侧绝对阈值(见 _hmm_tag docstring): 0.60 以上算"结构机会高", 0.40 以下算低。
+HMM_OPP_HI = 0.60
+HMM_OPP_LO = 0.40
+# Q8 风险侧阈值: 风险分位按三分位切。
 HMM_TAG_HI = 2.0 / 3.0
 HMM_TAG_LO = 1.0 / 3.0
 # Risk 轴 2026-11-15 起与 Q4a 主口径 q4a_risk_v2 同源:
@@ -139,17 +137,54 @@ def _load_opportunity(date: str) -> pd.DataFrame:
     return out
 
 
-def _load_opportunity_hmm(date: str) -> pd.DataFrame:
-    """11 档结构机会轴: 位置空间 + 上行迹象 - 过热 (不是收益预测).
+_HMM_UP10_CACHE: Optional[Dict[str, float]] = None
 
-    口径见模块顶部常量注释。所有概念每天都有值(不再要求事件触发),
-    opportunity_pct 是当日截面 rank, 供 Q8 分档。
+
+def _hmm_up10() -> Dict[str, float]:
+    """各 11 档"未来 10 日走高到更强档"的转移先验概率(进程内缓存).
+
+    from/to 在 transition 表里存的是 int 编号(0..10), 必须先经 STAGE_KEYS
+    折成英文档名, 否则 rank 比较会静默失配(踩过)。
+    """
+    global _HMM_UP10_CACHE
+    if _HMM_UP10_CACHE is not None:
+        return _HMM_UP10_CACHE
+    from services.rotation_state.stage_hmm import STAGE_KEYS
+    from services.rotation_state.state_roles import HMM_LADDER
+
+    rank = {s: i for i, s in enumerate(HMM_LADDER)}
+    rows = execute_query(
+        """
+        SELECT from_stage, to_stage, prob
+        FROM trade_rotation_state_transition
+        WHERE state_version = %s AND horizon = %s
+        """, (STATE_VERSION, HMM_OPP_HORIZON))
+    acc: Dict[str, float] = {}
+    for r in rows:
+        try:
+            fs = STAGE_KEYS.get(int(r["from_stage"]))
+            ts = STAGE_KEYS.get(int(r["to_stage"]))
+        except (TypeError, ValueError):
+            continue
+        if not fs or not ts or fs not in rank or ts not in rank:
+            continue
+        if rank[ts] > rank[fs]:
+            acc[fs] = acc.get(fs, 0.0) + float(r["prob"])
+    _HMM_UP10_CACHE = acc
+    return acc
+
+
+def _load_opportunity_hmm(date: str) -> pd.DataFrame:
+    """11 档结构机会轴: P(未来 10 日走高|档位), 截面分位。
+
+    它是"结构上还有没有向上迁移的可能", 不是收益预测:
+    对上行迁移的 AUC 0.698(2025 0.747 / 2026 0.715), 对 10 日相对超额无 edge。
+    所有概念每天都有值(不依赖事件触发)。
     """
     cols = ["concept_code", "opportunity_score", "opportunity_pct", "opportunity_source"]
     rows = execute_query(
         """
-        SELECT entity_key AS concept_code, stage,
-               (evidence->>'ppos250')::float AS ppos250
+        SELECT entity_key AS concept_code, stage
         FROM trade_rotation_state_stage_v2
         WHERE state_version = %s AND entity_type = 'concept' AND trade_date = %s
         """, (STATE_VERSION, date))
@@ -157,16 +192,15 @@ def _load_opportunity_hmm(date: str) -> pd.DataFrame:
     if df.empty:
         return pd.DataFrame(columns=cols)
     df["concept_code"] = df["concept_code"].astype(str)
-    pos = pd.to_numeric(df["ppos250"], errors="coerce").clip(0, 1).fillna(0.5)
-    up = df["stage"].isin(HMM_UP_STAGES).astype(float)
-    hot = df["stage"].isin(HMM_HOT_STAGES).astype(float)
-    raw = (HMM_OPP_W_POS * (1.0 - pos)
-           + HMM_OPP_W_UP * up
-           - HMM_OPP_W_HOT * hot)
+    up10 = _hmm_up10()
+    raw = df["stage"].map(up10).fillna(0.0).astype(float)
     out = pd.DataFrame({
         "concept_code": df["concept_code"],
         "opportunity_score": raw.round(4),
-        "opportunity_pct": raw.rank(pct=True).round(6),
+        # 不做当日 rank: 档位只有 11 个取值, 当日出现 3 个档时会有 200+ 行并列,
+        # rank 会把并列块压到 0.35(冰点最高却是中位), 与"结构机会"含义相反。
+        # 直接用概率本身: 0.766 = 该档历史上有 76.6% 概率 10 日内走高。
+        "opportunity_pct": raw.round(6),
         "opportunity_source": "structural",
     })
     return out
@@ -211,21 +245,35 @@ def _load_q5b_tier(date: str) -> pd.DataFrame:
 
 
 def _hmm_tag(o_pct: Optional[float], r_pct: Optional[float]) -> str:
-    """11 档 Q8 标签: 机会三分位 x 风险三分位.
+    """11 档 Q8 标签: 结构机会(绝对概率) x 风险三分位.
 
-    实测(2026-08~11, 未来 10 日相对超额): 高机会/低风险 +1.51%, 高/中 +0.84%,
-    中/低 +0.86%, 高/高 +0.49%, 中/中 +0.31%, 低/低 +0.48%,
-    中/高 -0.49%, 低/中 -1.10%, 低/高 -3.08%。按此把九格并成五档, 不追均匀。
+    机会侧用**绝对阈值**而非当日分位: speak 的是"这一档未来 10 天上行概率",
+    0.60/0.40 是语义上的高低分界(ice 0.766 / low_shift 0.626 / mid_diverge 0.498 /
+    high_flat 0.250 / advance 0.183)。当日若只有 3 个档, 分位会把并列块压到中位,
+    标签就失真了。
+    风险侧仍按当日三分位(R 轴本来就是截面指标)。
+    实测(2026-08~11, 未来 10 日相对超额)九宫格: 高机会/低风险 +1.51%, 高/高 +0.49%,
+    低/高 -3.08% —— 合并成五档, 不追均匀。
     """
-    def lvl(x):
+    def o_lvl(x):
         if x is None or pd.isna(x):
             return 1  # 缺失按"中"处理, 不让缺值变成极端标签
+        if x >= HMM_OPP_HI:
+            return 2
+        if x <= HMM_OPP_LO:
+            return 0
+        return 1
+
+    def r_lvl(x):
+        if x is None or pd.isna(x):
+            return 1
         if x >= HMM_TAG_HI:
             return 2
         if x <= HMM_TAG_LO:
             return 0
         return 1
-    o, r = lvl(o_pct), lvl(r_pct)
+
+    o, r = o_lvl(o_pct), r_lvl(r_pct)
     if o == 2 and r == 0:
         return "强势机会"
     if (o == 2 and r == 1) or (o == 1 and r == 0):
