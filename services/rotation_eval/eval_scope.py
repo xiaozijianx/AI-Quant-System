@@ -1,0 +1,123 @@
+# -*- coding: utf-8 -*-
+"""评估页口径适配层(2026-11-27, P6 切口径后的"再补")。
+
+背景: `services/rotation_eval/*` 原本自成一套 —— 事件读 `evt_v5`(2026-11-13 之后的
+数据根本不存在)、状态标签读 `trade_rotation_state_base.stage`(人工规则六档)、
+行体检的靶子表按六档名写死。主口径切到 hmm11 之后, 这些地方不会报错, 只会
+"算出一堆和主口径对不上的数字"。
+
+本模块把口径收在一处:
+- `event_version()`: 事件版本随主口径走(hmm11→evt_v7, 否则 evt_v6);
+- `target_events()` / `confirm_target()` / `event_target()`: 靶子表;
+  hmm 侧用 P2-0 样本外验证过的靶子(见 docs/概念轮动-HMM11档替换计划 的 P2-0);
+- `state_version()`: 读 stage_v2 时用哪版 state_version;
+- `start_stages()` / `early_stages()` / `started_stages()`: 语义集合;
+- `is_rise()` / `is_fall()`: 走高/走低判据(直接转发 state_roles, 保证与主链路同源)。
+
+原则: 六档口径的分支原样保留(回滚后行为不变), 新增的只有 hmm 分支。
+"""
+from __future__ import annotations
+
+from typing import Dict, Tuple
+
+from services.rotation_state.state_roles import (  # noqa: F401  (re-export)
+    is_fall,
+    is_rise,
+    members as role_members,
+)
+from services.rotation_state.versions import MAIN as STATE_VERSION
+from services.rotation_state.versions import is_hmm
+
+# ---- 六档(既有口径, 回滚用) ----
+TARGET_EVENTS_SIX: Dict[str, Tuple[str, ...]] = {
+    "ferment": ("E1", "E4"),
+    "advance": ("E2",),
+    "climax": ("B0", "B1b"),
+    "diverge": ("B1a", "B1b"),
+    "ebb": ("B1a",),
+}
+CONFIRM_TARGET_SIX: Dict[str, Tuple[str, ...]] = {"B3": ("ebb",)}
+EVENT_TARGET_SIX: Dict[str, Tuple[str, ...]] = {
+    "E1": ("ferment",), "E4": ("ferment",),
+    "E2": ("advance",), "B0": ("climax",),
+    "B1a": ("diverge", "ebb"), "B1b": ("diverge", "climax"),
+    "B3": ("ebb",), "B2": ("ebb",), "E3": ("diverge",),
+}
+OBSERVE_EVENTS_SIX: Tuple[str, ...] = ("E3", "B2")
+
+# ---- 十一档(P2-0 样本外验证版) ----
+# 只登记"两个切分同号、OOS 增量 ≥ +8pp"的靶子; E1/B0 不定靶, E3/B2 观察类。
+TARGET_EVENTS_HMM: Dict[str, Tuple[str, ...]] = {
+    "mid_diverge": ("E4", "B3"),
+    "mid_limit": ("B1a", "B3"),
+    "high_stall": ("E2",),
+    "high_flat": ("E2", "B1b"),
+    "high_spike": ("E2",),
+    "advance": ("B1b",),
+}
+CONFIRM_TARGET_HMM: Dict[str, Tuple[str, ...]] = {
+    "B3": ("mid_diverge", "mid_limit"),
+}
+EVENT_TARGET_HMM: Dict[str, Tuple[str, ...]] = {
+    "E4": ("mid_diverge",),
+    "B1a": ("mid_limit",),
+    "B3": ("mid_diverge", "mid_limit"),
+    "E2": ("high_stall", "high_flat", "high_spike"),
+    "B1b": ("high_flat", "advance"),
+    "E1": (),
+    "B0": (),
+    "E3": (),
+    "B2": (),
+}
+OBSERVE_EVENTS_HMM: Tuple[str, ...] = ("E1", "E3", "B0", "B2")
+
+
+def state_version() -> str:
+    """读 stage_v2 时用的 state_version。"""
+    return STATE_VERSION
+
+
+def event_version() -> str:
+    """事件表的 event_version; 与生产 events 步骤写的版本一致。"""
+    return "evt_v7" if is_hmm() else "evt_v6"
+
+
+def target_events() -> Dict[str, Tuple[str, ...]]:
+    return TARGET_EVENTS_HMM if is_hmm() else TARGET_EVENTS_SIX
+
+
+def confirm_target() -> Dict[str, Tuple[str, ...]]:
+    return CONFIRM_TARGET_HMM if is_hmm() else CONFIRM_TARGET_SIX
+
+
+def event_target() -> Dict[str, Tuple[str, ...]]:
+    return EVENT_TARGET_HMM if is_hmm() else EVENT_TARGET_SIX
+
+
+def observe_events() -> Tuple[str, ...]:
+    return OBSERVE_EVENTS_HMM if is_hmm() else OBSERVE_EVENTS_SIX
+
+
+def start_stages() -> Tuple[str, ...]:
+    """启动档(用于"进入启动"类标签)。"""
+    return role_members("start")
+
+
+def started_stages() -> Tuple[str, ...]:
+    """已启动档(启动 + 高潮), 用于"是否已经在启动里"。"""
+    return role_members("started")
+
+
+def early_stages() -> Tuple[str, ...]:
+    """早期/弱势档(启动前的观察窗口)。"""
+    return role_members("weak")
+
+
+def describe() -> Dict[str, object]:
+    return {
+        "is_hmm": is_hmm(),
+        "state_version": state_version(),
+        "event_version": event_version(),
+        "targets": sorted(target_events()),
+        "observe": list(observe_events()),
+    }

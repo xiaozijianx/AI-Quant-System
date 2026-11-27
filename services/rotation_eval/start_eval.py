@@ -23,6 +23,7 @@ import pandas as pd
 from services.rotation.rotation_core import execute_query
 from services.rotation.table_router import state_table
 from services.rotation_state.versions import MAIN as STATE_VERSION
+from services.rotation_eval.eval_scope import event_version, start_stages as start_stages_of
 
 TOP_FRAC = 0.10
 THRESHOLDS = (0.20, 0.30, 0.50)
@@ -46,13 +47,14 @@ def _load(start: str, end: str) -> pd.DataFrame:
     e1 = execute_query(
         """
         SELECT trade_date, concept_code FROM rotation_event_label
-        WHERE event_version = 'evt_v6' AND event_type = 'E1'
+        WHERE event_version = %s AND event_type = 'E1'
           AND trade_date BETWEEN %s AND %s
-        """, (start, end))
+        """, (event_version(), start, end))
     e1_set = {(str(r["trade_date"])[:10], str(r["concept_code"])) for r in e1}
     g = df.groupby("concept_code", sort=False)
     df["prev_stage"] = g["stage"].shift(1)
-    start_stages = ("ferment", "advance")
+    # 六档: 从非 ferment/advance 进入发酵/主升; 11 档: 按语义角色取启动档
+    start_stages = start_stages_of()
     trans = (df["stage"].isin(start_stages)
              & ~df["prev_stage"].isin(start_stages))
     df["event"] = [bool((d, c) in e1_set) or bool(t)

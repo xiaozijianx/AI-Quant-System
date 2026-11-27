@@ -149,6 +149,29 @@ def ebb_targets(stage: str) -> Tuple[str, ...]:
     return tuple(k for k in HMM_WEAK if HMM_RANK[k] < r)
 
 
+def is_rise(prev, cur) -> bool:
+    """一次迁移是否"走高": 落点是向上动档, 且强弱序严格高于起点。
+
+    评估/标签层用这个, 不要自己写 `cur in (...) and rank(...)`, 否则口径会漂。
+    """
+    if not prev or not cur:
+        return False
+    rp, rc = HMM_RANK.get(str(prev)), HMM_RANK.get(str(cur))
+    if rp is None or rc is None or rc <= rp:
+        return False
+    return str(cur) in HMM_UP
+
+
+def is_fall(prev, cur) -> bool:
+    """一次迁移是否"走低": 落点是弱势档, 且强弱序严格低于起点。"""
+    if not prev or not cur:
+        return False
+    rp, rc = HMM_RANK.get(str(prev)), HMM_RANK.get(str(cur))
+    if rp is None or rc is None or rc >= rp:
+        return False
+    return str(cur) in HMM_WEAK
+
+
 def _sum_keys(dist: Mapping[str, float], keys: Iterable[str]) -> float:
     total = 0.0
     for k in keys:
