@@ -64,7 +64,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import RedirectResponse, HTMLResponse
 
-from routes import morning, live, review, system as sys_route, backtest, dragon, data_collection, sector_rotation, concept_rotation, stock_quote, dragon_review, trade_plan, factor, page_settings
+from routes import morning, live, review, system as sys_route, backtest, dragon, data_collection, sector_rotation, concept_rotation, stock_quote, dragon_review, trade_plan, factor, page_settings, rotation_hub
 from agent.server import router as agent_chat_router
 from lib.live_simulator import SIM_RUNNER as _LIVE_SIM  # Stage 2: 切断路由横向耦合
 from lib.live_simulator import merge_watch_codes
@@ -119,6 +119,7 @@ api.include_router(sector_rotation.router,  prefix="/api/sector-rotation",  tags
 api.include_router(concept_rotation.router, prefix="/api/concept-rotation", tags=["concept-rotation"])
 api.include_router(stock_quote.router,      prefix="/api/stock-quote",      tags=["stock-quote"])
 api.include_router(dragon_review.router,    prefix="/api/dragon-review",    tags=["dragon-review"])
+api.include_router(rotation_hub.router,     prefix="/api/rotation-hub",     tags=["rotation-hub"])
 api.include_router(trade_plan.router,                                            tags=["trade-plan"])
 api.include_router(factor.router,             prefix="/api/factor",               tags=["factor"])
 api.include_router(page_settings.router,      prefix="/api/page-settings",        tags=["page-settings"])
@@ -194,19 +195,27 @@ def page_data_collection(request: Request):
                                       {"active": "data-collection"})
 
 
-@api.get("/sector-rotation", response_class=HTMLResponse)
-def page_sector_rotation(request: Request):
-    # 板块/概念轮动共用统一模板 rotation.html, 维度差异经 SECTOR 配置注入
-    from services.rotation.dimension import SECTOR
-    return templates.TemplateResponse(request, "rotation.html",
-                                      {"active": "sector-rotation", "rotation": SECTOR})
-
-
 @api.get("/concept-rotation", response_class=HTMLResponse)
 def page_concept_rotation(request: Request):
-    from services.rotation.dimension import CONCEPT
-    return templates.TemplateResponse(request, "rotation.html",
-                                      {"active": "concept-rotation", "rotation": CONCEPT})
+    # 概念轮动统一入口: 旧页面已下线, 直接进轮动中心
+    params = {"view": "concept-strength"}
+    days = request.query_params.get("days")
+    if days:
+        params["days"] = days
+    end_date = request.query_params.get("end_date") or request.query_params.get("date")
+    if end_date:
+        params["date"] = end_date
+    entity = request.query_params.get("concept_code") or request.query_params.get("entity")
+    if entity:
+        params["entity"] = entity
+    return RedirectResponse(url="/rotation-hub?" + urlencode(params), status_code=302)
+
+
+@api.get("/rotation-hub", response_class=HTMLResponse)
+def page_rotation_hub(request: Request):
+    # 轮动中心: 统一工作台 (P1 先接入概念强度/生命周期, 旧页保留为钻取)
+    return templates.TemplateResponse(request, "rotation_hub.html",
+                                      {"active": "rotation-hub"})
 
 
 @api.get("/stock-quote", response_class=HTMLResponse)

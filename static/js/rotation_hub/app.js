@@ -79,50 +79,6 @@
   const IGNITION_SORT_RANK = { T1: 0, T2: 1 };
 
   // 详情抽屉指标释义: 悬停标签时展示, 与主表列读法保持同一口径
-  const METRIC_HELP = {
-    'B1 状态': '结构确认阶段 × 趋势档 × 方向的复合标签；结构来自 state_v2，趋势档按统一分 3 日平滑，方向看趋势状态。',
-    '结构 / 趋势档 / 方向': '结构=state_v2 确认阶段；趋势档 <40 弱、40-70 中、>=70 强；方向=领先/改善向上、疲软/滞后向下。',
-    '状态天数 / 待确认': '当前 B1 状态连续停留的交易日数；“→”后是待确认的下一个状态。',
-    '统一分 / 排名': '统一分 0-100，当日截面常见 20-65，>70 偏强；排名是当日统一分从高到低的名次。',
-    '近 3 日排名变化': '↑ 表示名次前进（数字变小），↓ 表示名次后退；对比 3 个交易日前。',
-    '近 5 日排名变化': '↑ 表示名次前进，↓ 表示名次后退；对比 5 个交易日前。',
-    '强度分位 / 方向': '强度分位是统一分的当日截面百分位；方向是统一分近 3 日变化（走强/走弱/持平）。',
-    '当日档位 / 质量': '档位：爆发>走强>平稳>断板>休眠；质量强/中/弱对应 3 日再爆发率 83.4%/69.1%/55.3%。',
-    '趋势状态': 'RRG 位置：领先、改善偏强，疲软、滞后偏弱；只描述趋势，不直接给机会。',
-    '涨停 / 新首板': '当日涨停家数与首次涨停家数，是 Q5b 当日档位的输入。',
-    '连板 / 最高板': '连板家数与概念内最高连板高度；2 板以上偏强。',
-    '断板 / 晋级率': '断板家数与昨日涨停今日晋级比例；晋级率越高，接力越强。',
-    '上涨占比 / MA20': '成分股上涨占比与站上 MA20 占比；当日截面常见上涨 10-45%、MA20 5-25%。',
-    '成交占比 / 拥挤度': '概念成交额占全市场比重与拥挤分位；拥挤度越高，Q4a 风险越大。',
-    '龙头 / 成交占比': '概念内最高连板股及其成交额占概念比重；占比过高说明资金集中。',
-    '情绪分（S 输入）': '情绪分位，是统一分情绪项的输入；不单独作为判断。',
-    '成分股': '概念当前成分股数量，只影响统计口径，不是强弱指标。',
-    '广度覆盖': '有行情/广度数据的成分股占比；<60% 时广度指标可能不完整。',
-    '组合判断': 'Q8 标签，由机会、强度、风险合成；各标签历史组均收益见主表「列读法」。',
-    '机会 O / 来源': '事件门控机会分位，只有 E1/T1T2 事件有值；来源为事件类型，无事件时为“无”。',
-    '风险 R / 原因': '风险分位（换手 0.65 + 拥挤 0.35），>=80 为高风险；后面是主要风险标签。',
-    '当期启动 / 读法': '当日启动确认概率与读法；T1 强于 T2，未确认时为 0%。',
-    '未来启动 / 佐证 v2': '主口径 B1 未来 3 日启动概率 / v2 模型同日对照；佐证不参与排序。',
-    '3 日退潮 / 佐证 v2': '主口径 B1 未来 3 日退潮概率 / v2 模型同日对照。',
-    '5 日回撤 / 佐证 Q4a': '主口径=波动+拥挤复合分桶校准；佐证=Q4a 风险分箱历史回撤率。',
-    '3 日爆发 / 佐证 v3': '主口径 B1 未来 3 日爆发概率 / v3 模型同日对照。',
-    '状态迁移': '前一交易日 B1 状态 → 当前状态；用于确认是否刚发生迁移。',
-    '轮动排名（旧）': '旧轮动体系字段，不参与当前判断。',
-    '强度分（旧）': '旧轮动强度分，不参与当前判断；当前看统一分。',
-    '综合分（旧）': '旧轮动综合分，不参与当前判断。',
-    '旧综合分': '旧综合分，不参与当前判断。',
-    '旧相位': '旧相位标签，不参与当前判断。',
-    'v2 状态': 'state_v2 的结构阶段，仅作 B1 对照。',
-    '状态分 / 置信度': 'v2 状态模型的状态分与置信度，B1 主口径下不参与判断。',
-    '趋势过滤': '旧 RRG MA60 过滤标记，不参与当前判断。',
-    'RS-Ratio / RS-Mom': 'RRG 原始输入，只用于生成趋势状态。',
-    '趋势分': 'RRG 趋势原始分，只用于生成趋势状态。',
-    '动量 Z / 相对强度 Z': '旧因子诊断字段，不参与当前判断。',
-    '量能 Z': '旧因子诊断字段，不参与当前判断。',
-    'ROC20': '20 日涨幅，旧因子诊断字段。',
-    'MA20 斜率 / 加速度': '旧因子诊断字段，不参与当前判断。',
-    'MACD 柱 / 变化': '旧因子诊断字段，不参与当前判断。',
-  };
 
   const VIEWS = [
     { key: 'overview',          label: '概览',       disabled: false, desc: '市场状态 + 强势主线 + 发酵/退潮 + 风险' },
@@ -160,9 +116,7 @@
       days: 20,
       endDate: '',
       views: VIEWS,
-      stageLegend: STAGES,
-      // 当前状态口径是否是 11 档(由后端 state_mode 决定): 详情里的状态条/说明按它切换展示维度
-      hmmMode: false,
+      stageLegend: HMM_STAGES,
 
       overview: {
         date: null,
@@ -358,23 +312,18 @@
             market_table: (tbl && tbl.market_table) || [],
           };
           this.marketPage = 0;
-          // 图例由后端给(6 档或 11 档), 页面不写死; 缺失时按 state_mode 回落到对应那套,
-          // 再不行才用内置 6 档 —— 否则 11 档数据配 6 档图例, 筛选条只剩"冰点"有计数。
-          this.hmmMode = String((this.overview && this.overview.state_mode) || '')
-            .indexOf('hmm') === 0;
+          // 图例由后端给(11 档), 页面不写死; 缺失时回落到内置 11 档
           if (Array.isArray(this.overview.stage_legend)
               && this.overview.stage_legend.length) {
             this.stageLegend = this.overview.stage_legend.map(s => ({
               ...s,
               color: this.stageColor(s.key),
             }));
-          } else if (this.hmmMode) {
+          } else {
             this.stageLegend = HMM_STAGES.map(s => ({
               ...s,
               color: this.stageColor(s.key),
             }));
-          } else {
-            this.stageLegend = STAGES;
           }
           this.section3Loaded = false;
           this.section3Loading = false;
@@ -1418,9 +1367,7 @@
           : `广 ${c.breadth_up_pct}% (覆盖 ${c.breadth_coverage_pct ?? '-'}%)`;
         const conf = c.confidence_pct === null || c.confidence_pct === undefined
           ? '置信 -' : `置信 ${c.confidence_pct}%`;
-        // B1 复合状态只在六档口径下拼进提示; 11 档下不再出现 B1 字样
-        const b1 = (!this.hmmMode && c.state_b1_label) ? `B1 ${c.state_b1_label} · ` : '';
-        return `${b1}${c.stage_label} · 涨停 ${c.limit_up_count} · 最高 ${c.highest_board} 板 · 晋级 ${pr} · 断板 ${c.break_count} · ${breadth} · ${conf}`;
+        return `${c.stage_label} · 涨停 ${c.limit_up_count} · 最高 ${c.highest_board} 板 · 晋级 ${pr} · 断板 ${c.break_count} · ${breadth} · ${conf}`;
       },
 
       setMarketSort(key) {
@@ -1442,11 +1389,8 @@
         return rows.filter(r => {
           if (this.marketStageFilter && r.stage !== this.marketStageFilter) return false;
           if (this.marketEventOnly) {
-            // 11 档: 只筛「当日真的触发了事件」; B1: 保留原"有事件机会"语义
-            const hasEvent = this.hmmMode
-              ? (r.events_n || 0) > 0
-              : (r.axis_o_pct != null && r.axis_o_source && r.axis_o_source !== 'none');
-            if (!hasEvent) return false;
+            // 只筛「当日真的触发了事件」
+            if (!((r.events_n || 0) > 0)) return false;
           }
           return true;
         });
@@ -1473,15 +1417,9 @@
 
       marketTagOptions() {
         // 当前选中的标签即使被结构/事件筛选清空, 也保留 chip 以便取消
-        // 标签集合随口径变: B1 八个决策标签 / 11 档五个行动标签
-        const order = this.hmmMode ? AXIS_TAG_ORDER_HMM : AXIS_TAG_ORDER;
-        if (this.hmmMode) {
-          // 11 档: 固定展示五档(含当日为 0 的档), 让读者知道标签体系本身,
-          // 而不是"今天只出现几种就只显示几个" —— 与状态筛选条(11 档图例)保持一致
-          return order.slice();
-        }
-        return order.filter(
-          t => this.marketTagCount(t) > 0 || t === this.marketTagFilter);
+        // 固定展示五档(含当日为 0 的档), 让读者知道标签体系本身,
+        // 而不是"今天只出现几种就只显示几个" —— 与状态筛选条(11 档图例)保持一致
+        return AXIS_TAG_ORDER_HMM.slice();
       },
 
       setMarketTag(tag) {
@@ -1520,29 +1458,23 @@
         const rows = this.marketBaseRows();
         const key = this.marketSort;
         const dir = this.marketDir === 'asc' ? 1 : -1;
-        // 结构阶段兜底顺序: 冰点 → 退潮 → 分歧 → 发酵 → 主升 → 高潮
-        const stageRank = this.hmmMode
-          // 11 档按强弱序: 位置(低→中→高) 再按活跃度, 和状态条的色相顺序一致
-          ? { ice: 0, low_shift: 1, low_start: 2, mid_shrink: 3, mid_diverge: 4,
-              mid_limit: 5, high_stall: 6, high_flat: 7, advance: 8,
-              high_spike: 9, climax: 10 }
-          : { ice: 0, ebb: 1, diverge: 2, ferment: 3, advance: 4, climax: 5 };
+        // 11 档强弱序: 位置(低→中→高) 再按活跃度, 和状态条的色相顺序一致
+        const stageRank = { ice: 0, low_shift: 1, low_start: 2, mid_shrink: 3,
+                            mid_diverge: 4, mid_limit: 5, high_stall: 6, high_flat: 7,
+                            advance: 8, high_spike: 9, climax: 10 };
         rows.sort((a, b) => {
           let va = a[key];
           let vb = b[key];
           if (key === 'stage') {
-            // B1 主口径按 12 类展示顺序; 未知结构不参与排序, 始终置底
-            const ra = a.state_b1_rank;
-            const rb = b.state_b1_rank;
-            va = (ra != null && ra < 99) ? ra : (stageRank[a.stage] ?? null);
-            vb = (rb != null && rb < 99) ? rb : (stageRank[b.stage] ?? null);
+            // 未知档不参与排序, 始终置底
+            va = stageRank[a.stage] ?? null;
+            vb = stageRank[b.stage] ?? null;
           } else if (key === 'trend_state') {
             // 主表精简响应只带中文标签, 按标签语义排序
             va = TREND_SORT_RANK[a.trend_state_label] ?? null;
             vb = TREND_SORT_RANK[b.trend_state_label] ?? null;
           } else if (key === 'axis_tag') {
-            // 标签排序表随口径变: B1 八档 / 11 档五档
-            const tr = this.hmmMode ? AXIS_TAG_SORT_RANK_HMM : AXIS_TAG_SORT_RANK;
+            const tr = AXIS_TAG_SORT_RANK_HMM;
             va = tr[a.axis_tag] ?? null;
             vb = tr[b.axis_tag] ?? null;
           } else if (key === 'day_strength') {
@@ -1582,8 +1514,7 @@
           if (cmp === 0) {
             // 同值按列内辅助值兜底, 避免翻页时顺序跳动
             if (key === 'stage') {
-              return (b.state_b1_days ?? b.stage_days ?? 0)
-                - (a.state_b1_days ?? a.stage_days ?? 0);
+              return (b.stage_days ?? 0) - (a.stage_days ?? 0);
             }
             if (key === 'risk_reason') {
               return (b.axis_r_pct ?? 0) - (a.axis_r_pct ?? 0);
@@ -1620,14 +1551,8 @@
         return map[r.strength_direction] || '-';
       },
 
-      // B1 子字段的文字: 趋势档与方向
-      bandName(k) {
-        return ({weak: '弱', mid: '中', strong: '强'})[k] || '-';
-      },
 
-      dirName(k) {
-        return ({up: '向上', down: '向下', flat: '走平'})[k] || '-';
-      },
+
 
       strengthDirShort(k) {
         return ({up: '走强', down: '走弱', flat: '持平'})[k] || '-';
@@ -1647,17 +1572,42 @@
         return (diff > 0 ? '↑' : '↓') + Math.abs(diff);
       },
 
-      metricHelp(label) {
-        return METRIC_HELP[label] || '';
-      },
 
-      // 给抽屉里的指标标签补悬停解释, 与主表列读法保持同一口径
+
+      // 给抽屉里的指标标签补悬停解释, 与主表列读法保持同一口径(11 档)
       _applyMetricTips() {
+        const TIPS = {
+          '状态': '11 档状态 = 位置（20/60/250 日相对位置）× 活跃度（有没有涨停梯队），由 HMM 逐日解出并做 A-B-A 平滑。',
+          '状态天数': '当前档位已连续停留的交易日数。',
+          '统一分 / 排名': '统一分 0-100，当日截面常见 20-65，>70 偏强；排名是当日统一分从高到低的真实名次。',
+          '近 3 日排名变化': '↑ 名次前进、↓ 名次后退，对比 3 个交易日前。',
+          '近 5 日排名变化': '↑ 名次前进、↓ 名次后退，对比 5 个交易日前。',
+          '强度分位 / 方向': '强度分位是统一分的当日截面百分位；方向是统一分近 3 日变化（走强/走弱/持平）。',
+          '当日档位 / 质量': '档位：爆发>走强>平稳>断板>休眠；质量强/中/弱对应 3 日再爆发率。',
+          '组合判断': 'Q8 = 结构机会（档位未来 10 日走高概率）× 风险三分位，五档：强势机会→机会→中性观察→谨慎→高风险。',
+          '机会 O / 来源': '结构机会 = 该档位未来 10 日走高到更强档的转移概率（0~100%，不是分位），每个概念每天都有值。',
+          '风险 R / 原因': '风险分位 = 换手 0.65 + 拥挤 0.35 的当日截面分位，>=80 为高风险；右侧为风险原因标签。',
+          '当期启动 / 读法': '当日启动确认概率与读法；已在向上动档显示「不可算」，不是 0%。',
+          '未来启动 / 转移先验': '主口径 Q3b 3 日走高概率 / 同档位马尔可夫 3 日先验；佐证不参与排序。',
+          '3 日退潮 / 转移先验': '主口径 Q4b 3 日走低概率（已做水平校准）/ 同规则转移先验。',
+          '5 日回撤 / 佐证 Q4a': '主口径 = 波动+拥挤分桶校准；佐证 = 按 11 档状态×停留桶的历史回撤率。',
+          '3 日爆发': 'Q5c = 未来 3 日出现 burst 档的概率（11 档模型，AUC 0.885 / 顶 10% 命中 51%），平均预测略偏高。',
+          '状态迁移': '前一交易日档位 → 当前档位；跳级/反复优先，未变化显示「—」。',
+          '涨停 / 新首板': '当日涨停家数与首次涨停家数，是 Q5b 当日档位的输入。',
+          '连板 / 最高板': '连板家数与概念内最高连板高度；2 板以上偏强。',
+          '断板 / 晋级率': '断板家数与昨日涨停今日晋级比例；晋级率越高，接力越强。',
+          '上涨占比 / MA20': '成分股上涨占比与站上 MA20 占比，是广度输入。',
+          '成交占比 / 拥挤度': '概念成交额占全市场比重与拥挤分位；拥挤度越高，风险侧越高。',
+          '龙头 / 成交占比': '概念内最高连板股及其成交额占概念比重；占比过高说明资金集中。',
+          '情绪分（S 输入）': '情绪分位，是统一分情绪项的输入；不单独作为判断。',
+          '成分股': '概念当前成分股数量，只影响统计口径。',
+          '广度覆盖': '有行情/广度数据的成分股占比；<60% 时广度指标可能不完整。',
+        };
         const root = document.querySelector('.hub-drawer-body');
         if (!root) return;
         root.querySelectorAll('.hub-kv .k').forEach(el => {
           const key = (el.textContent || '').trim();
-          const tip = this.metricHelp(key);
+          const tip = TIPS[key];
           if (tip) {
             el.setAttribute('title', tip);
             el.style.cursor = 'help';
@@ -1678,16 +1628,13 @@
                 unknown: '未知'}[kind] || '';
       },
 
-      // 11 档/6 档的强弱序, 供分布文本与图表共用
+      // 11 档强弱序, 供分布文本与图表共用
       stageOrderPairs() {
-        return this.hmmMode
-          ? [['ice', '冰点'], ['low_shift', '低位异动'], ['low_start', '低位启动'],
-             ['mid_shrink', '中位缩量'], ['mid_diverge', '中位分歧'],
-             ['mid_limit', '中位涨停'], ['high_stall', '高位滞涨'],
-             ['high_flat', '高位横盘'], ['advance', '主升'],
-             ['high_spike', '高位冲高'], ['climax', '高潮']]
-          : [['ferment', '发酵'], ['advance', '主升'], ['diverge', '分歧'],
-             ['climax', '高潮'], ['ebb', '退潮'], ['ice', '冰点']];
+        return [['ice', '冰点'], ['low_shift', '低位异动'], ['low_start', '低位启动'],
+                ['mid_shrink', '中位缩量'], ['mid_diverge', '中位分歧'],
+                ['mid_limit', '中位涨停'], ['high_stall', '高位滞涨'],
+                ['high_flat', '高位横盘'], ['advance', '主升'],
+                ['high_spike', '高位冲高'], ['climax', '高潮']];
       },
 
       // 任意 {档位: 概率} 字典 → "档 45% · 档 20%" 文本
@@ -1706,90 +1653,36 @@
         return this.distText(r.next3_dist, 11);
       },
 
-      // 12 个 B1 状态的逐条读法: 悬停状态单元格时解释当前状态
-      stateB1Desc(label) {
-        const map = {
-          '冰点': '结构冰点 + 趋势弱，无扩散',
-          '领先未扩散': '结构冰点，但趋势中/强，趋势先于结构转暖',
-          '退潮': '结构退潮 + 趋势弱或方向向下，退潮已确认',
-          '结构退潮·趋势未弱': '结构退潮，但趋势中/强且方向未向下，可能只是换挡',
-          '分歧': '结构分歧 + 趋势中/强，观察能否转发酵',
-          '弱分歧': '结构分歧 + 趋势弱，转退潮风险高',
-          '发酵': '结构发酵 + 趋势中/强 + 方向向上，结构趋势同向',
-          '结构发酵·趋势不跟': '结构发酵，但趋势弱或方向不向上，持续性存疑',
-          '主升': '结构主升 + 趋势强，结构趋势共振',
-          '结构强·趋势弱': '结构已主升但趋势弱/中，防冲高回落',
-          '高潮': '结构高潮 + 趋势强，强但风险开始累积',
-          '结构高潮·趋势背离': '结构高潮但趋势弱/中，优先防退潮',
-        };
-        return map[label] || '';
-      },
-
-      // 跨行读法: 先显示"确认中→X", 再显示评分与阶段的结构性背离
+      // 跨行读法: 评分与阶段的结构性背离(11 档)
       divergenceLabel(r) {
-        // B1 主口径: 待确认项已经是完整复合标签, 直接展示
-        const pending = r.state_b1_pending;
-        if (pending) {
-          return '确认中→' + pending;
-        }
-        if (this.hmmMode) {
-          // 11 档: "低位走强"对应冰点/低位异动/低位启动, "高位风险"对应高位三档
-          if (r.stage_score_pct != null && r.stage_score_pct >= 90) {
-            if (['ice', 'low_shift', 'low_start'].includes(r.stage)) return '低位走强';
-            if (['high_stall', 'high_flat', 'high_spike', 'climax'].includes(r.stage)
-                && (r.axis_r_pct || 0) >= 0.8) return '高位风险';
-          }
-          return '';
-        }
-        // 回滚到 v2 时使用原始阶段的待确认项
-        const pendingV2 = r.stage_pending;
-        if (pendingV2 && pendingV2 !== 'unknown') {
-          return '确认中→' + this.stageName(pendingV2);
-        }
+        // "低位走强"对应冰点/低位异动/低位启动, "高位风险"对应高位三档
         if (r.stage_score_pct != null && r.stage_score_pct >= 90) {
-          if (r.stage === 'ice' || r.stage === 'ebb') return '趋势强·结构弱';
-          if (r.stage === 'advance' && (r.axis_r_pct || 0) >= 0.8) return '高位风险';
+          if (['ice', 'low_shift', 'low_start'].includes(r.stage)) return '低位走强';
+          if (['high_stall', 'high_flat', 'high_spike', 'climax'].includes(r.stage)
+              && (r.axis_r_pct || 0) >= 0.8) return '高位风险';
         }
         return '';
       },
 
       tagReason(tag) {
         // 11 档口径: Q8 = 结构机会(绝对概率 0.60/0.40 分高低) × 风险三分位
-        if (this.hmmMode) {
-          const hmm = {
-            '强势机会': '结构机会高 + 风险低：该档未来 10 日走高概率高，且风险分位在低位',
-            '机会': '结构机会高 + 风险中，或结构机会中 + 风险低',
-            '中性观察': '结构机会与风险都不极端，继续观察',
-            '谨慎': '结构机会中但风险已高，或机会偏低 + 风险中',
-            '高风险': '结构机会低 + 风险高：先控回撤，不追',
-          };
-          return hmm[tag] || '按 Q7 结构机会、Q4a 风险分位组合';
-        }
-        const map = {
-          '重点观察': '事件机会高 + 强度确认 + 风险不高',
-          '风险优先': '事件机会高，但风险分位高，先控回撤',
-          '待确认': '事件机会高，强度尚未确认',
-          '事件观察': '事件机会中等，继续观察',
-          '强度观察': '无事件机会，但强度领先',
-          '忽略': '强度低 / 事件内低机会',
-          '无事件': '无事件机会，强度中性',
+        const hmm = {
+          '强势机会': '结构机会高 + 风险低：该档未来 10 日走高概率高，且风险分位在低位',
+          '机会': '结构机会高 + 风险中，或结构机会中 + 风险低',
+          '中性观察': '结构机会与风险都不极端，继续观察',
+          '谨慎': '结构机会中但风险已高，或机会偏低 + 风险中',
+          '高风险': '结构机会低 + 风险高：先控回撤，不追',
         };
-        return map[tag] || '按 Q7 机会、Q5a 强度、Q4a 风险组合';
+        return hmm[tag] || '按 Q7 结构机会、Q4a 风险分位组合';
       },
 
       tagClass(tag) {
-        // 11 档五档标签: 与 B1 的 12 状态色板同一套语义(红=强/橙=机会/灰=中性/琥珀=谨慎/褐红=高风险)
+        // 五档标签配色: 红=强机会/橙=机会/灰=中性/琥珀=谨慎/褐=高风险
         if (tag === '强势机会') return 'bg-rose-50 text-rose-700';
         if (tag === '机会') return 'bg-amber-50 text-amber-700';
         if (tag === '中性观察') return 'text-gray-500';
         if (tag === '谨慎') return 'bg-orange-50 text-orange-700';
         if (tag === '高风险') return 'bg-stone-100 text-stone-700';
-        if (tag === '重点观察') return 'bg-red-100 text-red-700';
-        if (tag === '风险优先') return 'bg-amber-100 text-amber-700';
-        if (tag === '待确认') return 'bg-blue-50 text-blue-700';
-        if (tag === '事件观察') return 'bg-sky-50 text-sky-700';
-        if (tag === '强度观察') return 'bg-emerald-50 text-emerald-700';
-        if (tag === '忽略') return 'text-gray-400';
         return 'text-gray-500';
       },
 
@@ -1949,8 +1842,8 @@
         return s ? s.color : '#cbd5e1';
       },
 
-      // B1 状态条拆成三行: 结构色、趋势档、方向各自有独立图例
-      b1CellStyle(p) {
+      // 状态条: 色块=当日 11 档状态
+      stripCellStyle(p) {
         return 'background:' + this.stageColor(p.stage || 'unknown');
       },
 
@@ -1972,35 +1865,16 @@
         }
       },
 
-      // 趋势 + 方向融合: 色相=方向(红上/灰平/绿下), 深浅=趋势档(弱→强)
-      trendDirColor(band, dir) {
-        const palette = {
-          up:   { weak: '#fca5a5', mid: '#ef4444', strong: '#b91c1c' },
-          flat: { weak: '#d1d5db', mid: '#9ca3af', strong: '#4b5563' },
-          down: { weak: '#86efac', mid: '#22c55e', strong: '#15803d' },
-        };
-        const p = palette[dir] || palette.flat;
-        return p[band] || '#e5e7eb';
-      },
 
-      b1PointTitle(p) {
-        // 11 档口径: 方块只代表「档位 + 停留天数」, 没有趋势档/方向(B1 的双轴表述在 11 档下无意义)
-        if (this.hmmMode) {
-          const raw11 = p.stage_label || p.stage || '';
-          const label11 = (!raw11 || raw11 === 'unknown') ? '未识别' : this.stageName(p.stage) || raw11;
-          const parts11 = [p.date, label11];
-          if (p.stage_days != null) parts11.push('第' + p.stage_days + '天');
-          if ((p.events || []).length) parts11.push(p.events.join('/'));
-          return parts11.join(' · ');
-        }
-        const raw = p.state_b1_label || p.stage_label;
-        const label = (!raw || raw === 'unknown') ? '未识别' : raw;
-        const parts = [p.date, label];
-        if (p.trend_band) parts.push('趋势' + this.bandName(p.trend_band));
-        if (p.trend_dir) parts.push('方向' + this.dirName(p.trend_dir));
-        parts.push('第' + (p.state_b1_days ?? p.stage_days ?? 0) + '天');
-        if ((p.events || []).length) parts.push(p.events.join('/'));
-        return parts.join(' · ');
+
+      stripPointTitle(p) {
+        // 方块只代表「档位 + 停留天数」
+        const raw11 = p.stage_label || p.stage || '';
+        const label11 = (!raw11 || raw11 === 'unknown') ? '未识别' : this.stageName(p.stage) || raw11;
+        const parts11 = [p.date, label11];
+        if (p.stage_days != null) parts11.push('第' + p.stage_days + '天');
+        if ((p.events || []).length) parts11.push(p.events.join('/'));
+        return parts11.join(' · ');
       },
 
       async drawScatter() {
