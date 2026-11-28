@@ -265,19 +265,12 @@ def evaluation_three_axis(
             rows = execute_query(f"SELECT MAX(trade_date) AS d FROM {state_table()}")
             d = str(rows[0]["d"])[:10] if rows and rows[0]["d"] else None
         payload = load_three_axis(d) if d else {"ok": False, "message": "无三分数据"}
-        from services.rotation_state.versions import is_hmm
-        val_path = (Path(__file__).resolve().parent.parent.parent
-                    / "data" / "r4_7_c5_axis_validation.json")
-        validation = None
-        if val_path.exists() and not is_hmm():
-            validation = json.loads(val_path.read_text(encoding="utf-8"))
-        # 该快照是六档时代(样本外/矩阵)的验收数字, 11 档下不再展示,
-        # 改用每日验收快照与事件实时评估; 这里给出说明而不是让旧数字混进来。
-        note = None
-        if is_hmm():
-            note = ("三轴验收快照（样本外共动/矩阵/Opportunity 命中）是六档时代产物，"
-                    "11 档下不参与判断；请以「每日验收快照」与「事件实时评估」为准。"
-                    "三轴自身的口径见上方各轴说明。")
+        # 11 档口径的三轴验收是**实时复算**, 不再读六档时代快照
+        # (data/r4_7_c5_axis_validation.json, 锚点绑死 E1 且 E1 在 evt_v7 下已失效)。
+        from services.rotation_eval.axis_validation import load as load_axis_validation
+        validation = load_axis_validation(d)
+        note = validation.get("scope") if validation.get("ok") else \
+            validation.get("message")
         return _clean_nan({**payload, "validation": validation,
                            "validation_note": note})
     except Exception as e:
