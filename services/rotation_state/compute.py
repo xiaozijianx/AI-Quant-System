@@ -37,7 +37,6 @@ from .model import (
     ENTITY_CONCEPT,
     STAGE_LABELS,
 )
-from .lifecycle import apply_lifecycle
 
 # 计算回看缓冲: 取前 15 个自然日, 保证拿到上一交易日
 _LOOKBACK_BUFFER_DAYS = 15
@@ -621,18 +620,9 @@ def compute_history(dates: List[str], entity_type: str = ENTITY_CONCEPT,
                 x["crowding_pct"] = round(am_pr[i], 6) if am_pr[i] is not None else None
         rows.extend(day_rows)
 
-    # M2 生命周期: 趋势 + 热度 + 广度 + 拥挤 + 龙头, 短区间重建沿用上一交易日状态种子
-    seed: Dict[str, Dict[str, Any]] = {}
-    prev_dates = _get_context_dates(dates[0], 1)
-    if prev_dates:
-        seed = _load_previous_state(prev_dates[-1], entity_type, calc_source)
-    # 广度只需覆盖目标日期及其前 2 个交易日 (供 3 日平滑); 预热日期不重复算广度
-    breadth_dates = set(target_dates)
-    for d in target_dates:
-        if d in dates:
-            idx = dates.index(d)
-            breadth_dates.update(dates[max(0, idx - 2):idx + 1])
-    apply_lifecycle(rows, seed, entity_type, calc_source, sorted(breadth_dates))
+    # 2026-11-28 状态口径唯一化：base 表不再计算/写入 stage/stage_reason/stage_days。
+    # 状态一律由 stage_v2(state_version='hmm11') 承载，读取走 v_rotation_state_current 视图。
+    # 原 M2 生命周期（lifecycle.apply_lifecycle）已随六档口径一并移除。
 
     # 清理内部字段后, 只返回目标日期 (预热日期不落库)
     target_set = set(target_dates)

@@ -7,12 +7,17 @@ from typing import Any, Dict, List, Optional
 from psycopg2.extras import Json, execute_values
 
 from services.rotation.rotation_core import execute_query, get_connection
-from services.rotation.table_router import state_table
+from services.rotation.table_router import state_table, state_write_table
 
 
-def _sql(text: str) -> str:
-    """把 SQL 中的生产状态表名替换为当前路由表名."""
+def _read_sql(text: str) -> str:
+    """读路径：打到 11 档只读视图（stage 三列来自 stage_v2/hmm11）。"""
     return text.replace("trade_rotation_state_daily", state_table())
+
+
+def _write_sql(text: str) -> str:
+    """写路径：只能落到物理表，视图不可写。"""
+    return text.replace("trade_rotation_state_daily", state_write_table())
 
 _COLUMNS = [
     "trade_date", "entity_type", "entity_key", "calc_source", "entity_name",
@@ -122,7 +127,7 @@ def save_day(rows: List[Dict[str, Any]], trade_date: str,
     cursor = conn.cursor()
     try:
         cursor.execute(
-            _sql("""
+            _write_sql("""
             DELETE FROM trade_rotation_state_daily
             WHERE trade_date = %s AND entity_type = %s AND calc_source = %s
             """),
@@ -130,7 +135,7 @@ def save_day(rows: List[Dict[str, Any]], trade_date: str,
         )
         if rows:
             values = [_row_values(r) for r in rows]
-            execute_values(cursor, _sql(_INSERT_SQL), values)
+            execute_values(cursor, _write_sql(_INSERT_SQL), values)
         conn.commit()
         return len(rows)
     finally:
@@ -141,7 +146,7 @@ def save_day(rows: List[Dict[str, Any]], trade_date: str,
 def load_snapshot(trade_date: str, entity_type: str = "concept",
                   calc_source: str = "strict") -> List[Dict[str, Any]]:
     return execute_query(
-        _sql("""
+        _read_sql("""
         SELECT * FROM trade_rotation_state_daily
         WHERE trade_date = %s AND entity_type = %s AND calc_source = %s
         ORDER BY stage DESC, sentiment_score DESC NULLS LAST
@@ -155,7 +160,7 @@ def load_timeline(dates: List[str], entity_type: str = "concept",
     if not dates:
         return []
     return execute_query(
-        _sql("""
+        _read_sql("""
         SELECT * FROM trade_rotation_state_daily
         WHERE trade_date IN %s AND entity_type = %s AND calc_source = %s
         ORDER BY trade_date ASC
@@ -168,7 +173,7 @@ def load_entity_history(entity_key: str, days: int = 60,
                         entity_type: str = "concept",
                         calc_source: str = "strict") -> List[Dict[str, Any]]:
     rows = execute_query(
-        _sql("""
+        _read_sql("""
         SELECT * FROM trade_rotation_state_daily
         WHERE entity_key = %s AND entity_type = %s AND calc_source = %s
         ORDER BY trade_date DESC
@@ -183,7 +188,7 @@ def get_detail(entity_key: str, trade_date: str,
                entity_type: str = "concept",
                calc_source: str = "strict") -> Optional[Dict[str, Any]]:
     rows = execute_query(
-        _sql("""
+        _read_sql("""
         SELECT * FROM trade_rotation_state_daily
         WHERE entity_key = %s AND trade_date = %s
           AND entity_type = %s AND calc_source = %s

@@ -26,7 +26,7 @@ from services.rotation.rotation_core import (
     execute_query,
     get_connection,
 )
-from services.rotation.table_router import rotation_table, state_table
+from services.rotation.table_router import rotation_table, state_write_table
 
 from .compute import _pct_rank, get_concept_dates
 from .store import load_timeline
@@ -472,7 +472,7 @@ def save_snapshot(rows: List[Dict[str, Any]]) -> int:
             execute_values(cursor, update_sql, values, template=_TEMPLATE)
             # 同步刷新状态表的质量标记, 使 trend_missing 与真实趋势状态一致
             refresh_sql = _REFRESH_DQ_SQL \
-                .replace("trade_rotation_state_daily", state_table()) \
+                .replace("trade_rotation_state_daily", state_write_table()) \
                 .replace("trade_concept_rotation_daily", rotation_table())
             cursor.execute(refresh_sql, (dkey,))
             total += len(values)
