@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""三轴（S/R/O）验收: 11 档口径的实时复算.
+"""三轴（S/R/O）验收: 11 档口径的实时复算 + 日簇推断 + 历史留痕.
 
 背景
 ----
@@ -7,33 +7,60 @@
 锚点绑死 E1（首板扩散）。E1 在 evt_v7 下的单窗 AUC 只有 0.495，11 档不再
 用它做机会锚点，所以旧快照在 11 档下既不适用、也不能直接沿用。
 
-本模块用**当前口径**重算同一组验收项，字段与原快照保持一致（模板可直接渲染）,
-只把锚点换成"未来 N 日收益"这类可复现的量:
+本模块用**当前口径**重算同一组验收项，并补上旧版没有的两件事：
 
-- correlation      : 三轴之间的 Spearman 相关（轴应当互相补充, 不同轴高度重合就没意义）
-- opportunity      : 机会轴对未来 5 日收益的 AUC + 顶/底 5 日超额差
-- risk             : 风险轴对未来 5 日"累计跌幅 ≤ -8%"的 AUC（全窗 + 近期 20 日）
-- matrix           : Q8 标签的 5 日超额 + 重点观察 vs 强度 Top10
+1. **日簇推断**：同一天的 323 个概念共享市场 beta，不是独立样本。所有区间
+   都按"交易日"整簇重采样（block bootstrap, 300 次）得到 95% 区间，判据从
+   "符号为正"改成"区间下界 > 0（或 > 0.5）"，避免 +0.03pp 也算通过。
+2. **历史留痕**：每次结论写入 `rotation_axis_validation_daily`，页面展示最近
+   30 天的 gate 与四项得分，看得出"在变好还是变坏"。
 
-口径全部写在返回值里，页面直接展示，不做二次解释。
+四项验收（口径全部写进返回值，页面直接展示）
+
+- correlation : 三轴 Spearman；轴之间应互相补充（max|corr| < 0.6）
+- opportunity : 机会轴对未来 5 日**超额**收益的十分位差（不混用绝对收益）
+- risk        : 风险轴对未来 5 日"路径最大回撤 ≤ -8%"的 AUC
+- matrix      : Q8 焦点标签 vs 强度 Top10 的 5 日超额差
+
+注意：机会轴分数是 P(未来 10 日上行迁移)（Q7 结构口径），它回答的是"结构上
+还有没有向上换档的空间"，不是收益预测；本验收用超额收益当标签，正是为了把
+这件事摆到台面上——gate 未通过就是未通过，不做口径替换。
 """
 from __future__ import annotations
 
 import json
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
-from services.rotation.rotation_core import execute_query
+from services.rotation.rotation_core import execute_query, get_connection
 
-WINDOW_DAYS = 120         # 复算窗口: 最近 N 个交易日（口径见 scope 字段）
-FORMAL_DAYS = 20          # “正式段”: 最近 N 个交易日（数据链路已稳定的一段）
-DD_THRESHOLD = -0.08      # 风险锚点: 未来 5 日累计跌幅 ≤ -8%
-AUC_MIN = 0.55            # 单轴“能分辨”的门槛
+VALIDATION_VERSION = 2
+WINDOW_DAYS = 120         # 复算窗口: 最近 N 个交易日
+FORMAL_DAYS = 20          # “正式段”: 最近 N 个交易日（仅作展示, 不进 gate）
+DD_THRESHOLD = -0.08      # 风险锚点: 未来 5 日路径最大回撤 ≤ -8%
+AUC_MIN = 0.55            # 风险轴门槛（同时要求区间下界 ≥ 0.5）
+CORR_MAX = 0.6            # 共动门槛
+BOOT_REPS = 1000          # 日簇 bootstrap 次数
+BOOT_SEED = 20261128
+MIN_DECILE_N = 100        # 机会轴顶/底十分位的最小样本
+MIN_FOCUS_N = 200         # 矩阵焦点组的最小样本
+TABLE = "rotation_axis_validation_daily"
 CACHE_FILE = Path(__file__).resolve().parent.parent.parent / "data" / \
     "r4_7_c5_axis_validation_hmm11.json"
+
+PARAMS = {
+    "version": VALIDATION_VERSION,
+    "window_days": WINDOW_DAYS,
+    "formal_days": FORMAL_DAYS,
+    "dd_threshold": DD_THRESHOLD,
+    "auc_min": AUC_MIN,
+    "corr_max": CORR_MAX,
+    "boot_reps": BOOT_REPS,
+}
 
 
 def _dates(end: str, days: int) -> List[str]:
@@ -59,7 +86,7 @@ def _load_axes(dates: List[str]) -> pd.DataFrame:
 
 
 def _load_returns(dates: List[str]) -> pd.DataFrame:
-    """未来 5/10 日累计收益与未来 5 日最大回撤, 按概念逐日滚动."""
+    """未来 5/10 日累计收益与未来 5 日路径最大回撤, 按概念逐日滚动."""
     if not dates:
         return pd.DataFrame()
     max_d = execute_query(
@@ -78,14 +105,14 @@ def _load_returns(dates: List[str]) -> pd.DataFrame:
     df["lr"] = [math.log1p(x / 100.0) if x is not None and not pd.isna(x) and x > -100
                 else None for x in df["change_pct"]]
     out = []
-    for code, g in df.groupby("concept_code", sort=False):
+    for _code, g in df.groupby("concept_code", sort=False):
         g = g.reset_index(drop=True)
         lr = g["lr"]
         # 未来窗口不含当日: 先 shift(-1) 再滚动求和
         nxt = lr.shift(-1)
         f5 = nxt.rolling(5, min_periods=5).sum()
         f10 = nxt.rolling(10, min_periods=10).sum()
-        # 未来 5 日内的最差累计（含当日之后逐日累加）
+        # 路径最大回撤: 自次日起逐日累计的最小值（注意不是 5 日累计跌幅）
         cum = []
         arr = list(nxt)
         for i in range(len(arr)):
@@ -107,18 +134,19 @@ def _load_returns(dates: List[str]) -> pd.DataFrame:
     return pd.concat(out, ignore_index=True) if out else pd.DataFrame()
 
 
-def _auc(scores: List[float], labels: List[int]) -> Optional[float]:
-    """Mann-Whitney 秩公式, 平局用平均秩."""
-    pairs = [(s, y) for s, y in zip(scores, labels)
-             if s is not None and y is not None and not math.isnan(s)]
-    n_pos = sum(1 for _, y in pairs if y == 1)
-    n_neg = len(pairs) - n_pos
+def _auc(scores: np.ndarray, labels: np.ndarray) -> Optional[float]:
+    """Mann-Whitney 秩公式, 平局用平均秩（用 pandas 保证并列正确处理）."""
+    s = pd.Series(scores)
+    m = s.notna().to_numpy()
+    s = s[m].to_numpy()
+    y = labels[m]
+    n_pos = int((y == 1).sum())
+    n_neg = int(len(y) - n_pos)
     if n_pos == 0 or n_neg == 0:
         return None
-    df = pd.DataFrame(pairs, columns=["s", "y"])
-    df["r"] = df["s"].rank(method="average")
-    r_pos = df.loc[df["y"] == 1, "r"].sum()
-    return float((r_pos - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg))
+    r = pd.Series(s).rank(method="average")
+    r_pos = float(r[y == 1].sum())
+    return (r_pos - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
 
 
 def _spearman(a: pd.Series, b: pd.Series) -> Optional[float]:
@@ -128,14 +156,157 @@ def _spearman(a: pd.Series, b: pd.Series) -> Optional[float]:
     return float(a[m].rank().corr(b[m].rank()))
 
 
-def _q8_labels(df: pd.DataFrame) -> pd.DataFrame:
-    """Q8 标签: decision_tag 优先, 缺失时按机会/风险分位回落."""
-    def _one(r):
-        tag = r.get("decision_tag")
-        if isinstance(tag, str) and tag:
-            return tag
-        return None
-    return df.assign(tag=df.apply(_one, axis=1))
+def _quantile_diff(score: np.ndarray, excess: np.ndarray,
+                   q: float = 0.1) -> Tuple[Optional[float], int, int]:
+    """顶/底 q 分位的超额均值差（%）, 返回 (diff, n_top, n_bottom)."""
+    m = ~np.isnan(score) & ~np.isnan(excess)
+    if m.sum() < MIN_DECILE_N * 2:
+        return None, 0, 0
+    s, e = score[m], excess[m]
+    hi = np.quantile(s, 1 - q)
+    lo = np.quantile(s, q)
+    top = e[s >= hi]
+    bot = e[s <= lo]
+    if len(top) < MIN_DECILE_N or len(bot) < MIN_DECILE_N:
+        return None, len(top), len(bot)
+    return float((top.mean() - bot.mean()) * 100), int(len(top)), int(len(bot))
+
+
+def _cluster_bootstrap(
+    day_ids: np.ndarray,
+    arrays: Dict[str, np.ndarray],
+    reps: int = BOOT_REPS,
+    seed: int = BOOT_SEED,
+) -> Dict[str, Tuple[float, float]]:
+    """按交易日整簇重采样, 返回各统计量的 95% 区间（下界, 上界）.
+
+    arrays 里约定:
+      score_o / excess / y_up_excess / risk / y_dd / strength / focus_flag
+    """
+    days = np.unique(day_ids)
+    by_day = {d: np.flatnonzero(day_ids == d) for d in days}
+    rng = np.random.default_rng(seed)
+    opp, risk_auc, matrix = [], [], []
+    n_days = len(days)
+    for _ in range(reps):
+        pick = rng.integers(0, n_days, size=n_days)
+        idx = np.concatenate([by_day[days[k]] for k in pick])
+        score = arrays["score_o"][idx]
+        excess = arrays["excess"][idx]
+        diff, n_top, n_bot = _quantile_diff(score, excess)
+        if diff is not None:
+            opp.append(diff)
+        a = _auc(arrays["risk"][idx], arrays["y_dd"][idx])
+        if a is not None:
+            risk_auc.append(a)
+        focus = arrays["focus_flag"][idx]
+        strength = arrays["strength"][idx]
+        ex = excess
+        if focus.sum() >= 20:
+            m = ~np.isnan(strength) & ~np.isnan(ex)
+            if m.sum() >= 100:
+                q = np.quantile(strength[m], 0.9)
+                top = ex[m][strength[m] >= q]
+                if top.size:
+                    matrix.append(float((ex[focus].mean() - top.mean()) * 100))
+
+    def _ci(vals: List[float]) -> Tuple[Optional[float], Optional[float]]:
+        if len(vals) < 30:
+            return None, None
+        arr = np.asarray(vals, dtype=float)
+        return float(np.percentile(arr, 2.5)), float(np.percentile(arr, 97.5))
+
+    return {"opportunity_diff": _ci(opp),
+            "risk_auc": _ci(risk_auc),
+            "matrix_diff": _ci(matrix)}
+
+
+def _save(val: Dict[str, Any]) -> None:
+    """把一次验收写入历史表（按 trade_date 覆盖），失败不影响接口."""
+    try:
+        ddl = f"""
+        CREATE TABLE IF NOT EXISTS {TABLE} (
+            trade_date date PRIMARY KEY,
+            generated_at timestamptz NOT NULL DEFAULT now(),
+            gate boolean NOT NULL,
+            correlation_pass boolean, opportunity_pass boolean,
+            risk_pass boolean, matrix_pass boolean,
+            opportunity_diff double precision, opportunity_ci_low double precision,
+            opportunity_ci_high double precision,
+            risk_auc double precision, risk_auc_ci_low double precision,
+            risk_auc_ci_high double precision,
+            matrix_focus double precision, matrix_strength_top double precision,
+            matrix_ci_low double precision, matrix_ci_high double precision,
+            rows integer, days integer, version integer, payload jsonb
+        )
+        """
+        o = val["opportunity"]["top_bottom"]
+        oci = val["opportunity"].get("ci") or [None, None]
+        r = val["risk"]["anchor_auc_mdd5_full"]
+        rci = val["risk"].get("ci") or [None, None]
+        m = val["matrix"]["focus_vs_strength_top"]
+        mci = val["matrix"].get("ci") or [None, None]
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(ddl)
+                cur.execute(
+                    f"""
+                    INSERT INTO {TABLE} (trade_date, gate, correlation_pass,
+                        opportunity_pass, risk_pass, matrix_pass,
+                        opportunity_diff, opportunity_ci_low, opportunity_ci_high,
+                        risk_auc, risk_auc_ci_low, risk_auc_ci_high,
+                        matrix_focus, matrix_strength_top,
+                        matrix_ci_low, matrix_ci_high,
+                        rows, days, version, payload)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                            %s,%s,%s,%s)
+                    ON CONFLICT (trade_date) DO UPDATE SET
+                        generated_at = now(),
+                        gate = EXCLUDED.gate,
+                        correlation_pass = EXCLUDED.correlation_pass,
+                        opportunity_pass = EXCLUDED.opportunity_pass,
+                        risk_pass = EXCLUDED.risk_pass,
+                        matrix_pass = EXCLUDED.matrix_pass,
+                        opportunity_diff = EXCLUDED.opportunity_diff,
+                        opportunity_ci_low = EXCLUDED.opportunity_ci_low,
+                        opportunity_ci_high = EXCLUDED.opportunity_ci_high,
+                        risk_auc = EXCLUDED.risk_auc,
+                        risk_auc_ci_low = EXCLUDED.risk_auc_ci_low,
+                        risk_auc_ci_high = EXCLUDED.risk_auc_ci_high,
+                        matrix_focus = EXCLUDED.matrix_focus,
+                        matrix_strength_top = EXCLUDED.matrix_strength_top,
+                        matrix_ci_low = EXCLUDED.matrix_ci_low,
+                        matrix_ci_high = EXCLUDED.matrix_ci_high,
+                        rows = EXCLUDED.rows, days = EXCLUDED.days,
+                        version = EXCLUDED.version, payload = EXCLUDED.payload
+                    """,
+                    (val["end"], val["gate"], val["correlation_pass"],
+                     val["opportunity"]["pass"], val["risk"]["pass"],
+                     val["matrix"]["pass"], o.get("diff"), oci[0], oci[1],
+                     r.get("auc"), rci[0], rci[1],
+                     m.get("focus"), m.get("strength_top"),
+                     mci[0], mci[1],
+                     val["rows"], val["days"], val["version"],
+                     json.dumps(val, ensure_ascii=False)))
+            conn.commit()
+    except Exception:  # noqa: BLE001  历史留痕失败不该影响页面
+        pass
+
+
+def history(days: int = 30) -> List[Dict[str, Any]]:
+    try:
+        rows = execute_query(
+            f"""
+            SELECT trade_date::text AS d, gate, correlation_pass,
+                   opportunity_pass, risk_pass, matrix_pass,
+                   opportunity_diff, risk_auc, matrix_focus, matrix_strength_top
+            FROM {TABLE}
+            ORDER BY trade_date DESC LIMIT %s
+            """, (days,))
+        return [{k: (None if isinstance(v, float) and math.isnan(v) else v)
+                 for k, v in r.items()} for r in reversed(rows)]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any]:
@@ -160,13 +331,20 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
     df["strength_pct"] = pd.to_numeric(df["strength_pct"], errors="coerce")
     df["opportunity_pct"] = pd.to_numeric(df["opportunity_pct"], errors="coerce")
     df["risk_pct"] = pd.to_numeric(df["risk_pct"], errors="coerce")
-    df = _q8_labels(df)
+    df["ret5"] = pd.to_numeric(df["ret5"], errors="coerce")
+    df["mdd5"] = pd.to_numeric(df["mdd5"], errors="coerce")
     df = df[df["ret5"].notna()].copy()
     if df.empty:
         return {"ok": False, "message": "无可对齐的未来收益样本"}
+
+    # 超额收益: 相对当日截面均值（机会轴与矩阵统一用它, 不混用绝对收益）
     df["excess5"] = df["ret5"] - df.groupby("d")["ret5"].transform("mean")
+    df["tag"] = df["decision_tag"].where(df["decision_tag"].astype(str).str.len() > 0)
+    df = df.reset_index(drop=True)
 
     n = int(len(df))
+    tagged = int(df["tag"].notna().sum())
+    tag_coverage = round(tagged / n, 4) if n else 0.0
     formal_from = dates[-FORMAL_DAYS] if len(dates) >= FORMAL_DAYS else dates[0]
     formal = df[df["d"] >= formal_from]
 
@@ -179,110 +357,179 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
             "corr": _spearman(df["opportunity_pct"], df["risk_pct"]), "n": n},
     }
     corrs = [abs(v["corr"]) for v in corr.values() if v["corr"] is not None]
-    correlation_pass = bool(corrs) and max(corrs) < 0.6
+    corr_max = max(corrs) if corrs else None
+    correlation_pass = bool(corrs) and bool(corr_max is not None and corr_max < CORR_MAX)
 
-    # 机会轴: 未来 5 日上涨(>0) 的 AUC + 顶/底十分位超额差
-    lab_up = (df["ret5"] > 0).astype(int)
-    auc_o = _auc(df["opportunity_pct"].tolist(), lab_up.tolist())
-    dec = df[df["opportunity_pct"].notna()].copy()
-    if len(dec) >= 100:
-        q_hi = dec["opportunity_pct"].quantile(0.9)
-        q_lo = dec["opportunity_pct"].quantile(0.1)
-        top = float(dec.loc[dec["opportunity_pct"] >= q_hi, "ret5"].mean() * 100)
-        bot = float(dec.loc[dec["opportunity_pct"] <= q_lo, "ret5"].mean() * 100)
+    # ---- 入口统计（全样本）----
+    up_abs = (df["ret5"] > 0).astype(int).to_numpy()
+    up_exc = (df["excess5"] > 0).astype(int).to_numpy()
+    dd_lab = (df["mdd5"] <= DD_THRESHOLD).astype(int).to_numpy()
+    score_o = df["opportunity_pct"].to_numpy(dtype=float)
+    excess = df["excess5"].to_numpy(dtype=float)
+    risk_pct = df["risk_pct"].to_numpy(dtype=float)
+    strength = df["strength_pct"].to_numpy(dtype=float)
+
+    auc_o_abs = _auc(score_o, up_abs)
+    auc_o_exc = _auc(score_o, up_exc)
+    opp_diff, n_top, n_bot = _quantile_diff(score_o, excess)
+    top_mean = bot_mean = None
+    abs_top = abs_bot = None
+    m = ~np.isnan(score_o) & ~np.isnan(excess)
+    if m.sum() >= MIN_DECILE_N * 2:
+        s, e = score_o[m], excess[m]
+        hi, lo = np.quantile(s, 0.9), np.quantile(s, 0.1)
+        top_mean = float(e[s >= hi].mean() * 100)
+        bot_mean = float(e[s <= lo].mean() * 100)
+        # 绝对口径同时保留: 两者符号不同时说明"日构成"在起作用, 必须同时可见
+        r5 = df["ret5"].to_numpy(dtype=float)[m]
+        abs_top = float(r5[s >= hi].mean() * 100)
+        abs_bot = float(r5[s <= lo].mean() * 100)
+
+    risk_auc_full = _auc(risk_pct, dd_lab)
+    risk_auc_formal = _auc(formal["risk_pct"].to_numpy(dtype=float),
+                           (formal["mdd5"] <= DD_THRESHOLD).astype(int).to_numpy())
+
+    # 焦点标签: 当期口径优先（机会观察）, 旧标签只有在当期完全不存在时才回退
+    if (df["tag"] == "机会观察").any():
+        focus_tag, focus_source = "机会观察", "current"
+    elif (df["tag"] == "重点观察").any():
+        focus_tag, focus_source = "重点观察", "legacy"
     else:
-        top = bot = None
+        focus_tag, focus_source = None, "none"
+    focus_flag = ((df["tag"] == focus_tag).to_numpy()
+                  if focus_tag else np.zeros(n, dtype=bool))
+    focus_mean = float(df.loc[focus_flag, "excess5"].mean() * 100) if focus_flag.any() else None
+    sm = ~np.isnan(strength) & ~np.isnan(excess)
+    if sm.sum() >= 100:
+        q9 = np.quantile(strength[sm], 0.9)
+        st_rows = sm & (strength >= q9)
+        strength_mean = float(excess[st_rows].mean() * 100)
+        strength_n = int(st_rows.sum())
+    else:
+        strength_mean, strength_n = None, 0
+
+    # ---- 日簇 bootstrap: 三轴同时重采样, 一次循环 ----
+    ci = _cluster_bootstrap(df["d"].to_numpy(), {
+        "score_o": score_o, "excess": excess, "y_up_excess": up_exc,
+        "risk": risk_pct, "y_dd": dd_lab, "strength": strength,
+        "focus_flag": focus_flag,
+    })
+
+    opp_ci = ci["opportunity_diff"]
     opportunity = {
-        "anchor_auc_up5": {"auc": auc_o, "n": n,
-                           "pos": int(lab_up.sum())},
-        "top_bottom": {"top": top, "bottom": bot,
-                       "diff": None if top is None or bot is None
-                       else round(top - bot, 3), "n": int(len(dec))},
-        "note": "锚点=未来 5 日上涨(AUC 只做参照); 通过依据是顶/底 5 日收益差",
-        "status": "validated" if (top is not None and bot is not None
-                                  and top - bot > 0) else "observed",
+        "anchor_auc_up5": {"auc": None if auc_o_abs is None else round(auc_o_abs, 4),
+                           "n": n, "pos": int(up_abs.sum()),
+                           "note": "标签为绝对涨跌, 仅作参照"},
+        "anchor_auc_excess5": {"auc": None if auc_o_exc is None else round(auc_o_exc, 4),
+                               "n": n, "pos": int(up_exc.sum())},
+        "top_bottom": {"top": None if top_mean is None else round(top_mean, 3),
+                       "bottom": None if bot_mean is None else round(bot_mean, 3),
+                       "diff": None if opp_diff is None else round(opp_diff, 3),
+                       "n_top": n_top, "n_bottom": n_bot,
+                       "metric": "excess5 (相对当日截面均值)"},
+        "top_bottom_abs": {"top": None if abs_top is None else round(abs_top, 3),
+                           "bottom": None if abs_bot is None else round(abs_bot, 3),
+                           "diff": None if (abs_top is None or abs_bot is None)
+                           else round(abs_top - abs_bot, 3),
+                           "metric": "ret5 (绝对收益, 与超额口径并列展示以免混淆)"},
+        "ci": [None if v is None else round(v, 3) for v in opp_ci],
+        "note": "通过 = 顶/底十分位 5 日超额差的 95% 区间下界 > 0",
+        "status": "unavailable" if not opp_diff else (
+            "validated" if (opp_ci[0] is not None and opp_ci[0] > 0) else "observed"),
     }
-
-    # 风险轴: 未来 5 日回撤 ≤ -8%
-    lab_dd = (df["mdd5"] <= DD_THRESHOLD).astype(int)
+    risk_ci = ci["risk_auc"]
     risk = {
-        "anchor_auc_mdd5_full": {
-            "auc": _auc(df["risk_pct"].tolist(), lab_dd.tolist()),
-            "n": n, "pos": int(lab_dd.sum())},
-        "anchor_auc_mdd5_formal": {
-            "auc": _auc(formal["risk_pct"].tolist(),
-                        (formal["mdd5"] <= DD_THRESHOLD).astype(int).tolist()),
-            "n": int(len(formal)),
-            "pos": int((formal["mdd5"] <= DD_THRESHOLD).sum())},
-        "note": f"锚点=未来 5 日累计跌幅 ≤ {DD_THRESHOLD*100:.0f}%",
-        "status": "validated" if (risk_auc := _auc(
-            df["risk_pct"].tolist(), lab_dd.tolist())) is not None and risk_auc >= AUC_MIN
-        else "observed",
+        "anchor_auc_mdd5_full": {"auc": None if risk_auc_full is None else round(risk_auc_full, 4),
+                                 "n": n, "pos": int(dd_lab.sum())},
+        "anchor_auc_mdd5_formal": {"auc": None if risk_auc_formal is None else round(risk_auc_formal, 4),
+                                   "n": int(len(formal)),
+                                   "pos": int((formal["mdd5"] <= DD_THRESHOLD).sum())},
+        "ci": [None if v is None else round(v, 4) for v in risk_ci],
+        "note": f"锚点=未来 5 日路径最大回撤 ≤ {DD_THRESHOLD*100:.0f}%（自次日起逐日累计的最小值, 不是 5 日累计跌幅）; "
+                "通过 = AUC ≥ 0.55 且区间下界 ≥ 0.5",
+        "status": "validated" if (
+            risk_auc_full is not None and risk_auc_full >= AUC_MIN
+            and risk_ci[0] is not None and risk_ci[0] >= 0.5) else "observed",
     }
 
-    # 矩阵: Q8 标签的 5 日超额 + 重点观察 vs 强度 Top10
     tag_stats: Dict[str, Any] = {}
     for tag, g in df[df["tag"].notna()].groupby("tag"):
         tag_stats[str(tag)] = {"n": int(len(g)),
                                "mean_excess": round(float(g["excess5"].mean() * 100), 3)}
-    st = df[df["strength_pct"].notna()]
-    if len(st) >= 100:
-        hi = st["strength_pct"].quantile(0.9)
-        g_hi = st[st["strength_pct"] >= hi]
-        tag_stats["_strength_top10"] = {
-            "n": int(len(g_hi)),
-            "mean_excess": round(float(g_hi["excess5"].mean() * 100), 3)}
-    # Q8 标签在样本前后期用词不同: 早期“重点观察”, 近期“机会观察”。
-    # 以当期口径(机会观察)为准, 没有再用旧标签, 两个都在 tag_stats 里单列。
-    focus_tag = "机会观察" if (df["tag"] == "机会观察").any() else "重点观察"
-    focus_df = df[df["tag"] == focus_tag]
-    focus = round(float(focus_df["excess5"].mean() * 100), 3) if len(focus_df) else None
-    stop = tag_stats.get("_strength_top10", {}).get("mean_excess")
+    tag_stats["_strength_top10"] = {"n": strength_n,
+                                    "mean_excess": None if strength_mean is None
+                                    else round(strength_mean, 3)}
+    mci = ci["matrix_diff"]
+    matrix_reason = None
+    if focus_tag is None:
+        matrix_reason = "decision_tag 全空, 无法分组"
+    elif int(focus_flag.sum()) < MIN_FOCUS_N:
+        matrix_reason = f"焦点组样本不足({int(focus_flag.sum())} < {MIN_FOCUS_N})"
     matrix = {
         "tag_stats": tag_stats,
-        "focus_vs_strength_top": {"focus": focus, "strength_top": stop,
-                                  "focus_tag": focus_tag,
-                                  "focus_n": int(len(focus_df))},
-        "return_pass": None if focus is None or stop is None else bool(focus > stop),
-        "note": "mean_excess = 相对当日截面均值的 5 日超额(%)",
-        "status": "validated" if (focus is not None and stop is not None
-                                  and focus > stop) else "observed",
+        "focus_vs_strength_top": {
+            "focus": None if focus_mean is None else round(focus_mean, 3),
+            "strength_top": None if strength_mean is None else round(strength_mean, 3),
+            "focus_tag": focus_tag, "focus_source": focus_source,
+            "focus_n": int(focus_flag.sum()), "strength_n": strength_n,
+        },
+        "ci": [None if v is None else round(v, 3) for v in mci],
+        "return_pass": None if matrix_reason else bool(
+            mci[0] is not None and mci[0] > 0),
+        "note": "mean_excess = 相对当日截面均值的 5 日超额(%); 通过 = 焦点−强度 Top10 的 95% 区间下界 > 0",
+        "status": "unavailable" if matrix_reason else "observed",
+        "reason": matrix_reason,
     }
+    matrix["status"] = ("unavailable" if matrix_reason else
+                        ("validated" if matrix["return_pass"] else "observed"))
 
     opportunity["pass"] = opportunity["status"] == "validated"
     risk["pass"] = risk["status"] == "validated"
     matrix["pass"] = bool(matrix["return_pass"])
 
-    return {
+    score = sum([bool(correlation_pass), opportunity["pass"], risk["pass"], matrix["pass"]])
+    val: Dict[str, Any] = {
         "ok": True,
+        "version": VALIDATION_VERSION,
+        "params": PARAMS,
         "start": dates[0], "end": dates[-1],
         "rows": n, "days": len(dates),
-        "correlation": corr, "correlation_pass": correlation_pass,
+        "tagged_rows": tagged, "tag_coverage": tag_coverage,
+        "correlation": corr, "corr_max": None if corr_max is None else round(corr_max, 4),
+        "correlation_pass": correlation_pass,
         "opportunity": opportunity, "risk": risk, "matrix": matrix,
+        "pass_count": int(score),
         "gate": bool(correlation_pass and opportunity["pass"]
                      and risk["pass"] and matrix["pass"]),
         "scope": (f"11 档口径实时复算: rotation_score_daily(S/R/O) × "
                   f"concept_daily_corrected_v3 未来收益; 窗口 {dates[0]}~{dates[-1]}"
-                  f"（{len(dates)} 日）; 风险轴近期段 {formal_from}~{dates[-1]}; "
-                  f"焦点组 = 重点观察∪机会观察"),
+                  f"（{len(dates)} 日）; 风险近期段 {formal_from}~{dates[-1]}; "
+                  f"日簇 bootstrap {BOOT_REPS} 次; 焦点组 = {focus_tag or '-'}"),
+        "generated_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
+    _save(val)
+    return val
 
 
 def load(end: Optional[str] = None, refresh: bool = False) -> Dict[str, Any]:
-    """带文件缓存的入口: end 变化或 refresh 时重算."""
+    """带文件缓存的入口: 口径版本/参数/end 任一变化都重算."""
     end_key = str(end)[:10] if end else None
     if not refresh and CACHE_FILE.exists():
         try:
             cached = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-            if cached.get("ok") and (end_key is None or cached.get("end") == end_key):
+            fresh = (cached.get("ok")
+                     and cached.get("version") == VALIDATION_VERSION
+                     and cached.get("params") == PARAMS
+                     and (end_key is None or cached.get("end") == end_key))
+            if fresh:
                 return cached
-        except Exception:
+        except Exception:  # noqa: BLE001
             pass
     val = compute(end)
     try:
         CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         CACHE_FILE.write_text(json.dumps(val, ensure_ascii=False, indent=1),
                               encoding="utf-8")
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
     return val

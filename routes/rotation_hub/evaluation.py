@@ -267,12 +267,15 @@ def evaluation_three_axis(
         payload = load_three_axis(d) if d else {"ok": False, "message": "无三分数据"}
         # 11 档口径的三轴验收是**实时复算**, 不再读六档时代快照
         # (data/r4_7_c5_axis_validation.json, 锚点绑死 E1 且 E1 在 evt_v7 下已失效)。
-        from services.rotation_eval.axis_validation import load as load_axis_validation
-        validation = load_axis_validation(d)
+        from services.rotation_eval import axis_validation
+        validation = axis_validation.load(d)
         note = validation.get("scope") if validation.get("ok") else \
             validation.get("message")
+        # 最近 30 天 gate/四项得分: 页面据此看"在变好还是变坏", 不是单点结论
+        history = axis_validation.history(30)
         return _clean_nan({**payload, "validation": validation,
-                           "validation_note": note})
+                           "validation_note": note,
+                           "validation_history": history})
     except Exception as e:
         return _clean_nan({"ok": False, "message": f"{type(e).__name__}: {e}"})
 

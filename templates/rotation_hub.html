@@ -1918,7 +1918,7 @@
         <div class="card" x-show="evalTab === 'research'">
             <div class="card-header">
                 <div class="card-title">三分验收（C5.2）<span class="text-[10px] text-gray-400 ml-2" x-text="'截至 ' + evalAsOf(threeAxisData)"></span></div>
-                <div class="card-subtitle">只读；三轴验收按 11 档口径实时复算（共动/机会/风险/矩阵），gate 未通过不隐藏、直接显示</div>
+                <div class="card-subtitle">只读；三轴验收按 11 档口径实时复算（共动/机会/风险/矩阵），区间为按交易日整簇 bootstrap 300 次的 95% 置信区间，gate 未通过不隐藏、直接显示</div>
             </div>
             <div x-show="threeAxisError" class="text-xs text-red-600 mt-2" x-text="threeAxisError"></div>
             <div x-show="threeAxisLoading" class="text-xs text-gray-500 mt-2">三分数据加载中...</div>
@@ -1929,6 +1929,7 @@
                     <div class="text-[11px] text-gray-500"
                          x-text="threeAxisData.validation_note || ''"></div>
                     <template x-if="threeAxisData.validation && threeAxisData.validation.ok">
+                        <div class="space-y-2">
                         <div class="grid grid-cols-1 md:grid-cols-4 gap-2">
                             <div class="rounded border px-2 py-1">
                                 <div class="text-[10px] text-gray-500">共动（Spearman）</div>
@@ -1938,37 +1939,86 @@
                                             + ' · O×R ' + fmtNum(threeAxisData.validation.correlation?.opportunity_pct_vs_risk_pct?.corr, 3)"></div>
                                 <div class="text-[10px]"
                                      :class="threeAxisData.validation.correlation_pass ? 'text-green-700' : 'text-amber-700'"
-                                     x-text="threeAxisData.validation.correlation_pass ? '通过：三轴互不重合' : '待观察：两轴高度重合'"></div>
+                                     x-text="(threeAxisData.validation.correlation_pass ? '通过' : '未通过')
+                                            + '：最大 |corr| ' + fmtNum(threeAxisData.validation.corr_max, 3) + '（阈值 < 0.6）'"></div>
                             </div>
                             <div class="rounded border px-2 py-1">
-                                <div class="text-[10px] text-gray-500">机会轴（未来 5 日）</div>
+                                <div class="text-[10px] text-gray-500">机会轴（未来 5 日超额）</div>
                                 <div class="text-[11px]"
-                                     x-text="'AUC ' + fmtNum(threeAxisData.validation.opportunity?.anchor_auc_up5?.auc, 3)
+                                     x-text="'AUC(超额) ' + fmtNum(threeAxisData.validation.opportunity?.anchor_auc_excess5?.auc, 3)
+                                            + ' · AUC(绝对) ' + fmtNum(threeAxisData.validation.opportunity?.anchor_auc_up5?.auc, 3)
                                             + ' · 顶/底 ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom?.diff, 2) + 'pp'"></div>
+                                <div class="text-[10px] text-gray-500"
+                                     x-text="'95% CI ' + fmtNum(threeAxisData.validation.opportunity?.ci?.[0], 3)
+                                            + ' ~ ' + fmtNum(threeAxisData.validation.opportunity?.ci?.[1], 3)"
+                                     x-show="threeAxisData.validation.opportunity?.ci"></div>
+                                <div class="text-[10px] text-gray-500"
+                                     x-text="'绝对口径 顶/底 ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom_abs?.top, 2)
+                                            + ' / ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom_abs?.bottom, 2)
+                                            + 'pp（差 ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom_abs?.diff, 2) + 'pp）'"></div>
                                 <div class="text-[10px]"
                                      :class="threeAxisData.validation.opportunity?.pass ? 'text-green-700' : 'text-amber-700'"
-                                     x-text="(threeAxisData.validation.opportunity?.status === 'validated' ? '通过' : '未通过')
-                                            + '：顶/底 ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom?.top, 2)
-                                            + ' / ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom?.bottom, 2) + 'pp'"></div>
+                                     x-text="threeAxisData.validation.opportunity?.status === 'validated'
+                                            ? '通过：CI 下界 > 0' : '未通过：CI 下界未站上 0'"></div>
                             </div>
                             <div class="rounded border px-2 py-1">
-                                <div class="text-[10px] text-gray-500">风险轴（5 日跌幅≤-8%）</div>
+                                <div class="text-[10px] text-gray-500">风险轴（5 日路径回撤≤-8%）</div>
                                 <div class="text-[11px]"
                                      x-text="'全窗 AUC ' + fmtNum(threeAxisData.validation.risk?.anchor_auc_mdd5_full?.auc, 3)
                                             + ' · 近期20日 ' + fmtNum(threeAxisData.validation.risk?.anchor_auc_mdd5_formal?.auc, 3)"></div>
+                                <div class="text-[10px] text-gray-500"
+                                     x-text="'95% CI ' + fmtNum(threeAxisData.validation.risk?.ci?.[0], 3)
+                                            + ' ~ ' + fmtNum(threeAxisData.validation.risk?.ci?.[1], 3)"
+                                     x-show="threeAxisData.validation.risk?.ci"></div>
                                 <div class="text-[10px]"
                                      :class="threeAxisData.validation.risk?.pass ? 'text-green-700' : 'text-amber-700'"
-                                     x-text="threeAxisData.validation.risk?.status === 'validated' ? '通过：风险越高，回撤概率越大' : '未通过：区分度不足'"></div>
+                                     x-text="threeAxisData.validation.risk?.status === 'validated'
+                                            ? '通过：AUC≥0.55 且 CI 下界≥0.5' : '未通过：区分度不足'"></div>
                             </div>
                             <div class="rounded border px-2 py-1">
-                                <div class="text-[10px] text-gray-500">矩阵（重点观察 vs 强度 Top10）</div>
+                                <div class="text-[10px] text-gray-500"
+                                     x-text="'矩阵（' + (threeAxisData.validation.matrix?.focus_vs_strength_top?.focus_tag || '焦点') + ' vs 强度 Top10）'"></div>
                                 <div class="text-[11px]"
                                      x-text="fmtNum(threeAxisData.validation.matrix?.focus_vs_strength_top?.focus, 2) + 'pp / '
-                                            + fmtNum(threeAxisData.validation.matrix?.focus_vs_strength_top?.strength_top, 2) + 'pp'"></div>
+                                            + fmtNum(threeAxisData.validation.matrix?.focus_vs_strength_top?.strength_top, 2) + 'pp'
+                                            + '（n=' + fmtNum(threeAxisData.validation.matrix?.focus_vs_strength_top?.focus_n, 0) + '）'"></div>
+                                <div class="text-[10px] text-gray-500"
+                                     x-text="'95% CI ' + fmtNum(threeAxisData.validation.matrix?.ci?.[0], 2)
+                                            + ' ~ ' + fmtNum(threeAxisData.validation.matrix?.ci?.[1], 2) + 'pp'"
+                                     x-show="threeAxisData.validation.matrix?.ci"></div>
                                 <div class="text-[10px]"
                                      :class="threeAxisData.validation.matrix?.pass ? 'text-green-700' : 'text-amber-700'"
-                                     x-text="threeAxisData.validation.matrix?.status === 'validated' ? '通过：重点观察优于纯强度' : '待观察：重点观察未优于纯强度'"></div>
+                                     x-text="(threeAxisData.validation.matrix?.status === 'validated' ? '通过' : '未通过')
+                                            + '：' + (threeAxisData.validation.matrix?.reason || (threeAxisData.validation.matrix?.pass ? '焦点优于纯强度' : '焦点未优于纯强度'))"></div>
                             </div>
+                        </div>
+                        <div class="text-[10px] text-gray-400"
+                             x-text="'四项通过 ' + fmtNum(threeAxisData.validation.pass_count, 0) + ' / 4 · 版本 v' + fmtNum(threeAxisData.validation.version, 0)
+                                    + ' · 生成 ' + (threeAxisData.validation.generated_at || '-')"></div>
+                        <template x-if="(threeAxisData.validation_history || []).length > 0">
+                            <div>
+                                <div class="text-[10px] text-gray-500 mb-1">最近 30 天验收轨迹（每日一行，可在历史库回溯）</div>
+                                <table class="text-[10px] w-full">
+                                    <thead><tr class="text-gray-500">
+                                        <th class="text-left py-1 pr-2">日期</th><th class="text-right pr-2">gate</th>
+                                        <th class="text-right pr-2">共动</th><th class="text-right pr-2">机会差</th>
+                                        <th class="text-right pr-2">风险 AUC</th><th class="text-right pr-2">矩阵差</th>
+                                    </tr></thead>
+                                    <tbody>
+                                        <template x-for="h in threeAxisData.validation_history.slice(-10)" :key="h.d">
+                                            <tr class="border-t">
+                                                <td class="py-1 pr-2" x-text="h.d"></td>
+                                                <td class="text-right pr-2" :class="h.gate ? 'text-green-700' : 'text-amber-700'" x-text="h.gate ? '过' : '未过'"></td>
+                                                <td class="text-right pr-2" x-text="h.correlation_pass ? '✓' : '✗'"></td>
+                                                <td class="text-right pr-2" x-text="fmtNum(h.opportunity_diff, 2)"></td>
+                                                <td class="text-right pr-2" x-text="fmtNum(h.risk_auc, 3)"></td>
+                                                <td class="text-right pr-2" x-text="fmtNum(h.matrix_focus, 2) + ' / ' + fmtNum(h.matrix_strength_top, 2)"></td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
                         </div>
                     </template>
                     <div class="text-[10px] text-gray-400"

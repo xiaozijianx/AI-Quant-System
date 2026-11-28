@@ -408,6 +408,14 @@ def run_steps(start: str, end: str, event_start: str,
                 elapsed=round(sum(v.get("sec") or 0
                                   for v in out["steps"].values()), 1))
         _do("acceptance", _acceptance)
+        # 三轴验收也每天算一次并落 history 表(页面看最近 30 天 gate 轨迹);
+        # 口径是"每个交易日一个结论", 因此必须逐日写, 不能只在有人打开页面时才写。
+        from services.rotation_eval import axis_validation
+        def _axis_validation():
+            val = axis_validation.load(end, refresh=True)
+            return {"ok": bool(val.get("ok")), "version": val.get("version"),
+                    "gate": val.get("gate"), "pass_count": val.get("pass_count")}
+        _do("axis_validation", _axis_validation)
         # 步骤本身耗时只有跑完才知道: 补写一次 steps/总时长
         try:
             total = round(sum(v.get("sec") or 0
