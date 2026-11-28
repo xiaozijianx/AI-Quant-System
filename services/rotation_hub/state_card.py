@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """R5.1 状态卡: 每个概念每天都必须有状态、概率与证据.
 
 本模块只聚合已有资产, 不替代三轴、事件、P5/B4 或 v3 状态:
@@ -994,36 +994,12 @@ def _climax(prior3: Dict[str, float], stage: str, heat: float,
 def _load_b1_day(date: str) -> Tuple[Dict[str, Dict[str, Any]],
                                      Dict[str, Dict[str, Any]],
                                      Dict[str, Dict[str, Any]]]:
-    """读取当日 B1 状态与模型预测, 与 v2 字段并存写入状态卡.
+    """B1 复合口径已删除(2026-11-28 单一口径), 恒返回空表。
 
-    B1 状态表按结构轴全量重建, 覆盖所有交易日; 模型预测只覆盖影子期,
-    缺失日期只写状态字段, 不伪造概率。
+    保留函数签名只为不打断 compute_day 的调用点; 所有下游 `b1_*` 字段随之为空,
+    main_label/main_days/退潮与爆发文案自动回落到 11 档主口径。
     """
-    state_rows = execute_query(
-        """
-        SELECT entity_key AS concept_code, structure, trend_band, trend_dir,
-               state_b1, state_b1_pending, days
-        FROM trade_rotation_state_b1
-        WHERE state_version = 'state_b1' AND entity_type = 'concept'
-          AND trade_date = %s
-        """, (date,))
-    b1_map = {str(r["concept_code"]): r for r in state_rows}
-    pred_rows = execute_query(
-        """
-        SELECT concept_code, top_state, top_prob, p_state, p_structure,
-               p_start_structural, p_ebb_structural
-        FROM rotation_state_b1_shadow
-        WHERE model_version = %s AND trade_date = %s
-        """, (B1_Q2_VERSION, date))
-    pred_map = {str(r["concept_code"]): r for r in pred_rows}
-    q5c_rows = execute_query(
-        """
-        SELECT concept_code, score, rank_pct
-        FROM rotation_q5c_b1_shadow
-        WHERE model_version = %s AND trade_date = %s
-        """, (B1_Q5C_VERSION, date))
-    q5c_map = {str(r["concept_code"]): r for r in q5c_rows}
-    return b1_map, pred_map, q5c_map
+    return {}, {}, {}
 
 
 def compute_day(date: str, prior: Dict[str, Any],
@@ -1472,18 +1448,7 @@ def compute_day(date: str, prior: Dict[str, Any],
              "status": "unavailable" if prior_start is None else "heuristic",
              "evidence": {"horizon": 3, "stage": ("up_move" if HMM_MAIN else "ferment+advance"),
                           "role": "佐证: 纯历史先验, 覆盖全但弱(最高 20% 16.9%)"}},
-            # Q3b 主口径(2026-11-18): B1 12 类折回结构后的发酵+推进概率
-            {"signal_key": "q3b_b1_start", "value": q3b_b1,
-             "status": "validated" if q3b_b1 is not None else "unavailable",
-             "evidence": {"horizon": 3, "target": Q3B_TARGET,
-                          "from": B1_Q2_VERSION,
-                          "role": "主口径: B1 12 类折回结构的发酵+推进"}},
             # Q2 规则兜底: 按当前阶段+天数桶取历史 3 日众数阶段
-            {"signal_key": "q2_rule_mode_stage", "value": None,
-             "value_text": (max(p3, key=p3.get) if p3 else None),
-             "status": "heuristic" if p3 else "unavailable",
-             "evidence": {"horizon": 3, "distribution": p3,
-                          "method": "历史阶段转移众数"}},
             # Q4b: n3 分布上的退潮概率。6 档 = P(ebb); 11 档 = P(进入更弱的档),
             # 目标随当前档变化, 跨档不可比。
             {"signal_key": "q4b_n3_ebb", "value": n3_ebb,
@@ -1509,12 +1474,6 @@ def compute_day(date: str, prior: Dict[str, Any],
              "evidence": {"horizon": 3, "target": Q4B_TARGET,
                           "method": "阶段+天数桶历史频率",
                           "role": "佐证: 纯历史基率, 区分 9.1pp"}},
-            # Q4b 主口径(2026-11-18): B1 结构头 3 日退潮概率
-            {"signal_key": "q4b_b1_ebb", "value": q4b_b1,
-             "status": "validated" if q4b_b1 is not None else "unavailable",
-             "evidence": {"horizon": 3, "target": Q4B_TARGET,
-                          "from": B1_Q2_VERSION,
-                          "role": "主口径: B1 结构头 3 日退潮概率"}},
             # 位置佐证: 第二层定性时对退潮 AUC 0.671; 主口径 n3 三分位内仍单调
             # (n3 高档内: 位置低 0.5% / 中 8.5% / 高 16.6%), 方向是位置越高越危险
             {"signal_key": "q4b_pos_ebb",
@@ -2043,44 +2002,25 @@ def compute_day(date: str, prior: Dict[str, Any],
                 "direction": "同向",
             },
         })
-        signals.append({
-            "signal_key": "q5c_b1_burst_3d", "value": q5c_b1,
-            "status": "experimental" if q5c_b1 is not None else "unavailable",
-            "evidence": {
-                "horizon": 3, "target": "next3_any_burst",
-                "from": B1_Q5C_VERSION,
-                "role": "主口径: B1 结构 + 当日档位 + 微结构模型",
-                "direction": "同向",
-            },
-        })
         # 变化语义并入 Q1: 不再单独写 q9_event_change / q9_xsec_jump
         risk_status = str(score.get("risk_status") or "heuristic")
         start_cn = {"confirmed": "已确认", "suspected": "疑似", "none": "无"}[start_state]
         level_cn = {"high": "高", "mid": "中", "low": "低"}[climax_level]
-        # B1 主口径摘要: 状态用复合标签, 转移与退潮/爆发用 B1 模型概率;
-        # 模型未覆盖的日期保留 "-", 不用 v2 概率冒充。
-        main_label = (STAGE_LABELS.get(str(b1_state), str(b1_state))
-                      if b1_state else STAGE_LABELS.get(stage, stage))
-        main_days = b1_days if b1_days is not None else (days or 0)
-        b1_ebb_p = (b1_p_struct.get("ebb")
-                    if isinstance(b1_p_struct, dict) else None)
-        b1_ferm_p = (b1_p_struct.get("ferment")
-                     if isinstance(b1_p_struct, dict) else None)
-        if b1_ebb_p is not None and b1_ferm_p is not None:
-            trans_text = (f"3日转ebb {float(b1_ebb_p):.0%}、"
-                          f"转ferment {float(b1_ferm_p):.0%}")
-        else:
-            trans_text = "3日转ebb -、转ferment -"
-        if b1_structure == "ebb":
-            ebb_text = "退潮中"
-        elif q4b_b1 is not None:
-            ebb_text = f"3日退潮{float(q4b_b1):.0%}"
-        else:
-            ebb_text = "3日退潮-"
+        # 单一口径摘要: 状态、转移、退潮与爆发全部取 11 档主口径。
+        main_label = HMM_LABELS.get(str(stage), str(stage))
+        main_days = days or 0
+        _top2 = sorted(
+            ((k, float(v)) for k, v in (p3 or {}).items()
+             if k != stage and v is not None),
+            key=lambda kv: -kv[1])[:2]
+        trans_text = ("、".join(f"转{HMM_LABELS.get(k, k)} {v:.0%}"
+                               for k, v in _top2) or "3日转移-")
+        ebb_text = (f"3日退潮{float(p_ebb10_primary):.0%}"
+                    if p_ebb10_primary is not None else "3日退潮-")
         q4c_text = (f"5日回撤{q4c_primary_rate:.0%}"
                     if q4c_primary_rate is not None else "5日回撤-")
-        burst_text = (f"3日爆发{float(q5c_b1):.0%}" if q5c_b1 is not None
-                      else "3日爆发-")
+        burst_text = (f"3日爆发{float(q5c_v2_rate):.0%}"
+                      if q5c_v2_rate is not None else "3日爆发-")
         summary = (
             f"当前{main_label}第{main_days}天；"
             f"{trans_text}；"
@@ -2094,11 +2034,7 @@ def compute_day(date: str, prior: Dict[str, Any],
             "trade_date": date, "concept_code": code,
             "concept_name": str(r.entity_name or code),
             "current_stage": stage, "stage_days": days,
-            "current_stage_six": (getattr(r, "stage_six", None)
-                                  if HMM_MAIN else stage),
             "stage_confidence": conf, "data_quality": Json(_json(r.data_quality)),
-            **{f"p_next1_{s}": p1_six[s] for s in STAGES},
-            **{f"p_next3_{s}": p3_six[s] for s in STAGES},
             "state_status": state_status,
             "next1_status": next1_status, "next3_status": next3_status,
             "p_start_now": p_now, "p_start_next3": p_next3,
@@ -2120,21 +2056,6 @@ def compute_day(date: str, prior: Dict[str, Any],
             "burst_3d_status": q5c_v2_status,
             "p_ignite_3d": ignite_rate,
             "ignite_3d_status": ignite_status,
-            # B1 复合状态主口径字段: 与 v2 并存, 页面按开关切换
-            "current_state_b1": b1_state,
-            "structure": b1_structure,
-            "trend_band": b1_band,
-            "trend_dir": b1_dir,
-            "state_b1_pending": b1_pending,
-            "state_b1_days": b1_days,
-            "p_next3_b1": (Json(b1_p_state)
-                           if isinstance(b1_p_state, dict) else None),
-            "p_structure_b1": (Json(b1_p_struct)
-                               if isinstance(b1_p_struct, dict) else None),
-            "q3b_b1": q3b_b1,
-            "q4b_b1": q4b_b1,
-            "q5c_b1": q5c_b1,
-            "b1_status": "active",
             "break_risk": round(break_pct, 4), "risk_status": risk_status,
             "p_opportunity_5d": p_opp, "opportunity_status": opp_status,
             "opportunity_source": opp_src,
@@ -2261,10 +2182,9 @@ def save_day(rows: List[Dict[str, Any]], date: str) -> int:
     if not rows:
         return 0
     ensure_table()
+    # 单一口径: 只写 11 档主列, 六档定宽列与 B1 列已随旧口径删除(P3 同步 DROP).
     fields = ["trade_date", "concept_code", "concept_name", "current_stage",
-              "current_stage_six", "stage_days", "stage_confidence",
-              "data_quality"]
-    fields += [f"p_next1_{s}" for s in STAGES] + [f"p_next3_{s}" for s in STAGES]
+              "stage_days", "stage_confidence", "data_quality"]
     fields += ["state_status", "next1_status", "next3_status",
                "p_start_now", "p_start_next3",
                "p_start_now_primary", "p_start_next3_primary",
@@ -2275,11 +2195,6 @@ def save_day(rows: List[Dict[str, Any]], date: str) -> int:
                "p_drawdown_5d", "drawdown_5d_status",
                "p_burst_3d", "burst_3d_status",
                "p_ignite_3d", "ignite_3d_status",
-               # B1 复合状态主口径, 与 v2 字段并存
-               "current_state_b1", "structure", "trend_band", "trend_dir",
-               "state_b1_pending", "state_b1_days",
-               "p_next3_b1", "p_structure_b1",
-               "q3b_b1", "q4b_b1", "q5c_b1", "b1_status",
                "break_risk",
                "risk_status", "p_opportunity_5d", "opportunity_status",
                "opportunity_source", "strength_pct", "strength_status",
@@ -2289,9 +2204,7 @@ def save_day(rows: List[Dict[str, Any]], date: str) -> int:
         vals = []
         for f in fields:
             v = r.get(f)
-            if f in ("p_next3_b1", "p_structure_b1"):
-                vals.append(v if isinstance(v, Json) or v is None else Json(v))
-            elif f in ("data_quality", "start_evidence", "detail"):
+            if f in ("data_quality", "start_evidence", "detail"):
                 vals.append(Json(v) if not isinstance(v, Json) else v)
             else:
                 vals.append(v)
@@ -2545,117 +2458,15 @@ def backfill_hmm_card(start: str = "", end: str = "") -> Dict[str, Any]:
             "start": days[0] if days else None, "end": end}
 
 
-def sync_b1_card(date: str) -> Dict[str, Any]:
-    """把 B1 状态与预测同步到状态卡的 B1 字段, 幂等.
-
-    B1 日更依赖 Q5b 档位, 只能排在状态卡之后; 首次重算时状态卡里的
-    B1 预测列还是空的, 用本函数回填, 不需要重算整行。
-    """
-    conn = get_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("""
-                UPDATE rotation_state_card_daily c
-                SET current_state_b1 = b.state_b1,
-                    structure = b.structure,
-                    trend_band = b.trend_band,
-                    trend_dir = b.trend_dir,
-                    state_b1_pending = b.state_b1_pending,
-                    state_b1_days = b.days,
-                    b1_status = 'active'
-                FROM trade_rotation_state_b1 b
-                WHERE c.trade_date = %s AND b.trade_date = c.trade_date
-                  AND b.entity_key = c.concept_code
-                  AND b.state_version = 'state_b1' AND b.entity_type = 'concept'
-            """, (date,))
-            state_n = cur.rowcount
-            cur.execute("""
-                UPDATE rotation_state_card_daily c
-                SET p_next3_b1 = s.p_state,
-                    p_structure_b1 = s.p_structure,
-                    q3b_b1 = CASE WHEN c.structure IN
-                                  ('ferment','advance','climax')
-                                  THEN NULL ELSE s.p_start_structural END,
-                    q4b_b1 = CASE WHEN c.structure = 'ebb'
-                                  THEN NULL ELSE s.p_ebb_structural END
-                FROM rotation_state_b1_shadow s
-                WHERE c.trade_date = %s AND s.trade_date = c.trade_date
-                  AND s.concept_code = c.concept_code
-                  AND s.model_version = %s
-            """, (date, B1_Q2_VERSION))
-            pred_n = cur.rowcount
-            cur.execute("""
-                UPDATE rotation_state_card_daily c
-                SET q5c_b1 = q.score
-                FROM rotation_q5c_b1_shadow q
-                WHERE c.trade_date = %s AND q.trade_date = c.trade_date
-                  AND q.concept_code = c.concept_code
-                  AND q.model_version = %s
-            """, (date, B1_Q5C_VERSION))
-            q5c_n = cur.rowcount
-            # 长表主口径同步: 状态卡先跑时 B1 预测还不存在, 信号会写成 unavailable;
-            # 这里按卡内 B1 列重建三条主信号, 保证详情与注册表一致。
-            keys = ("q3b_b1_start", "q4b_b1_ebb", "q5c_b1_burst_3d")
-            cur.execute(
-                f"DELETE FROM {SIGNAL_TABLE} WHERE trade_date = %s "
-                "AND signal_key = ANY(%s)", (date, list(keys)))
-            cur.execute(f"""
-                INSERT INTO {SIGNAL_TABLE}
-                (trade_date, entity_type, entity_code, signal_key, value,
-                 value_text, status, as_of, evidence)
-                SELECT trade_date, 'concept', concept_code, 'q3b_b1_start',
-                       q3b_b1, NULL, 'validated', %s, %s
-                FROM {OUT_TABLE}
-                WHERE trade_date = %s AND q3b_b1 IS NOT NULL
-            """, (date, Json({"horizon": 3,
-                              "target": "enter_ferment_or_advance",
-                              "from": B1_Q2_VERSION,
-                              "role": "主口径: B1 12 类折回结构的发酵+推进"}),
-                  date))
-            cur.execute(f"""
-                INSERT INTO {SIGNAL_TABLE}
-                (trade_date, entity_type, entity_code, signal_key, value,
-                 value_text, status, as_of, evidence)
-                SELECT trade_date, 'concept', concept_code, 'q4b_b1_ebb',
-                       q4b_b1, NULL, 'validated', %s, %s
-                FROM {OUT_TABLE}
-                WHERE trade_date = %s AND q4b_b1 IS NOT NULL
-            """, (date, Json({"horizon": 3, "target": "enter_ebb",
-                              "from": B1_Q2_VERSION,
-                              "role": "主口径: B1 结构头 3 日退潮概率"}),
-                  date))
-            cur.execute(f"""
-                INSERT INTO {SIGNAL_TABLE}
-                (trade_date, entity_type, entity_code, signal_key, value,
-                 value_text, status, as_of, evidence)
-                SELECT trade_date, 'concept', concept_code, 'q5c_b1_burst_3d',
-                       q5c_b1, NULL, 'experimental', %s, %s
-                FROM {OUT_TABLE}
-                WHERE trade_date = %s AND q5c_b1 IS NOT NULL
-            """, (date, Json({"horizon": 3, "target": "next3_any_burst",
-                              "from": B1_Q5C_VERSION,
-                              "role": "主口径: B1 结构 + 档位 + 微结构模型"}),
-                  date))
-        conn.commit()
-    finally:
-        conn.close()
-    return {"ok": True, "date": date, "state_rows": state_n,
-            "pred_rows": pred_n, "q5c_rows": q5c_n}
-
-
-# 11 档口径下不再产出六档时代的信号。
-# 这些键的取值来自卡片里冻结的 *_b1 列、六档模型或旧 R2 表, 在 11 档下
-# 已不再被更新——继续写等于每天把旧口径数值重新贴一遍, 下游读到会误以为
-# 它们仍在参与判断(注册表里这些行已标 stale, 这里再从"供给侧"掐断)。
-HMM_DROP_SIGNALS = frozenset({
-    "q1_rule_stage",
-    "q2_rule_mode_stage", "q2_b1_structure_n3", "q2_ml_stage_n1",
-    "q2_ml_stage_n3", "q2_prior_stage_3d",
-    "q3b_b1_start", "q3b_ml_5d", "q3b_stage_model_3d",
-    "q4b_b1_ebb", "q4b_ebb_10d", "q4c_ebb_20d", "q4c_event_drawdown",
-    "q4c_ml_5d", "q4c_prior_drawdown_20d",
-    "q5c_b1_burst_3d", "q5c_ml_burst_3d",
-    "q6_event_evt_v5", "q7_event_watch", "q8_rule_decision",
+# 旧口径信号键: 写入端已随 P2 删除, 这里只做兜底过滤, 防止残留调用再写回长表.
+# P3 会把当日历史行与注册表记录一起清掉, 之后本集合可整体移除.
+LEGACY_SIGNAL_KEYS = frozenset({
+    "q1_rule_stage", "q2_rule_mode_stage", "q2_b1_structure_n3", "q2_ml_stage_n1",
+    "q2_ml_stage_n3", "q2_prior_stage_3d", "q3b_b1_start", "q3b_ml_5d",
+    "q3b_stage_model_3d", "q4b_b1_ebb", "q4b_ebb_10d", "q4c_ebb_20d",
+    "q4c_event_drawdown", "q4c_ml_5d", "q4c_prior_drawdown_20d",
+    "q5c_b1_burst_3d", "q5c_ml_burst_3d", "q6_event_evt_v5",
+    "q7_event_watch", "q8_rule_decision",
 })
 
 
@@ -2675,7 +2486,7 @@ def _save_signals(rows: List[Dict[str, Any]], date: str) -> int:
     items = []
     for r in rows:
         for s in (r.get("_signals") or []):
-            if HMM_MAIN and s.get("signal_key") in HMM_DROP_SIGNALS:
+            if s.get("signal_key") in LEGACY_SIGNAL_KEYS:
                 continue
             items.append((
                 date, "concept", r["concept_code"], s["signal_key"],
@@ -2700,7 +2511,7 @@ def _save_signals(rows: List[Dict[str, Any]], date: str) -> int:
                 cur.execute(
                     f"DELETE FROM {SIGNAL_WRITE_TABLE} WHERE trade_date = %s "
                     "AND signal_key = ANY(%s)",
-                    (date, sorted(HMM_DROP_SIGNALS)))
+                    (date, sorted(LEGACY_SIGNAL_KEYS)))
             cur.execute(
                 f"DELETE FROM {SIGNAL_WRITE_TABLE} WHERE trade_date = %s "
                 "AND signal_key = ANY(%s)", (date, keys))
