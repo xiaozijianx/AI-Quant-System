@@ -35,7 +35,7 @@ from services.rotation_eval.drawdown_prior import (
 from services.rotation_state import q4b_calib
 from services.rotation_state.model import STAGE_LABELS
 from services.rotation_state.state_roles import (
-    HMM_LADDER, ebb_prob, in_role, prob_sum, project_to_six, start_prob,
+    HMM_LADDER, ebb_prob, in_role, prob_sum, start_prob,
 )
 from services.rotation_state.state_roles import opp_gate_sources as _opp_gate_sources
 from services.rotation_state.state_roles import opp_watch_sources as _opp_watch_sources
@@ -68,9 +68,9 @@ SHADOW_RUN = os.getenv("ROTATION_SHADOW", "").strip().lower() in ("1", "true", "
 SIGNAL_WRITE_TABLE = ((f"{SIGNAL_TABLE}_{STATE_VERSION}" if SHADOW_RUN
                        else SIGNAL_TABLE))
 # 6 个定宽历史列（p_next1_*/p_next3_*）的档名。
-# 11 档口径下这两个字段组由 state_roles.project_to_six 投影填充，只作向后兼容；
+# 11 档分布就是唯一口径; 旧定宽列(六档)已在 P3 从表结构删除。
 # 决策与页面一律读 p_next1_hmm / p_next3_hmm 的 jsonb。
-STAGES = ("advance", "climax", "diverge", "ebb", "ferment", "ice")
+STAGES = ("advance", "climax", "diverge", "ebb", "ferment", "ice")  # 仅为常量表兼容, 不参与计算
 P5_VERSIONS = ("ebb_v20261105_v3_10", "ebb_v20261105_v3_20")
 
 # Q4c 大幅回撤(2026-11-13 定口径): 未来 5 日最大回撤 <= -8%,
@@ -168,9 +168,9 @@ Q7_AUDIT_TEXT = (
 Q7_WEIGHTS = {"strength_pct": 0.50, "burst_3d": 0.30, "risk_inv": 0.20}
 
 HMM_MAIN = STATE_VERSION == HMM_VERSION
-# 全档位集合: 6 档定宽列用 STAGES, 11 档分布用 ALPHABET。
-# _dist 的兜底如果仍按 STAGES 建键, 11 档下的先验会整片归零(静默错)。
-ALPHABET = (tuple(HMM_KEYS[k] for k in sorted(HMM_KEYS)) if HMM_MAIN else STAGES)
+# 全档位集合: 11 档英文键(按档位序)。_dist 的兜底必须用 ALPHABET 建键,
+# 否则先验会整片归零(静默错)。
+ALPHABET = tuple(HMM_KEYS[k] for k in sorted(HMM_KEYS))
 # ---- 11 档佐证实测基率 (2025-01-13~2026-11-24, 147,970 行, evt_v7 事件) ----
 # 口径: "3 日走高" = 未来 3 日内进入比当前更强的档(起点须在 HMM_START_SRC);
 #       "3 日走低" = 未来 3 日内进入更弱的档(起点须在 HMM_EBB_SRC)。
@@ -1132,9 +1132,6 @@ def compute_day(date: str, prior: Dict[str, Any],
 
         p1 = probs1.get(code) or _prior(prior, stage, days, 1)
         p3 = probs3.get(code) or _prior(prior, stage, days, 3)
-        # 定宽历史列投影：6 档下是恒等；11 档下按划分合并，避免 KeyError / 静默 0
-        p1_six = project_to_six(p1)
-        p3_six = project_to_six(p3)
         next1_status = ("validated" if (model1 or {}).get("gate")
                         else "experimental") if code in probs1 else "heuristic"
         next3_status = ("validated" if (model3 or {}).get("gate")

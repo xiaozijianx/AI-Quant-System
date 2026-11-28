@@ -76,7 +76,7 @@ _SUMMARY_FIELDS = (
 _TABLE_FIELDS = (
     "concept_code", "concept_name", "unified_rank",
     "stage", "stage_label", "stage_class", "stage_days",
-    "stage_raw", "stage_pending",
+    "stage_raw",
     "stage_score_pct", "stage_score_n",
     "day_strength", "day_strength_tier", "day_strength_label",
     "burst_quality_label",
@@ -480,7 +480,6 @@ def _market_table(rotation: List[Dict[str, Any]],
                             if HMM_MAIN and str(s.get("stage")) in HMM_LABELS
                             else ("stage-na" if HMM_MAIN else None)),
             "stage_raw": s.get("stage_raw"),
-            "stage_pending": s.get("stage_pending"),
             "stage_days": i(s.get("stage_days")),
             "day_strength": ds["score"],
             "day_strength_tier": ds["tier"],
@@ -659,7 +658,7 @@ def _apply_v2_stage(state_rows: List[Dict[str, Any]], trade_date: str) -> None:
     """0 阶段接线: 用 state_v2(v4) 的阶段覆盖生产表 v3 的阶段与天数."""
     rows = execute_query(
         f"""
-        SELECT entity_key, stage, stage_raw, stage_pending, stage_days
+        SELECT entity_key, stage, stage_raw, stage_days
         FROM trade_rotation_state_stage_v2
         WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND trade_date = %s
@@ -670,7 +669,6 @@ def _apply_v2_stage(state_rows: List[Dict[str, Any]], trade_date: str) -> None:
         if v:
             s["stage"] = v["stage"]
             s["stage_raw"] = v["stage_raw"]
-            s["stage_pending"] = v["stage_pending"]
             s["stage_days"] = v["stage_days"]
 
 def build_overview(date: Optional[str] = None,
@@ -904,13 +902,6 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
     shadow_v3 = build_v3_shadow(trade_date)
     three_axis = load_three_axis(trade_date)
     state_card_lists = load_overview_lists(trade_date)
-    # 把原始/待确认阶段带到第三段列表, 解释"退潮候选为何启动概率高"
-    pending_map = {str(s["entity_key"]): s.get("stage_pending")
-                   for s in state_rows}
-    for key in ("suspected_start", "next3_forward",
-                "ebb_risk_10d", "climax_risk"):
-        for r in state_card_lists.get(key) or []:
-            r["stage_pending"] = pending_map.get(str(r.get("concept_code") or ""))
     if three_axis.get("ok"):
         for group in (strong, ferment, ebb, risk):
             for r in group:

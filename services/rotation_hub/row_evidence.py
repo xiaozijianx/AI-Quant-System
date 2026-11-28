@@ -23,25 +23,18 @@ if str(ROOT) not in sys.path:
 
 from services.rotation.rotation_core import execute_query, get_connection  # noqa: E402
 from services.rotation_state.versions import MAIN as STATE_VERSION  # noqa: E402
-from services.rotation_state.versions import is_hmm  # noqa: E402
-
-# 事件口径随状态口径走: hmm11 下读 evt_v7(11 档靶子), 否则 evt_v6
-EVENT_VERSION = "evt_v7" if is_hmm() else "evt_v6"
+# 单一口径: 事件读 evt_v7(11 档靶子)
+EVENT_VERSION = "evt_v7"
 
 SIGNAL_KEYS = ("q1_structure_conflict", "q4a_micro_fragility",
                "q6_event_quality", "q3b_evidence_3d", "q5c_struct_3d")
 MICRO_KEYS = ("seal_n", "seal_rate", "fail_rate", "open_times_med",
               "first_seal_min", "margin_net_ratio", "touch_n", "lhb_n")
-# 阶段集合随状态口径走。六档写的是人工规则阶段名, 11 档下 ebb/diverge 不存在,
-# 直接沿用会让"弱阶段/结构证据"这两个佐证静默命中 0 行(2026-11-27 修)。
-# 11 档的对应关系取自 STATE_ROLES 的 PROJECTION_11_TO_6: ebb←mid_shrink,
-# diverge←mid_diverge/high_stall。
-if is_hmm():
-    WEAK_STAGES = ("ice", "mid_shrink", "mid_diverge", "high_stall")
-    Q5C_STRUCT_STAGES = ("advance", "mid_diverge", "high_stall")
-else:
-    WEAK_STAGES = ("ice", "unknown", "ebb", "diverge")
-    Q5C_STRUCT_STAGES = ("advance", "diverge")
+# 阶段集合: 11 档下 ebb/diverge 不存在, 对应 mid_shrink / mid_diverge+high_stall
+# （对应关系取自 STATE_ROLES 的 PROJECTION_11_TO_6）。用六档名会让"弱阶段/结构证据"
+# 两个佐证静默命中 0 行(2026-11-27 修)。
+WEAK_STAGES = ("ice", "mid_shrink", "mid_diverge", "high_stall")
+Q5C_STRUCT_STAGES = ("advance", "mid_diverge", "high_stall")
 EVENT_TYPES = ("E1", "B1a", "B3")
 _REGISTRY_READY = False
 

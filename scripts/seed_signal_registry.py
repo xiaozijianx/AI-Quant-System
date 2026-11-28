@@ -501,12 +501,20 @@ SIGNALS = [
 ]
 
 
+# 单一口径: 六档/B1 时代的问题域已下线, 这些键不再入库(数据库里也已清掉)。
+# 保留定义只为让 diff 显示"删了什么", 插入时统一跳过。
+LEGACY_KEYS = {
+    "q1_state_v2", "q1_state_b1", "q2_b1_structure_n3", "q3b_b1_start",
+    "q4b_b1_ebb", "q5c_b1_burst_3d",
+}
+
+
 def main() -> None:
     ensure_table()
     rows = []
     for (key, q, algo, target, horizon, scale, status, primary,
          table, field, filt, stage, evidence) in SIGNALS:
-        if status == "stale":
+        if status == "stale" or key in LEGACY_KEYS:
             # 单一口径: 旧口径遗留信号不再入库(历史行由下方 DELETE 清掉)
             continue
         rows.append((key, q, algo, target, horizon, scale, status, primary,

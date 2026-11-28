@@ -16,10 +16,8 @@ import pandas as pd
 from psycopg2.extras import Json, execute_values
 
 from services.rotation.rotation_core import execute_query, get_connection
-from services.rotation.table_router import state_table
 
 OUT_TABLE = "rotation_observation_daily"
-STAGES = ("advance", "climax", "diverge", "ebb", "ferment", "ice")
 REQUIRED_DAYS = 40
 OBS_START = (os.environ.get("ROTATION_OBS_START") or "2026-11-05").strip()
 
@@ -219,64 +217,9 @@ def evaluate() -> Dict[str, Any]:
     if st["days"] == 0:
         return {**st, "ok": False,
                 "message": "观察期尚无真实样本; 每日手动采集后自动累积"}
-    from services.rotation_state.versions import is_hmm
-    if is_hmm():
-        return _evaluate_hmm(st)
-    rows = execute_query(
-        f"""
-        SELECT trade_date, concept_code, payload
-        FROM {OUT_TABLE} WHERE NOT is_backfill
-        ORDER BY trade_date, concept_code
-        """)
-    df = pd.DataFrame.from_records(rows)
-    if df.empty:
-        return {**st, "ok": False, "message": "观察期快照为空"}
-    df["trade_date"] = df["trade_date"].astype(str).str[:10]
-    df["concept_code"] = df["concept_code"].astype(str)
-    payload = pd.json_normalize(df["payload"])
-    payload = payload.loc[:, ~payload.columns.duplicated()]
-    for c in ("concept_code", "trade_date"):
-        if c in payload.columns:
-            payload = payload.drop(columns=[c])
-    df = pd.concat([df[["trade_date", "concept_code"]], payload], axis=1)
-
-    dates = sorted(df["trade_date"].unique())
-    base_rows = execute_query(
-        f"""
-        SELECT trade_date, entity_key AS concept_code, stage
-        FROM {state_table()}
-        WHERE entity_type = 'concept' AND trade_date BETWEEN %s AND %s
-        ORDER BY entity_key, trade_date
-        """, (dates[0], dates[-1]))
-    base = pd.DataFrame.from_records(base_rows)
-    base["trade_date"] = base["trade_date"].astype(str).str[:10]
-    base["concept_code"] = base["concept_code"].astype(str)
-    base["stage"] = base["stage"].astype(str)
-    g = base.groupby("concept_code", sort=False)
-    base["next1"] = g["stage"].shift(-1)
-    base["next3"] = g["stage"].shift(-3)
-    df = df.merge(base[["trade_date", "concept_code", "stage", "next1", "next3"]],
-                  on=["trade_date", "concept_code"], how="left")
-    ymap = {s: i for i, s in enumerate(STAGES)}
-    out: Dict[str, Any] = {**st, "ok": True}
-    for h, label, cols in (
-            (1, "next1", [f"p_next1_{s}" for s in STAGES]),
-            (3, "next3", [f"p_next3_{s}" for s in STAGES])):
-        sub = df.dropna(subset=[label]).copy()
-        if sub.empty:
-            out[str(h)] = {"rows": 0}
-            continue
-        missing = [c for c in cols if c not in sub.columns]
-        if missing:
-            out[str(h)] = {"rows": 0, "message": f"缺字段 {missing[:3]}"}
-            continue
-        p = sub[cols].apply(pd.to_numeric, errors="coerce").fillna(1.0 / len(STAGES)).to_numpy()
-        y = sub[label].map(ymap).to_numpy()
-        pp = np.full_like(p, 0.004)
-        for i, stage in enumerate(sub["stage"]):
-            pp[i, ymap.get(str(stage), 0)] = 0.98
-        out[str(h)] = {"model": _score(p, y), "persistence": _score(pp, y)}
-    return out
+    # 单一口径: 只有 11 档实现。六档投影分支（p_next1_*/p_next3_* 定宽列 + STAGES
+    # 映射）在 P4 清理时已删除, 保留它只会让"11 档命中率"被 6↔11 投影污染。
+    return _evaluate_hmm(st)
 
 
 def save_report(payload: Dict[str, Any], path: str = None) -> str:
