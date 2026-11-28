@@ -877,7 +877,7 @@
                         <tr>
                             <th rowspan="2" class="cursor-pointer align-bottom" title="统一分排名（当日 unified_score 从高到低的名次）+ 概念名；按名次升序" @click="setMarketSort('unified_rank')"># / 概念 <span x-text="sortMark('unified_rank')"></span></th>
                             <th class="text-center border-l border-gray-200 cursor-help" colspan="1"
-                                :title="'Q1 当前状态：主口径 = 11 档状态（HMM 逐日解码：位置 × 活跃度），与第二行「状态 / 天数」同口径；B1 复合状态只作对照列。'">状态 <span class="font-normal text-[9px] text-gray-400">Q1</span></th>
+                                :title="'Q1 当前状态：主口径 = 11 档状态（HMM 逐日解码：位置 × 活跃度），与第二行「状态 / 天数」同口径；六档/B1 口径已下线。'">状态 <span class="font-normal text-[9px] text-gray-400">Q1</span></th>
                             <th class="text-center border-l border-gray-200" colspan="1">强度 <span class="font-normal text-[9px] text-gray-400">Q5a</span></th>
                             <th class="text-center border-l border-gray-200" colspan="4">结构 <span class="font-normal text-[9px] text-gray-400">Q5b + S 输入</span></th>
                             <th class="text-center border-l border-gray-200" colspan="2">风险 <span class="font-normal text-[9px] text-gray-400">Q4a + 原因</span></th>
@@ -2000,7 +2000,7 @@
         <div class="card" x-show="evalTab === 'health'">
             <div class="card-header">
                 <div class="card-title" x-text="'状态卡（11 档主口径）'"></div>
-                <div class="card-subtitle" x-text="'每个概念每天：11 档状态 + 停留天数、B1 结构（对照）、3 日启动/退潮、强度、模型状态'"></div>
+                <div class="card-subtitle" x-text="'每个概念每天：11 档状态 + 停留天数、3 日启动/高潮、退潮基线（佐证）、强度、模型状态'"></div>
             </div>
             <div class="flex flex-wrap items-center gap-3">
                 <button class="btn btn-sm btn-secondary" :disabled="stateCardLoading"
@@ -2014,7 +2014,7 @@
                 <div class="overflow-auto mt-2" style="max-height: 420px;">
                     <table class="hub-table">
                         <thead><tr>
-                            <th>概念</th><th>状态</th><th>天数</th><th>启动</th><th>高潮</th><th title="佐证: 当前档位 x 停留天数的历史走高基线">退潮基线(佐证)</th><th>强度</th><th>模型</th><th>摘要</th>
+                            <th>概念</th><th>状态</th><th>天数</th><th>启动</th><th>高潮</th><th title="佐证: 当前档位的 3 日走低实测基率; 低位/中位静档没有退潮定义, 显示不适用">退潮基线(佐证)</th><th>强度</th><th>模型</th><th>摘要</th>
                         </tr></thead>
                         <tbody>
                             <template x-for="r in (stateCardData.items || [])" :key="r.concept_code">
@@ -2026,7 +2026,7 @@
                                     <td class="hub-num" x-text="fmtNum(r.stage_days, 0)"></td>
                                     <td x-text="startStateName(r.start_state)"></td>
                                     <td x-text="climaxName(r.climax_level)"></td>
-                                    <td class="hub-num text-red-600" x-text="fmtPct(r.ebb_rule_3d, 0)"></td>
+                                    <td class="hub-num text-red-600" x-text="r.ebb_rule_3d == null ? '不适用' : fmtPct(r.ebb_rule_3d, 0)"></td>
                                     <td class="hub-num" x-text="fmtPct(r.strength_pct, 0)"></td>
                                     <td class="text-[10px] text-gray-500"
                                         x-text="'状态 ' + (r.state_status || '-') + ' / 明日 ' + (r.next1_status || '-') + ' / 3日 ' + (r.next3_status || '-')"></td>
@@ -3078,14 +3078,13 @@
             </details>
             <details class="hub-fold">
                 <summary><span>旧版口径</span><span class="text-[10px] text-gray-400">不参与判断，仅保留查历史</span></summary>
-                <div class="text-[9px] text-gray-400 mb-1">旧轮动与 v2 状态模型字段；主判断已切到 B1 / 统一分 / Q8</div>
+                <div class="text-[9px] text-gray-400 mb-1">旧轮动与 v2 状态模型字段；主判断已切到 11 档状态 / 统一分 / Q8</div>
                 <div class="grid grid-cols-2 md:grid-cols-3 gap-x-4">
                     <div class="hub-kv"><span class="k">轮动排名（旧）</span><span class="v" x-text="detail?.detail?.composite_rank || '-'"></span></div>
                     <div class="hub-kv"><span class="k">强度分（旧）</span><span class="v" x-text="fmtNum(detail?.detail?.score, 2)"></span></div>
                     <div class="hub-kv"><span class="k">综合分（旧）</span><span class="v" x-text="fmtNum(detail?.detail?.composite_score, 2)"></span></div>
                     <div class="hub-kv"><span class="k">旧综合分</span><span class="v" x-text="fmtNum(detail?.detail?.legacy_composite_score, 2)"></span></div>
                     <div class="hub-kv"><span class="k">旧相位</span><span class="v" x-text="detail?.detail?.phase_label || detail?.detail?.phase || '-'"></span></div>
-                    <div class="hub-kv"><span class="k">v2 状态</span><span class="v" x-text="detail?.detail?.stage_label_v2 || '-'"></span></div>
                     <div class="hub-kv"><span class="k">状态分 / 置信度</span><span class="v" x-text="fmtNum(detail?.detail?.state_score, 1) + ' / ' + (detail?.detail?.confidence_pct == null ? '-' : fmtNum(detail.detail.confidence_pct, 0) + '% ' + (detail.detail.confidence_label || ''))"></span></div>
                     <div class="hub-kv"><span class="k">趋势过滤</span><span class="v" x-text="detail?.detail?.trend_filter === true ? '通过' : (detail?.detail?.trend_filter === false ? '未通过' : '-')"></span></div>
                     <div class="hub-kv"><span class="k">RS-Ratio / RS-Mom</span><span class="v" x-text="fmtNum(detail?.detail?.rrg_ratio, 1) + ' / ' + fmtNum(detail?.detail?.rrg_momentum, 1)"></span></div>
