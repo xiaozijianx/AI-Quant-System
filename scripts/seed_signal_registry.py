@@ -587,7 +587,7 @@ def main() -> None:
             # 必须在 INSERT 之后执行——INSERT 会把 is_primary 写回定义值(B1=True)。
             # 顺序是先降后升: uq_signal_primary 是 (question) WHERE is_primary 的
             # 部分唯一索引, 同一时刻只允许一个主口径。
-            q2_main_key = "q2_hmm_ml_n1" if is_hmm() else "q2_b1_structure_n3"
+            q2_main_key = "q2_hmm_ml_n1"
             for key in ("q2_b1_structure_n3", "q2_hmm_ml_n1"):
                 if key == q2_main_key:
                     continue
@@ -610,7 +610,7 @@ def main() -> None:
                     f"UPDATE {REGISTRY_TABLE} SET role = 'corroborate', "
                     "status = %s WHERE signal_key = %s", (status, key))
             # Q1 主口径: 默认 B1 复合状态; ROTATION_STATE=hmm11 时切到 11 档状态本身。
-            q1_main_key = "q1_state_hmm11" if is_hmm() else "q1_state_b1"
+            q1_main_key = "q1_state_hmm11"
             for key in ("q1_state_b1", "q1_state_hmm11"):
                 if key == q1_main_key:
                     continue
@@ -629,7 +629,7 @@ def main() -> None:
             for q, b1_key, hmm_key in (
                     ("Q3b", "q3b_b1_start", "q3b_n3_start"),
                     ("Q4b", "q4b_b1_ebb", "q4b_n3_ebb")):
-                main_key = hmm_key if is_hmm() else b1_key
+                main_key = hmm_key
                 for key in (b1_key, hmm_key):
                     if key == main_key:
                         continue
@@ -643,7 +643,7 @@ def main() -> None:
                     (main_key,))
             # Q5c 主口径: 默认 B1 版(6 档); hmm11 切到用 11 档阶段+位置特征训练的模型。
             # 两个模型不同, 值不可互换, 所以各占一个 key。
-            q5c_main = ("q5c_hmm_ml_burst_3d" if is_hmm() else "q5c_b1_burst_3d")
+            q5c_main = ("q5c_hmm_ml_burst_3d")
             for key in ("q5c_b1_burst_3d", "q5c_hmm_ml_burst_3d"):
                 if key == q5c_main:
                     continue
@@ -661,7 +661,7 @@ def main() -> None:
                 "WHERE signal_key IN ('q3b_hmm_start', 'q4b_hmm_ebb')")
             # Q6 主口径: 默认 evt_v6(六档事件); ROTATION_STATE=hmm11 时切到
             # evt_v7(11 档事件契约, 触发不变, 靶子按样本外验证重定)。
-            q6_main_key = "q6_event_evt_v7" if is_hmm() else "q6_event_evt_v6"
+            q6_main_key = "q6_event_evt_v7"
             for key in ("q6_event_evt_v6", "q6_event_evt_v7"):
                 if key == q6_main_key:
                     continue
@@ -676,123 +676,122 @@ def main() -> None:
             # Q7/Q8 元数据随口径走: 11 档下门控源从 E1/T1T2 换成 B0/T1T2/E5,
             # 旧 evidence 里写的是"事件内 AUC 0.670 / 头部超额 +2.28pp"(收益口径,
             # 实测事件对 10 日超额≈0), 必须换掉, 否则列头 tooltip 与注册表都在骗人。
-            if is_hmm():
-                import json as _json
+            import json as _json
+            cur.execute(
+                f"UPDATE {REGISTRY_TABLE} SET source_filter = %s, evidence = %s "
+                "WHERE signal_key = 'q7_event_opportunity'",
+                (_json.dumps({"axis": "opportunity",
+                              "sources": ["structural"]}, ensure_ascii=False),
+                 _json.dumps({
+                     "method": "structural_migration_p10",
+                     "formula": "P(未来 10 日走高到更强档 | 当日档位), 全历史转移先验",
+                     "note": "11 档: 结构机会 = 档位的上行迁移概率(ice 0.766 / low_shift 0.626"
+                             " / mid_diverge 0.498 / high_flat 0.250 / advance 0.183),"
+                             " 所有概念每天都有值; 绝对阈值 0.60/0.40 分高中低",
+                     "audit": "对'未来 10 日是否真的上行迁移' AUC 0.698"
+                              "(2025 0.747 / 2026 0.715); 对 10 日相对超额无 edge"
+                              "(顶 10% -0.03% / 底 10% +0.22%), 属结构筛选, 非收益预测",
+                     "replaced": "2026-11-27 的门控版(7/324 行有值)与线性版"
+                                 "(位置+迹象-过热, 迁移 AUC 仅 0.669);"
+                                 " 收益拟合版会随窗口翻转(climax 全历史 +0.64% vs 近 4 月 -4.65%)",
+                     "state_version": "hmm11",
+                 }, ensure_ascii=False)))
+            cur.execute(
+                f"UPDATE {REGISTRY_TABLE} SET evidence = %s "
+                "WHERE signal_key IN ('q8_rule_decision_v2', 'q8_rule_decision')",
+                (_json.dumps({
+                    "method": "opportunity_tercile_x_risk_tercile",
+                    "note": "Q8 11 档版: 强势机会/机会/中性观察/谨慎/高风险"
+                            "(机会三分位 x 风险三分位, 不追均匀)",
+                    "audit": "2026-08~11 未来 10 日相对超额: 高机会/低风险 +1.51%,"
+                             " 高/中 +0.84%, 中/低 +0.86%, 高/高 +0.49%, 中/中 +0.31%,"
+                             " 低/低 +0.48%, 中/高 -0.49%, 低/中 -1.10%, 低/高 -3.08%",
+                    "state_version": "hmm11",
+                }, ensure_ascii=False),))
+            # 注意: q6_event_quality 有两条来源——row_evidence 的规则型
+            # (B1a/B3 退潮确认强度, 仍然有效) 与 rotation_ml/event_quality 的
+            # ML 版(evt_v5 + 未来 10 日超额, 已退役)。只有后者退役, 前者继续
+            # 作为 Q6 的佐证展示, 所以这里保持 shadow, 只在 evidence 里注明。
+            cur.execute(
+                f"UPDATE {REGISTRY_TABLE} SET status = 'shadow', "
+                "evidence = COALESCE(evidence, '{}'::jsonb) || %s::jsonb "
+                "WHERE signal_key = 'q6_event_quality'",
+                (_json.dumps({"producer": "row_evidence(规则型): B1a/B3 退潮确认强度",
+                              "ml_variant": "rotation_ml/event_quality 已退役: "
+                                            "evt_v5 + 未来 10 日超额训练, 实测无 edge",
+                              "state_version": "hmm11"}, ensure_ascii=False),))
+            # Q2 的事件路径佐证在 11 档下重新定义过(事件靶子表 -> 次日分布
+            # 的合计概率), 之前 DB 里是手工标成 stale/deprecated 的, 这里恢复。
+            cur.execute(
+                f"UPDATE {REGISTRY_TABLE} SET status = 'heuristic', "
+                "role = 'corroborate' WHERE signal_key = 'q2_event_path'")
+            # q5c_struct_3d 由 row_evidence 按 advance/mid_diverge/high_stall
+            # 写(11 档映射), 仍有效; 之前误列入 stale 名单, 这里恢复。
+            cur.execute(
+                f"UPDATE {REGISTRY_TABLE} SET status = 'shadow' "
+                "WHERE signal_key = 'q5c_struct_3d'")
+            # Q3b/Q4b 的规则与事件佐证: 原来用写死的 6 档常数(11 档下 stage
+            # 永远匹配不上, 会静默落到 else 默认值)。改成 11 档实测基率表,
+            # 不可算的档写 unavailable 而不是 0。
+            for key, note in (
+                    ("q3b_event_launch",
+                     "11 档: 当日事件对应的 3 日走高实测率(B0 52.5% / E5 48.2% / "
+                     "B1a 41.1% / B3 35.7% / B1b 35.3% / B2 33.1% / E2 32.7% / "
+                     "E3 32.4% / E1 31.2% / E4 31.1%), 基线 34.2%"),
+                    ("q3b_rule_tier",
+                     "11 档: 当前档的 3 日走高实测率(冰点 40.0% / 中位缩量 25.7% / "
+                     "中位分歧 47.7% / 高位横盘 29.9%); 已在向上动档写 unavailable"),
+                    ("q4b_rule_ebb",
+                     "11 档: 当前档的 3 日走低实测率(中位涨停 31.7% / 高位横盘 26.6% / "
+                     "高位滞涨 24.2% / 主升 15.8% / 高位冲高 11.7% / 高潮 6.9%); "
+                     "低位与中位静档不写值"),
+                    ("q4b_event_ebb",
+                     "11 档: 当日事件对应的 3 日走低实测率(E1 36.8% / E4 30.5% / "
+                     "B3 28.7% / B1a 27.5% / B2 25.4% / B1b 22.4% / E3 21.2% / "
+                     "E2 17.9% / B0 14.4%)")):
                 cur.execute(
-                    f"UPDATE {REGISTRY_TABLE} SET source_filter = %s, evidence = %s "
-                    "WHERE signal_key = 'q7_event_opportunity'",
-                    (_json.dumps({"axis": "opportunity",
-                                  "sources": ["structural"]}, ensure_ascii=False),
-                     _json.dumps({
-                         "method": "structural_migration_p10",
-                         "formula": "P(未来 10 日走高到更强档 | 当日档位), 全历史转移先验",
-                         "note": "11 档: 结构机会 = 档位的上行迁移概率(ice 0.766 / low_shift 0.626"
-                                 " / mid_diverge 0.498 / high_flat 0.250 / advance 0.183),"
-                                 " 所有概念每天都有值; 绝对阈值 0.60/0.40 分高中低",
-                         "audit": "对'未来 10 日是否真的上行迁移' AUC 0.698"
-                                  "(2025 0.747 / 2026 0.715); 对 10 日相对超额无 edge"
-                                  "(顶 10% -0.03% / 底 10% +0.22%), 属结构筛选, 非收益预测",
-                         "replaced": "2026-11-27 的门控版(7/324 行有值)与线性版"
-                                     "(位置+迹象-过热, 迁移 AUC 仅 0.669);"
-                                     " 收益拟合版会随窗口翻转(climax 全历史 +0.64% vs 近 4 月 -4.65%)",
-                         "state_version": "hmm11",
-                     }, ensure_ascii=False)))
+                    f"UPDATE {REGISTRY_TABLE} "
+                    "SET evidence = COALESCE(evidence, '{}'::jsonb) || %s::jsonb "
+                    "WHERE signal_key = %s",
+                    (_json.dumps({"state_version": "hmm11",
+                                  "method": "实测基率表(2025-01-13~2026-11-24, "
+                                            "147,970 行, evt_v7)",
+                                  "note": note}, ensure_ascii=False), key))
+
+            # Q5c 的 V1/V2 两条佐证是"当日档位 x 阶段桶"的历史爆发率, 11 档下
+            # 只要阶段桶映射对上(已在 state_card 修)就仍然有效, 之前被误标 stale,
+            # 这里显式恢复(ON CONFLICT 不覆盖 status, 必须单独 UPDATE)。
+            for key, status in (("q5c_burst_3d", "validated"),
+                                ("q5c_burst_3d_v2", "experimental")):
                 cur.execute(
-                    f"UPDATE {REGISTRY_TABLE} SET evidence = %s "
-                    "WHERE signal_key IN ('q8_rule_decision_v2', 'q8_rule_decision')",
-                    (_json.dumps({
-                        "method": "opportunity_tercile_x_risk_tercile",
-                        "note": "Q8 11 档版: 强势机会/机会/中性观察/谨慎/高风险"
-                                "(机会三分位 x 风险三分位, 不追均匀)",
-                        "audit": "2026-08~11 未来 10 日相对超额: 高机会/低风险 +1.51%,"
-                                 " 高/中 +0.84%, 中/低 +0.86%, 高/高 +0.49%, 中/中 +0.31%,"
-                                 " 低/低 +0.48%, 中/高 -0.49%, 低/中 -1.10%, 低/高 -3.08%",
-                        "state_version": "hmm11",
-                    }, ensure_ascii=False),))
-                # 注意: q6_event_quality 有两条来源——row_evidence 的规则型
-                # (B1a/B3 退潮确认强度, 仍然有效) 与 rotation_ml/event_quality 的
-                # ML 版(evt_v5 + 未来 10 日超额, 已退役)。只有后者退役, 前者继续
-                # 作为 Q6 的佐证展示, 所以这里保持 shadow, 只在 evidence 里注明。
+                    f"UPDATE {REGISTRY_TABLE} SET status = %s "
+                    "WHERE signal_key = %s", (status, key))
+
+            for old_key, new_key in (
+                    ("q1_state_b1", "q1_state_hmm11"),
+                    ("q1_state_v2", "q1_state_hmm11"),
+                    ("q1_rule_stage", "q1_state_hmm11"),
+                    ("q2_b1_structure_n3", "q2_hmm_ml_n3"),
+                    ("q2_ml_stage_n1", "q2_hmm_ml_n1"),
+                    ("q2_ml_stage_n3", "q2_hmm_ml_n3"),
+                    ("q2_prior_stage_3d", "q2_hmm_prior_n3"),
+                    ("q3b_b1_start", "q3b_n3_start"),
+                    ("q4b_b1_ebb", "q4b_n3_ebb"),
+                    ("q5c_b1_burst_3d", "q5c_hmm_ml_burst_3d"),
+                    ("q5c_ml_burst_3d", "q5c_hmm_ml_burst_3d"),
+                    ("q6_event_evt_v5", "q6_event_evt_v7"),
+                    ("q6_event_evt_v6", "q6_event_evt_v7"),
+                    ("q8_rule_decision", "q8_rule_decision_v2")):
                 cur.execute(
-                    f"UPDATE {REGISTRY_TABLE} SET status = 'shadow', "
+                    f"UPDATE {REGISTRY_TABLE} SET status = 'stale', "
                     "evidence = COALESCE(evidence, '{}'::jsonb) || %s::jsonb "
-                    "WHERE signal_key = 'q6_event_quality'",
-                    (_json.dumps({"producer": "row_evidence(规则型): B1a/B3 退潮确认强度",
-                                  "ml_variant": "rotation_ml/event_quality 已退役: "
-                                                "evt_v5 + 未来 10 日超额训练, 实测无 edge",
-                                  "state_version": "hmm11"}, ensure_ascii=False),))
-                # Q2 的事件路径佐证在 11 档下重新定义过(事件靶子表 -> 次日分布
-                # 的合计概率), 之前 DB 里是手工标成 stale/deprecated 的, 这里恢复。
-                cur.execute(
-                    f"UPDATE {REGISTRY_TABLE} SET status = 'heuristic', "
-                    "role = 'corroborate' WHERE signal_key = 'q2_event_path'")
-                # q5c_struct_3d 由 row_evidence 按 advance/mid_diverge/high_stall
-                # 写(11 档映射), 仍有效; 之前误列入 stale 名单, 这里恢复。
-                cur.execute(
-                    f"UPDATE {REGISTRY_TABLE} SET status = 'shadow' "
-                    "WHERE signal_key = 'q5c_struct_3d'")
-                # Q3b/Q4b 的规则与事件佐证: 原来用写死的 6 档常数(11 档下 stage
-                # 永远匹配不上, 会静默落到 else 默认值)。改成 11 档实测基率表,
-                # 不可算的档写 unavailable 而不是 0。
-                for key, note in (
-                        ("q3b_event_launch",
-                         "11 档: 当日事件对应的 3 日走高实测率(B0 52.5% / E5 48.2% / "
-                         "B1a 41.1% / B3 35.7% / B1b 35.3% / B2 33.1% / E2 32.7% / "
-                         "E3 32.4% / E1 31.2% / E4 31.1%), 基线 34.2%"),
-                        ("q3b_rule_tier",
-                         "11 档: 当前档的 3 日走高实测率(冰点 40.0% / 中位缩量 25.7% / "
-                         "中位分歧 47.7% / 高位横盘 29.9%); 已在向上动档写 unavailable"),
-                        ("q4b_rule_ebb",
-                         "11 档: 当前档的 3 日走低实测率(中位涨停 31.7% / 高位横盘 26.6% / "
-                         "高位滞涨 24.2% / 主升 15.8% / 高位冲高 11.7% / 高潮 6.9%); "
-                         "低位与中位静档不写值"),
-                        ("q4b_event_ebb",
-                         "11 档: 当日事件对应的 3 日走低实测率(E1 36.8% / E4 30.5% / "
-                         "B3 28.7% / B1a 27.5% / B2 25.4% / B1b 22.4% / E3 21.2% / "
-                         "E2 17.9% / B0 14.4%)")):
-                    cur.execute(
-                        f"UPDATE {REGISTRY_TABLE} "
-                        "SET evidence = COALESCE(evidence, '{}'::jsonb) || %s::jsonb "
-                        "WHERE signal_key = %s",
-                        (_json.dumps({"state_version": "hmm11",
-                                      "method": "实测基率表(2025-01-13~2026-11-24, "
-                                                "147,970 行, evt_v7)",
-                                      "note": note}, ensure_ascii=False), key))
-
-                # Q5c 的 V1/V2 两条佐证是"当日档位 x 阶段桶"的历史爆发率, 11 档下
-                # 只要阶段桶映射对上(已在 state_card 修)就仍然有效, 之前被误标 stale,
-                # 这里显式恢复(ON CONFLICT 不覆盖 status, 必须单独 UPDATE)。
-                for key, status in (("q5c_burst_3d", "validated"),
-                                    ("q5c_burst_3d_v2", "experimental")):
-                    cur.execute(
-                        f"UPDATE {REGISTRY_TABLE} SET status = %s "
-                        "WHERE signal_key = %s", (status, key))
-
-                for old_key, new_key in (
-                        ("q1_state_b1", "q1_state_hmm11"),
-                        ("q1_state_v2", "q1_state_hmm11"),
-                        ("q1_rule_stage", "q1_state_hmm11"),
-                        ("q2_b1_structure_n3", "q2_hmm_ml_n3"),
-                        ("q2_ml_stage_n1", "q2_hmm_ml_n1"),
-                        ("q2_ml_stage_n3", "q2_hmm_ml_n3"),
-                        ("q2_prior_stage_3d", "q2_hmm_prior_n3"),
-                        ("q3b_b1_start", "q3b_n3_start"),
-                        ("q4b_b1_ebb", "q4b_n3_ebb"),
-                        ("q5c_b1_burst_3d", "q5c_hmm_ml_burst_3d"),
-                        ("q5c_ml_burst_3d", "q5c_hmm_ml_burst_3d"),
-                        ("q6_event_evt_v5", "q6_event_evt_v7"),
-                        ("q6_event_evt_v6", "q6_event_evt_v7"),
-                        ("q8_rule_decision", "q8_rule_decision_v2")):
-                    cur.execute(
-                        f"UPDATE {REGISTRY_TABLE} SET status = 'stale', "
-                        "evidence = COALESCE(evidence, '{}'::jsonb) || %s::jsonb "
-                        "WHERE signal_key = %s",
-                        (_json.dumps({
-                            "cross_version": True,
-                            "replaced_by": new_key,
-                            "retired_reason": "旧状态口径(6 档/B1/v2), 与 hmm 11 档不是同一套定义, "
-                                              "不能作为同一问题的佐证; 切回 state_b1 时由 seeder 恢复",
-                        }, ensure_ascii=False), old_key))
+                    "WHERE signal_key = %s",
+                    (_json.dumps({
+                        "cross_version": True,
+                        "replaced_by": new_key,
+                        "retired_reason": "旧状态口径(6 档/B1/v2), 与 hmm 11 档不是同一套定义, "
+                                          "不能作为同一问题的佐证; 切回 state_b1 时由 seeder 恢复",
+                    }, ensure_ascii=False), old_key))
             cur.execute(f"SELECT COUNT(*) AS n, "
                         f"COUNT(*) FILTER (WHERE is_primary) AS p "
                         f"FROM {REGISTRY_TABLE}")

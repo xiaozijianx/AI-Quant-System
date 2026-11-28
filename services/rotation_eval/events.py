@@ -26,7 +26,6 @@ from services.rotation.rotation_core import (
     get_connection,
 )
 from services.rotation.table_router import rotation_table, state_table
-from services.rotation_state.versions import is_hmm
 
 EVENT_VERSION = "evt_v5"
 PARAM_SET = "default"
@@ -39,7 +38,7 @@ BUFFER_DAYS = 45              # 事件判定预热: E4 需 10 日冷区 + 5 日�
 # evt_v5 是 2026-11-13 就停更的实验集, 评估页读它等于看一份过期快照。
 # 注意: build_events() 的默认 version 仍是 EVENT_VERSION —— 那是"重建实验集"的入口,
 # 不能因为切口径就把实验集写到生产版本上去。
-PRODUCTION_EVENT_VERSION = "evt_v7" if is_hmm() else "evt_v6"
+PRODUCTION_EVENT_VERSION = "evt_v7"
 
 EVENT_FAMILY = {
     "E1": "start", "E2": "start", "E3": "observe", "E4": "start",

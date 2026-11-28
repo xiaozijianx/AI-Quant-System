@@ -116,10 +116,7 @@ def main() -> int:
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
-    if not is_hmm():
-        # 模型是 11 档训练的, 用六阶段字母表评估没有意义(类别对不上)。
-        print("[FAIL] 当前 ROTATION_STATE 不是 hmm11, 本脚本只评 11 档模型")
-        return 2
+
 
     stages = list(sm.STAGES)
     version = sm._model_version(args.horizon)

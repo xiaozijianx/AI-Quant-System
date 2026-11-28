@@ -165,74 +165,11 @@ def _time_cv(train: pd.DataFrame, feats: List[str], kind: str,
 def train(etype: str, data: pd.DataFrame, version: str,
           holdout_ratio: float = 0.2) -> Dict[str, Any]:
     """时间切分训练; 模型类型按训练窗内 CV AUC 选择, 留出只评一次."""
-    from services.rotation_state.versions import is_hmm
-    if is_hmm():
-        # 11 档下"事件→未来超额"无增量(见模块 docstring), 拒绝训练而不是产出一个假模型。
-        raise SystemExit(
-            "event_quality 是六档遗留链路, 11 档口径下不再训练; "
-            "Q7 的机会口径改用 evt_v7 事件 → 未来 3 日 burst(见 rotation_eval/three_axis.py)。"
-            " 需要复现历史请设 ROTATION_STATE=state_b1。")
-    attrs = dict(data.attrs)
-    data = data.dropna(subset=["y"]).reset_index(drop=True)
-    data.attrs.update(attrs)
-    feats: List[str] = data.attrs.get("features") or feature_list(etype)
-    n = len(data)
-    if n < MIN_EVENTS or data["y"].sum() < MIN_CLASS or (n - data["y"].sum()) < MIN_CLASS:
-        return {"ok": False, "event_type": etype, "events": n,
-                "positives": int(data["y"].sum()) if n else 0,
-                "message": "事件样本或类别不足, 暂不训练"}
-    dates = sorted(data["trade_date"].unique())
-    cut = max(1, int(len(dates) * (1 - holdout_ratio)))
-    if cut >= len(dates):
-        return {"ok": False, "event_type": etype, "message": "留出切分失败"}
-    hold_dates = dates[cut:]
-    train_cut = matured_cutoff(hold_dates[0], HORIZON)
-    train = data[data["trade_date"] <= train_cut]
-    test = data[data["trade_date"].isin(set(hold_dates))]
-    if train["y"].nunique() < 2 or test["y"].nunique() < 2:
-        return {"ok": False, "event_type": etype, "message": "训练/留出类别缺失"}
+    raise SystemExit(
+        "event_quality 是六档遗留链路, 11 档口径下不再训练; "
+        "Q7 的机会口径改用 evt_v7 事件 → 未来 3 日 burst(见 rotation_eval/three_axis.py)。"
+        " 需要复现历史请设 ROTATION_STATE=state_b1。")
 
-    candidates: Dict[str, Any] = {}
-    for kind in ("logit", "hgb"):
-        cv = _time_cv(train, feats, kind)
-        bundle = _fit(kind, train, feats)
-        bundle["features"] = feats
-        p = _predict(bundle, test)
-        hold = _metrics(test["y"].to_numpy(), p)
-        candidates[kind] = {"cv": cv, "bundle": bundle, "holdout": hold, "p": p}
-
-    best_kind = max(candidates, key=lambda k: (candidates[k]["cv"].get("auc") or 0))
-    best = candidates[best_kind]
-    p_hold = best["p"]
-    top_n = max(1, len(test) // 2)
-    top_idx = np.argsort(-p_hold)[:top_n]
-    overall = float(test["excess10"].mean())
-    top_mean = float(test["excess10"].to_numpy()[top_idx].mean())
-    prevalence = float(train["y"].mean())
-    p_anchor = p_hold * (prevalence / max(float(np.mean(p_hold)), 1e-6))
-    hold = dict(best["holdout"])
-    hold["mean_p_anchored"] = round(float(np.mean(p_anchor)), 4)
-    hold["anchor_base_rate"] = round(prevalence, 4)
-    gate_auc = bool(hold.get("roc_auc") and hold["roc_auc"] >= 0.60)
-    gate_top = bool(top_mean > overall)
-    gate = gate_auc and gate_top
-
-    return {
-        "ok": True, "event_type": etype, "version": version,
-        "events": n, "positives": int(data["y"].sum()),
-        "features": feats, "model": best_kind,
-        "train": {"events": int(len(train)), "start": str(train["trade_date"].min()),
-                  "end": str(train["trade_date"].max()),
-                  "prevalence": round(float(train["y"].mean()), 4)},
-        "holdout": {"events": int(len(test)), "start": hold_dates[0],
-                    "end": hold_dates[-1], **hold},
-        "top_half_excess": round(top_mean * 100, 3),
-        "overall_excess": round(overall * 100, 3),
-        "gate": bool(gate), "gate_auc": gate_auc, "gate_top_half": gate_top,
-        "candidates": {k: {"cv": v["cv"], "holdout": v["holdout"]}
-                       for k, v in candidates.items()},
-        "bundle": best["bundle"],
-    }
 
 
 def score_dataset(data: pd.DataFrame, result: Dict[str, Any]) -> pd.Series:

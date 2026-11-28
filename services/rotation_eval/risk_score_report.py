@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from services.rotation_state.versions import MAIN as STATE_VERSION, is_hmm
+from services.rotation_state.versions import MAIN as STATE_VERSION
 
 from services.rotation.rotation_core import concept_index_table, execute_query
 from services.rotation.table_router import state_table
@@ -51,29 +51,19 @@ def compute_risk_frame(date: str) -> pd.DataFrame:
     """计算当日全部概念的风险分, 供展示与三分写入复用."""
     # 阶段列随口径: 11 档下取 stage_v2 的 stage(中位缩量/冰点/高潮…),
     # 否则取 base 的人工规则六档。数值特征仍取 base。
-    if is_hmm():
-        rows = execute_query(
-            f"""
-            SELECT s.entity_key, s.entity_name, sv.stage AS stage, s.member_count,
-                   s.sentiment_score, s.crowding_pct, s.breadth_up_ratio,
-                   s.inputs->>'breadth_pct' AS breadth_pct,
-                   s.inputs->>'break_pct' AS break_pct
-            FROM {state_table()} s
-            LEFT JOIN trade_rotation_state_stage_v2 sv
-              ON sv.trade_date = s.trade_date AND sv.entity_key = s.entity_key
-             AND sv.entity_type = s.entity_type AND sv.state_version = %s
-            WHERE s.trade_date = %s AND s.entity_type = 'concept'
-            """, (STATE_VERSION, date))
-    else:
-        rows = execute_query(
-            f"""
-            SELECT s.entity_key, s.entity_name, s.stage, s.member_count,
-                   s.sentiment_score, s.crowding_pct, s.breadth_up_ratio,
-                   s.inputs->>'breadth_pct' AS breadth_pct,
-                   s.inputs->>'break_pct' AS break_pct
-            FROM {state_table()} s
-            WHERE s.trade_date = %s AND s.entity_type = 'concept'
-            """, (date,))
+    rows = execute_query(
+        f"""
+        SELECT s.entity_key, s.entity_name, sv.stage AS stage, s.member_count,
+               s.sentiment_score, s.crowding_pct, s.breadth_up_ratio,
+               s.inputs->>'breadth_pct' AS breadth_pct,
+               s.inputs->>'break_pct' AS break_pct
+        FROM {state_table()} s
+        LEFT JOIN trade_rotation_state_stage_v2 sv
+          ON sv.trade_date = s.trade_date AND sv.entity_key = s.entity_key
+         AND sv.entity_type = s.entity_type AND sv.state_version = %s
+        WHERE s.trade_date = %s AND s.entity_type = 'concept'
+        """, (STATE_VERSION, date))
+
     df = pd.DataFrame.from_records(rows)
     if df.empty:
         return df
@@ -94,11 +84,9 @@ def compute_risk_frame(date: str) -> pd.DataFrame:
     # 阶段风险权重: 6 档用 ebb/climax; 11 档不能沿用(ebb 在 11 档不存在,
     # 会把整个阶段分量静默算成 0) —— 按语义映射: 中位缩量=退潮中继(1.0)、
     # 冰点=已跌透但仍在低位(0.85)、滞涨/横盘/冲高=高位钝化(0.6~0.65)、高潮(0.55)。
-    if is_hmm():
-        _stage_w = {"mid_shrink": 1.0, "ice": 0.85, "high_stall": 0.65,
-                    "high_spike": 0.6, "high_flat": 0.6, "climax": 0.55}
-    else:
-        _stage_w = {"ebb": 1.0, "climax": 0.55}
+    _stage_w = {"mid_shrink": 1.0, "ice": 0.85, "high_stall": 0.65,
+                "high_spike": 0.6, "high_flat": 0.6, "climax": 0.55}
+
     df["c_stage"] = df["stage"].map(_stage_w).fillna(0.0)
 
     df["risk_score"] = (WEIGHTS["heat"] * df["c_heat"]

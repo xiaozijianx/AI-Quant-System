@@ -20,7 +20,6 @@ from services.rotation.table_router import rotation_table
 
 from . import dataset as ds
 from .member_quality import M3_VERSION
-from .eval_scope import is_hmm
 from .member_state_impact import build_member_state_impact
 
 DEFAULT_START = "2026-01-26"  # 回溯后概念轮动可用起点
@@ -60,7 +59,7 @@ _CACHE_TTL = 300.0
 
 def _diverge_stages() -> Tuple[str, ...]:
     """「分歧」在 6 档是 diverge, 11 档是 mid_diverge(中位分歧)。"""
-    return ("mid_diverge",) if is_hmm() else ("diverge",)
+    return ("mid_diverge",)
 
 
 def _r(v: Any, digits: int = 4) -> Optional[float]:

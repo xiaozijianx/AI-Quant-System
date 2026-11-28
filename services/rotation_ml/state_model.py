@@ -25,18 +25,16 @@ from services.rotation_eval.ebb_pipeline import ensure_tables
 from services.rotation_hub.state_card import _bucket, _dist, build_prior
 from services.rotation_state.stage_hmm import STAGE_KEYS as HMM_KEYS
 from services.rotation_state.versions import MAIN as STATE_VERSION
-from services.rotation_state.versions import is_hmm
 
 from .features import FEATURES, FEATURE_VERSION, load_features
 
 # 标签字母表跟着状态口径走: 六阶段 6 类, hmm11 则是 11 档。
 # 除这个常量外, 本模块其余地方一律按 len(STAGES) 泛化, 换口径不需要再改循环。
 STAGES: Tuple[str, ...] = (
-    tuple(HMM_KEYS[k] for k in sorted(HMM_KEYS)) if is_hmm() else (
-        "advance", "climax", "diverge", "ebb", "ferment", "ice"))
+    tuple(HMM_KEYS[k] for k in sorted(HMM_KEYS)))
 MODEL_ROOT = Path(__file__).resolve().parent.parent.parent / "data" / "models"
 # v2 标签模型: 与 state_v2 阶段定义对齐; 2026-11-17 起生产用带"待确认"特征的版本
-MODEL_PREFIX = ("hmm11_20261126b" if is_hmm() else "state_v2_20261117_pending")
+MODEL_PREFIX = ("hmm11_20261126b")
 
 # hmm11 专属: HMM 挖状态时用过的 17 个原始输入, 存在 trade_rotation_state_hmm.inputs
 # (jsonb)。base 表的 35 列里没有任何"位置"特征(ppos 系列), 这是 Q2 在 11 档上
@@ -64,8 +62,6 @@ def _feature_cols(include_pending: bool = True) -> List[str]:
     extra += ["confidence"]
     # pending 三列只在六档有意义(2 日确认的"待确认方向"); hmm11 没有这个状态,
     # 三列恒 0, 留着等于给模型三列常数噪声。2026-11-27 起 11 档直接不建这三列。
-    if include_pending and not is_hmm():
-        extra += ["pending_up", "pending_down", "pending_unknown"]
     return base + extra
 
 
@@ -121,10 +117,7 @@ def prepare_frame(start: str, end: str) -> pd.DataFrame:
     pending = df["stage_pending"].fillna("").astype(str)
     # 2 日确认滞后: 把"正在确认的方向"作为显式特征, 避免模型只看滞后阶段。
     # hmm11 没有"待确认"概念 —— 这三列不建, 见 _feature_cols 的说明。
-    if not is_hmm():
-        df["pending_up"] = pending.isin(("start", "ferment", "advance")).astype(float)
-        df["pending_down"] = pending.isin(("ebb", "diverge", "ice")).astype(float)
-        df["pending_unknown"] = (pending == "unknown").astype(float)
+
     for s in STAGES:
         if s == "ferment":
             df["stage_ferment"] = (df["stage"] == s).astype(float)
@@ -138,17 +131,16 @@ def prepare_frame(start: str, end: str) -> pd.DataFrame:
     feats = feats[["trade_date", "concept_code"] + keep].copy()
     out = df.merge(feats, on=["trade_date", "concept_code"],
                    how="inner").reset_index(drop=True)
-    if is_hmm():
-        pos = _load_hmm_inputs(start, end)
-        if not pos.empty:
-            out = out.merge(pos, on=["trade_date", "concept_code"],
-                            how="left").reset_index(drop=True)
-            der = _derived_features(out)
-            for c in der.columns:
-                out[c] = der[c].to_numpy()
-            for c in XRANK_SOURCES:
-                if c in out.columns:
-                    out[f"xr_{c}"] = out.groupby("trade_date")[c].rank(pct=True)
+    pos = _load_hmm_inputs(start, end)
+    if not pos.empty:
+        out = out.merge(pos, on=["trade_date", "concept_code"],
+                        how="left").reset_index(drop=True)
+        der = _derived_features(out)
+        for c in der.columns:
+            out[c] = der[c].to_numpy()
+        for c in XRANK_SOURCES:
+            if c in out.columns:
+                out[f"xr_{c}"] = out.groupby("trade_date")[c].rank(pct=True)
     return out
 
 
@@ -160,10 +152,9 @@ def build_dataset(start: str, end: str) -> pd.DataFrame:
     g = df.groupby("concept_code", sort=False)
     df["next1"] = g["stage"].shift(-1)
     df["next3"] = g["stage"].shift(-3)
-    if is_hmm():
-        path = _path_features(df)
-        for c in path.columns:
-            df[c] = path[c].to_numpy()
+    path = _path_features(df)
+    for c in path.columns:
+        df[c] = path[c].to_numpy()
     return df
 
 
@@ -178,16 +169,10 @@ def _fit(kind: str, train: pd.DataFrame, feats: List[str],
         model.fit(sc.fit_transform(x), y)
         return {"kind": "logit", "model": model, "median": med,
                 "scaler": sc, "features": feats, "classes": list(model.classes_)}
-    if is_hmm():
-        # 11 档下默认参数明显欠拟合(实测 hgb 旧参数 1.02 vs 新参数 0.96),
-        # 六阶段分支保持原参数不动, 避免影响生产口径。
-        model = HistGradientBoostingClassifier(
-            max_iter=400, learning_rate=0.03, max_leaf_nodes=15,
-            min_samples_leaf=40, l2_regularization=1.0, random_state=42)
-    else:
-        model = HistGradientBoostingClassifier(
-            max_iter=100, learning_rate=0.05, max_leaf_nodes=7,
-            min_samples_leaf=20, l2_regularization=1.0, random_state=42)
+    model = HistGradientBoostingClassifier(
+        max_iter=400, learning_rate=0.03, max_leaf_nodes=15,
+        min_samples_leaf=40, l2_regularization=1.0, random_state=42)
+
     model.fit(x, y)
     return {"kind": "hgb", "model": model, "median": med,
             "features": feats, "classes": list(model.classes_)}
@@ -514,21 +499,19 @@ def train_horizon(version: str, start: str, end: str,
         return {"ok": False, "horizon": horizon, "message": "切分失败"}
 
     # 先验(转移概率)既是对照基线, 也是特征: 只用训练段拟合, 对留出段因果。
-    tp_tables = _prior_tables(train) if is_hmm() else {}
-    if is_hmm() and use_prior_features:
+    tp_tables = _prior_tables(train)
+    if use_prior_features:
         for part in (train, test):
             pf = _prior_feature_frame(part, tp_tables, horizon)
             for c in pf.columns:
                 part[c] = pf[c].to_numpy()
 
-    if is_hmm():
-        extra = ((list(HMM_POS_FEATURES) + list(DERIVED_FEATURES)
-                  + list(PATH_FEATURES) + list(XRANK_FEATURES))
-                 if use_pos_features else [])
-        if use_prior_features:
-            extra = extra + [f"pp_{s}" for s in STAGES] + ["pp_stay"]
-    else:
-        extra = []
+    extra = ((list(HMM_POS_FEATURES) + list(DERIVED_FEATURES)
+              + list(PATH_FEATURES) + list(XRANK_FEATURES))
+             if use_pos_features else [])
+    if use_prior_features:
+        extra = extra + [f"pp_{s}" for s in STAGES] + ["pp_stay"]
+
     pool = _feature_cols(include_pending) + extra
     feats = [f for f in pool if f in train.columns
              and train[f].notna().sum() >= max(20, int(len(train) * 0.5))
@@ -558,22 +541,13 @@ def train_horizon(version: str, start: str, end: str,
     t = _fit_temperature(p_cal, y_cal)
     ll_cal_raw = _score(p_cal, y_cal)["log_loss"]
     ll_cal_t = _score(_temperature(p_cal, t), y_cal)["log_loss"]
-    if is_hmm():
-        # 11 档模型在留出段本身已接近校准(raw ECE 0.008); 而"校准集"(训练段最后
-        # 20%, 即 2026-03~07 的下跌段)偏好更锐的分布, 与留出段(2026-08 起)相反,
-        # 套上去反而把 log-loss 从 0.97 推到 1.03。故 11 档不启用温度校准,
-        # 六阶段分支保持原有行为。
-        t = 1.0
-    elif ll_cal_t > ll_cal_raw * 0.98:
-        t = 1.0
+    t = 1.0
+
     p_test = _temperature(p_raw, t)
 
     test_prior = test.copy()
-    if is_hmm():
-        p_prior = _baseline_prior_generic(test_prior, tp_tables, horizon)
-    else:
-        prior = build_prior(start, train_cut)
-        p_prior = _baseline_prior(test_prior, prior, horizon)
+    p_prior = _baseline_prior_generic(test_prior, tp_tables, horizon)
+
     p_persist = _persistence(test_prior)
     p_uniform = np.full((len(test), len(STAGES)), 1.0 / len(STAGES))
 
@@ -591,31 +565,24 @@ def train_horizon(version: str, start: str, end: str,
     # 因此同时卡绝对 log-loss 与相对增益。
     ll_gain = (1.0 - model_m["log_loss"] / prior_m["log_loss"]
                if prior_m["log_loss"] else 0.0)
-    if is_hmm():
-        ll_cap, gain_floor, flip_floor, ece_cap = (
-            (1.00, 0.15, 0.70, 0.02) if horizon == 1 else (1.65, 0.10, 0.70, 0.03))
-        gate = bool(model_m["log_loss"] <= ll_cap
-                    and ll_gain >= gain_floor
-                    and model_m["ece"] <= ece_cap
-                    and (flip_m["flip_auc"] or 0.0) >= flip_floor)
-        criteria = {"log_loss": round(float(model_m["log_loss"]), 4),
-                    "log_loss_cap": ll_cap,
-                    "log_loss_vs_prior": round(float(ll_gain), 4),
-                    "gain_floor": gain_floor,
-                    "ece": round(float(model_m["ece"]), 4),
-                    "ece_cap": ece_cap,
-                    "flip_auc": flip_m["flip_auc"],
-                    "flip_floor": flip_floor,
-                    "top1_vs_persistence": round(
-                        float(model_m["top1"] - persist_m["top1"]), 4),
-                    "note": "top1 与持续性只作参考, 不作门槛"}
-    else:
-        gate = bool(model_m["log_loss"] <= prior_m["log_loss"]
-                    and model_m["top1"] >= persist_m["top1"] + 0.05
-                    and model_m["ece"] <= 0.05)
-        criteria = {"log_loss_le_prior": model_m["log_loss"] <= prior_m["log_loss"],
-                    "top1_plus_5pp": model_m["top1"] >= persist_m["top1"] + 0.05,
-                    "ece_le_0_05": model_m["ece"] <= 0.05}
+    ll_cap, gain_floor, flip_floor, ece_cap = (
+        (1.00, 0.15, 0.70, 0.02) if horizon == 1 else (1.65, 0.10, 0.70, 0.03))
+    gate = bool(model_m["log_loss"] <= ll_cap
+                and ll_gain >= gain_floor
+                and model_m["ece"] <= ece_cap
+                and (flip_m["flip_auc"] or 0.0) >= flip_floor)
+    criteria = {"log_loss": round(float(model_m["log_loss"]), 4),
+                "log_loss_cap": ll_cap,
+                "log_loss_vs_prior": round(float(ll_gain), 4),
+                "gain_floor": gain_floor,
+                "ece": round(float(model_m["ece"]), 4),
+                "ece_cap": ece_cap,
+                "flip_auc": flip_m["flip_auc"],
+                "flip_floor": flip_floor,
+                "top1_vs_persistence": round(
+                    float(model_m["top1"] - persist_m["top1"]), 4),
+                "note": "top1 与持续性只作参考, 不作门槛"}
+
 
     MODEL_ROOT.mkdir(parents=True, exist_ok=True)
     path = MODEL_ROOT / f"{version}.joblib"

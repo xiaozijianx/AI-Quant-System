@@ -16,7 +16,6 @@ from . import dataset as ds
 from . import metrics as mt
 from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS_BY_IDX
-from services.rotation_state.versions import is_hmm
 
 STAGE_LABELS = {
     "advance": "主升",
@@ -33,7 +32,7 @@ HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS_BY_IDX[k] for k in _HMM_KEYS}
 
 
 def _stage_label(group: Any) -> Any:
-    table = HMM_LABELS if is_hmm() else STAGE_LABELS
+    table = HMM_LABELS
     return table.get(group, group)
 
 FACTORS = [
@@ -283,14 +282,12 @@ def _stage_review(stages: list) -> dict:
     top = max(stages, key=lambda x: x.get("rows") or 0)
     share = top.get("share") or 0.0
     note = (
-        ("阶段由 HMM 11 档模型给出(Emission 驱动), 没有人工阈值可复核; " if is_hmm() else
-         "当前阈值: 热度 0.55/0.75/0.30, 广度 0.50/0.30, 拥挤 0.70, 断板 0.70; ") +
+        "阶段由 HMM 11 档模型给出(Emission 驱动), 没有人工阈值可复核; "
         f"{top.get('label') or top.get('group')} 占 {share * 100:.1f}%"
-        + ("" if is_hmm() else ", 阶段区分度不足")
         + "。本报告只复核, 不修改阈值。"
     )
     return {
-        "thresholds": None if is_hmm() else STAGE_THRESHOLDS,
+        "thresholds": None,
         "top_stage": top.get("group"),
         "top_label": top.get("label"),
         "top_share": share,

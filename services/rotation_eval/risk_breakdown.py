@@ -18,7 +18,7 @@ from sklearn.metrics import roc_auc_score
 
 from services.rotation.rotation_core import execute_query
 from services.rotation.table_router import state_table
-from services.rotation_eval.eval_scope import is_fall, is_hmm, state_version
+from services.rotation_eval.eval_scope import is_fall, state_version
 
 TOP_FRAC = 0.10
 
@@ -28,23 +28,15 @@ def _base(start: str, end: str) -> pd.DataFrame:
 
     断板数/inputs 仍来自 state_base(11 档那边没有这两列), 按 (日期, 代码) 并回去。
     """
-    if is_hmm():
-        stage_rows = execute_query(
-            f"""
-            SELECT trade_date, entity_key AS concept_code, stage
-            FROM trade_rotation_state_stage_v2
-            WHERE state_version = '{state_version()}' AND entity_type = 'concept'
-              AND trade_date BETWEEN %s AND %s
-            ORDER BY entity_key, trade_date
-            """, (start, end))
-    else:
-        stage_rows = execute_query(
-            f"""
-            SELECT trade_date, entity_key AS concept_code, stage
-            FROM {state_table()}
-            WHERE entity_type = 'concept' AND trade_date BETWEEN %s AND %s
-            ORDER BY entity_key, trade_date
-            """, (start, end))
+    stage_rows = execute_query(
+        f"""
+        SELECT trade_date, entity_key AS concept_code, stage
+        FROM trade_rotation_state_stage_v2
+        WHERE state_version = '{state_version()}' AND entity_type = 'concept'
+          AND trade_date BETWEEN %s AND %s
+        ORDER BY entity_key, trade_date
+        """, (start, end))
+
     extra_rows = execute_query(
         f"""
         SELECT trade_date, entity_key AS concept_code, break_count
@@ -70,23 +62,14 @@ def _base(start: str, end: str) -> pd.DataFrame:
     df["next2"] = g["stage"].shift(-2)
     df["next3"] = g["stage"].shift(-3)
     df["next_break"] = (g["break_count"].shift(-1) > 0).astype(int)
-    if is_hmm():
-        # 11 档: 高潮=未来 3 日进入 climax; 退潮=未来 3 日"走低"(与 Q4b 同一判据)
-        nxt_climax = (df["next1"].eq("climax") | df["next2"].eq("climax")
-                      | df["next3"].eq("climax"))
-        nxt_fall = [bool(is_fall(c, n1) or is_fall(c, n2) or is_fall(c, n3))
-                    for c, n1, n2, n3 in zip(df["stage"], df["next1"],
-                                             df["next2"], df["next3"])]
-        df["climax_event"] = nxt_climax.astype(int)
-        df["ebb_event"] = pd.Series(nxt_fall, index=df.index).astype(int)
-    else:
-        nxt_climax = (df["next1"].eq("climax") | df["next2"].eq("climax")
-                      | df["next3"].eq("climax"))
-        nxt_ebb = (df["next1"].eq("ebb") | df["next2"].eq("ebb")
-                   | df["next3"].eq("ebb"))
-        df["climax_event"] = (nxt_climax
-                              | (nxt_ebb & df["stage"].isin(["advance", "climax"]))).astype(int)
-        df["ebb_event"] = nxt_ebb.astype(int)
+    nxt_climax = (df["next1"].eq("climax") | df["next2"].eq("climax")
+                  | df["next3"].eq("climax"))
+    nxt_fall = [bool(is_fall(c, n1) or is_fall(c, n2) or is_fall(c, n3))
+                for c, n1, n2, n3 in zip(df["stage"], df["next1"],
+                                         df["next2"], df["next3"])]
+    df["climax_event"] = nxt_climax.astype(int)
+    df["ebb_event"] = pd.Series(nxt_fall, index=df.index).astype(int)
+
     return df
 
 

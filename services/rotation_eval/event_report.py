@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from services.rotation.rotation_core import execute_query
-from services.rotation_state.versions import is_hmm
 from .events import PARAM_SET, PRODUCTION_EVENT_VERSION
 from .eval_scope import state_version
 
@@ -58,23 +57,22 @@ def _recent_events(limit: int = 20) -> List[Dict[str, Any]]:
 
 def _baseline_name() -> str:
     """基线产物按口径取: 11 档用 v7 版(2026-11-27 重算), 六档沿用 evt_v5 版。"""
-    name = "rotation_event_baseline_v7.json" if is_hmm() else "rotation_event_baseline.json"
+    name = "rotation_event_baseline_v7.json"
     return name if (DATA / name).exists() else "rotation_event_baseline.json"
 
 
 def _artifact(prefix: str) -> Dict[str, Any]:
     """研究产物按口径取: 11 档读 *_v7.json(2026-11-27 按 evt_v7 + stage_v2 重算),
     没有 v7 版才回落到 evt_v5 时代的旧文件(并会被标成 stale)。"""
-    if is_hmm():
-        v7 = _load(f"{prefix}_v7.json")
-        if v7:
-            return v7
+    v7 = _load(f"{prefix}_v7.json")
+    if v7:
+        return v7
     return _load(f"{prefix}.json")
 
 
 def build_event_report() -> Dict[str, Any]:
     base = _load(_baseline_name())
-    hmm = is_hmm()
+    hmm = True
     # p3 = H1/H2 阶段与广度滞后 + 背离 + 退潮回撤; model = P4 事件模型基线。
     p3 = _artifact("rotation_event_p3")
     model = _artifact("rotation_event_model")
@@ -101,7 +99,7 @@ def build_event_report() -> Dict[str, Any]:
     definition_pass = 0
     # 事件定义审计(definition audit)只做过 evt_v5/v6 那一版, 产物是 v5 时代的;
     # 11 档下不能拿它判 v7 事件的"定义是否通过", 否则整列会显示 invvalid 误导。
-    use_definition_audit = not is_hmm()
+    use_definition_audit = False
     # 只列当前产物里真实存在的类型: 老 evt_v5 基线没有 E5/B0, 强行列会出两行空表。
     present = {r["event_type"] for r in results} | set(counts)
     type_order = [t for t in ("E1", "E2", "E3", "E4", "E5", "B0",

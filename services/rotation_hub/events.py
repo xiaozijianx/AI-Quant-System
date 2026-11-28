@@ -16,10 +16,9 @@ from typing import Any, Dict, List, Optional
 from services.rotation.rotation_core import execute_query
 from services.rotation_ml.event_quality import load_quality_signals
 
-from services.rotation_state.versions import is_hmm
 
 # 事件口径随状态口径走: hmm11 下读 evt_v7(11 档靶子), 否则 evt_v6
-EVENT_VERSION = "evt_v7" if is_hmm() else "evt_v6"
+EVENT_VERSION = "evt_v7"
 PARAM_SET = "default"
 RECENT_EVENTS = 5
 SHADOW_PER_TYPE = 5
@@ -46,7 +45,7 @@ SHADOW_TYPES: Dict[str, Dict[str, str]] = {
            "label": "破位反转（11 档预警: 5 日内转低位异动 +18pp）"},
 }
 SHADOW_NOTE = "未通过三项门槛, 仅只读观察, 不参与统一分与排序"
-SHADOW_ORDER = ("E1", "E4", "E2", "E3", "B2", "B1a") + (("E5",) if is_hmm() else ())
+SHADOW_ORDER = ("E1", "E4", "E2", "E3", "B2", "B1a") + (("E5",))
 # 事件浏览抽屉: 在 shadow 类型之外补 B3 退潮(正式事件), 便于查看全部事件
 B3_META = {"family": "ebb", "mode": "formal",
            "label": "退潮事件（已过门槛）"}
@@ -153,7 +152,7 @@ def load_shadow_events(end_date: Optional[str] = None,
     # 事件质量分(event_quality)是按 evt_v5 + "事件后未来超额"训练的, 而实测事件对未来
     # 10 日超额 ≈0(v5/v6/v7 一致), 11 档下 Q7 已改用未来 3 日 burst 口径; 这里不再展示
     # 那个分, 免得给出"质量高低"的错觉。六档回滚路径仍读。
-    quality = {} if is_hmm() else load_quality_signals(dates[0], dates[-1])
+    quality = {}
     grouped: Dict[str, List[Dict[str, Any]]] = {}
     for r in rows:
         etype = str(r.get("event_type"))
@@ -195,8 +194,7 @@ def load_shadow_events(end_date: Optional[str] = None,
     return {"enabled": True, "date": dates[-1], "groups": groups,
             "total": total, "note": SHADOW_NOTE,
             "quality_note": ("11 档口径下不展示事件质量分: 原模型按 evt_v5 + 未来超额训练,"
-                             " 实测事件对未来 10 日超额 ≈0, 已由实时评估卡替代"
-                             if is_hmm() else "")}
+                             " 实测事件对未来 10 日超额 ≈0, 已由实时评估卡替代")}
 
 
 def _trigger_note(etype: str, trigger: Dict[str, Any]) -> str:

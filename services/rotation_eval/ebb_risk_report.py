@@ -12,7 +12,7 @@ import pandas as pd
 
 from services.rotation.rotation_core import execute_query
 from services.rotation.table_router import state_table
-from services.rotation_state.versions import MAIN as STATE_VERSION, is_hmm
+from services.rotation_state.versions import MAIN as STATE_VERSION
 
 
 def _ebb_enabled() -> bool:
@@ -47,31 +47,20 @@ def build_ebb_risk_report(date: Optional[str] = None, top_n: int = 15) -> Dict[s
     # 档位随口径: 11 档取 stage_v2(中位缩量/冰点…), 六档取 base。
     # P5 的 p_ebb 模型本身是按六档标签训练的, 本卡只展示"模型概率 + 当前档",
     # 档名列不能停在六档, 否则同页状态卡与这张卡的状态名不一致。
-    if is_hmm():
-        rows = execute_query(
-            f"""
-            SELECT p.concept_code, s.entity_name AS concept_name, sv.stage,
-                   p.p_ebb
-            FROM rotation_prediction_daily p
-            LEFT JOIN {state_table()} s
-              ON s.trade_date = p.trade_date AND s.entity_key = p.concept_code
-             AND s.entity_type = 'concept'
-            LEFT JOIN trade_rotation_state_stage_v2 sv
-              ON sv.trade_date = p.trade_date AND sv.entity_key = p.concept_code
-             AND sv.entity_type = 'concept' AND sv.state_version = %s
-            WHERE p.trade_date = %s AND p.model_version = %s AND p.horizon = 10
-            """, (STATE_VERSION, date, model_version))
-    else:
-        rows = execute_query(
-            f"""
-            SELECT p.concept_code, s.entity_name AS concept_name, s.stage,
-                   p.p_ebb
-            FROM rotation_prediction_daily p
-            LEFT JOIN {state_table()} s
-              ON s.trade_date = p.trade_date AND s.entity_key = p.concept_code
-             AND s.entity_type = 'concept'
-            WHERE p.trade_date = %s AND p.model_version = %s AND p.horizon = 10
-            """, (date, model_version))
+    rows = execute_query(
+        f"""
+        SELECT p.concept_code, s.entity_name AS concept_name, sv.stage,
+               p.p_ebb
+        FROM rotation_prediction_daily p
+        LEFT JOIN {state_table()} s
+          ON s.trade_date = p.trade_date AND s.entity_key = p.concept_code
+         AND s.entity_type = 'concept'
+        LEFT JOIN trade_rotation_state_stage_v2 sv
+          ON sv.trade_date = p.trade_date AND sv.entity_key = p.concept_code
+         AND sv.entity_type = 'concept' AND sv.state_version = %s
+        WHERE p.trade_date = %s AND p.model_version = %s AND p.horizon = 10
+        """, (STATE_VERSION, date, model_version))
+
     df = pd.DataFrame.from_records(rows)
     if df.empty:
         return {"ok": False, "message": "预测为空"}

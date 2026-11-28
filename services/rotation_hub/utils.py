@@ -16,10 +16,9 @@ from services.rotation_state.model import (
 )
 from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
-from services.rotation_state.versions import is_hmm
 
 # 11 档口径: 档名/样式/排序都按 11 档给, 每档有自己的 CSS class(见 templates/rotation_hub.html)。
-HMM_MAIN = is_hmm()
+HMM_MAIN = True
 HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
 HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
 HMM_PRIORITY = {k: n for n, k in enumerate(HMM_ORDER)}

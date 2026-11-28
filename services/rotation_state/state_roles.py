@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from typing import Dict, Iterable, Mapping, Tuple
 
-from services.rotation_state.versions import is_hmm
 
 SIX = "state_v2"
 HMM = "hmm11"
@@ -71,7 +70,7 @@ SIX_KEYS: Tuple[str, ...] = ("advance", "climax", "diverge", "ebb", "ferment", "
 
 def _table(version: str = None) -> Dict[str, Tuple[str, ...]]:
     if version is None:
-        version = HMM if is_hmm() else SIX
+        version = HMM
     table = ROLES.get(version)
     if table is None:
         raise KeyError(f"未登记的状态口径: {version}")
@@ -141,19 +140,18 @@ OPP_WATCH_HMM: Tuple[str, ...] = ("B3", "B1b", "E2")
 
 def opp_watch_sources(version: str = None) -> Tuple[str, ...]:
     """Q7 观察类事件源(不进机会主口径, 只做可见的佐证)。"""
-    v = version or ("hmm11" if _is_hmm_role() else SIX)
+    v = version or "hmm11"
     return OPP_WATCH_HMM if v == "hmm11" else ("E4", "B2")
 
 
 def opp_gate_sources(version: str = None) -> Tuple[str, ...]:
     """Q7/Q8 机会门控源; version 缺省时按当前口径。"""
-    v = version or ("hmm11" if _is_hmm_role() else SIX)
+    v = version or "hmm11"
     return OPP_GATE_HMM if v == "hmm11" else OPP_GATE_SIX
 
 
 def _is_hmm_role() -> bool:
-    from .versions import is_hmm  # 延迟导入, 避免模块级循环
-    return bool(is_hmm())
+    return True
 
 
 def rank_of(stage: str):

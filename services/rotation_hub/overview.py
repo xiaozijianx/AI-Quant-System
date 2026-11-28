@@ -25,7 +25,6 @@ from services.rotation_state.store import (
 )
 from services.rotation_state.versions import MAIN as STATE_VERSION
 from services.rotation_state.versions import STATE_MAIN
-from services.rotation_state.versions import is_hmm
 from services.rotation_hub.events import EVENT_VERSION as _EVENT_VERSION
 
 from .day_strength import attach as attach_day_strength
@@ -163,7 +162,7 @@ STAGES = tuple(s["key"] for s in _STAGE_DEFS)
 HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
 # stage_hmm 的两张表是按 state_id 编号的, 页面用英文键取值, 这里翻一次
 HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
-HMM_MAIN = is_hmm()
+HMM_MAIN = True
 # B1 复合状态展示顺序: 结构生命周期在前, 趋势确认分支紧跟同结构
 def _dist_from(raw: Any, order: tuple) -> Dict[str, Any]:
     """jsonb 概率分布转展示字典; 缺列或空值时返回空字典, 由调用方回退到 6 档定宽列.

@@ -304,44 +304,39 @@ def evaluation_state_model():
     """
     try:
         from services.rotation_state.versions import is_hmm, MAIN as STATE_VERSION
-        if is_hmm():
-            rows = execute_query(
-                """
-                SELECT model_version, label_version, horizon, train_start,
-                       train_end, metrics, created_at
-                FROM rotation_model_registry
-                WHERE model_type = 'state_dist' AND status = 'active'
-                  AND model_version LIKE 'hmm11%'
-                ORDER BY horizon
-                """)
-            if not rows:
-                return {"ok": False, "message": "缺少 11 档状态模型注册记录"}
-            horizons: Dict[str, Any] = {}
-            for r in rows:
-                m = r.get("metrics") or {}
-                ho = m.get("holdout") or {}
-                horizons[str(r["horizon"])] = {
-                    "version": r["model_version"],
-                    "label_version": r.get("label_version"),
-                    "train": m.get("train"),
-                    "test": m.get("test"),
-                    "model": ho.get("model"),
-                    "prior": ho.get("prior"),
-                    "persistence": ho.get("persistence"),
-                    "flip": ho.get("flip"),
-                    "gate": m.get("gate"),
-                    "gate_criteria": m.get("gate_criteria"),
-                    "cv": m.get("cv"),
-                    "calibration_temperature": m.get("calibration_temperature"),
-                    "created_at": str(r.get("created_at") or "")[:19],
-                }
-            return _clean_nan({"ok": True, "state_version": STATE_VERSION,
-                               "source": "registry", "horizons": horizons})
-        path = (Path(__file__).resolve().parent.parent.parent
-                / "data" / "r5_3_state_model.json")
-        if not path.exists():
-            return {"ok": False, "message": "状态模型报告不存在"}
-        return _clean_nan(json.loads(path.read_text(encoding="utf-8")))
+        rows = execute_query(
+            """
+            SELECT model_version, label_version, horizon, train_start,
+                   train_end, metrics, created_at
+            FROM rotation_model_registry
+            WHERE model_type = 'state_dist' AND status = 'active'
+              AND model_version LIKE 'hmm11%'
+            ORDER BY horizon
+            """)
+        if not rows:
+            return {"ok": False, "message": "缺少 11 档状态模型注册记录"}
+        horizons: Dict[str, Any] = {}
+        for r in rows:
+            m = r.get("metrics") or {}
+            ho = m.get("holdout") or {}
+            horizons[str(r["horizon"])] = {
+                "version": r["model_version"],
+                "label_version": r.get("label_version"),
+                "train": m.get("train"),
+                "test": m.get("test"),
+                "model": ho.get("model"),
+                "prior": ho.get("prior"),
+                "persistence": ho.get("persistence"),
+                "flip": ho.get("flip"),
+                "gate": m.get("gate"),
+                "gate_criteria": m.get("gate_criteria"),
+                "cv": m.get("cv"),
+                "calibration_temperature": m.get("calibration_temperature"),
+                "created_at": str(r.get("created_at") or "")[:19],
+            }
+        return _clean_nan({"ok": True, "state_version": STATE_VERSION,
+                           "source": "registry", "horizons": horizons})
+
     except Exception as e:
         return _clean_nan({"ok": False, "message": f"{type(e).__name__}: {e}"})
 
@@ -433,7 +428,7 @@ def evaluation_ml(
         # "可用的第二信号源"展示, 属于旧口径残留。
         models = [m for m in list_models()
                   if "start" in str(m.get("model_type") or "")]
-        hmm = is_hmm()
+        hmm = True
         if hmm:
             models = [m for m in models
                       if str(m.get("model_version") or "").startswith("hmm11")]

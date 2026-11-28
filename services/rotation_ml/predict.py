@@ -16,7 +16,6 @@ from psycopg2.extras import Json, execute_values
 
 from services.rotation.rotation_core import execute_query, get_connection
 from services.rotation.table_router import rotation_v3_mode, state_table
-from services.rotation_state.versions import is_hmm
 
 from .calibration import anchor_probabilities, base_rate_from_db
 from .features import load_features
@@ -50,8 +49,7 @@ def _selected_model(model_version: Optional[str] = None) -> Optional[Dict[str, A
     mode = "v3" if rotation_v3_mode() else "prod"
     # 11 档模型(hmm11_*)与六档模型(state_v2_*/state_b1_*)不能互相选中:
     # 它们用不同的标签口径训练, 混用会让概率直接错位。
-    tag_sql = ("AND model_version LIKE 'hmm11%%'" if is_hmm()
-               else "AND model_version NOT LIKE 'hmm11%%'")
+    tag_sql = ("AND model_version LIKE 'hmm11%%'")
     rows = execute_query(
         f"""
         SELECT model_version, status, artifact_path, metrics

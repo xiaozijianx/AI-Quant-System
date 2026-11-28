@@ -35,8 +35,8 @@ from services.rotation_state.versions import MAIN as STATE_VERSION  # noqa: E402
 from services.rotation_state.versions import is_hmm  # noqa: E402
 
 # 事件口径随状态口径走: hmm11 下读 evt_v7, 否则 evt_v6
-EVENT_VERSION = "evt_v7" if is_hmm() else "evt_v6"
-MODEL_VERSION = "evt_v7_bridge_v1" if is_hmm() else "evt_v6_bridge_v1"
+EVENT_VERSION = "evt_v7"
+MODEL_VERSION = "evt_v7_bridge_v1"
 SIGNAL_TYPES = ("event_E1", "event_E4", "event_B2", "ignition")
 E1_RANGE = 0.40
 WATCH_RANK = 0.30

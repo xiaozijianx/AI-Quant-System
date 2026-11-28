@@ -19,7 +19,7 @@ import pandas as pd
 from services.rotation.rotation_core import execute_query
 from services.rotation_hub.state_card import ALPHABET as _ALPHABET, _bucket, _dist
 from services.rotation_eval.eval_scope import state_source
-from services.rotation_state.versions import is_hmm, MAIN as STATE_VERSION
+from services.rotation_state.versions import MAIN as STATE_VERSION
 
 # 口径决定字母表: 11 档用 HMM 的 11 个档位, 六档仍是原六阶段。
 # 之前这里写死 `STAGES`, 11 档下"次日/3 日阶段分布"整张表都是空行。
@@ -30,8 +30,8 @@ def _load(start: str, end: str) -> pd.DataFrame:
     rows = execute_query(
         f"""
         SELECT s.trade_date, s.entity_key AS concept_code,
-               {('sv.stage' if is_hmm() else 's.stage')} AS stage,
-               s.stage_days
+               sv.stage AS stage,
+               sv.stage_days
         FROM {state_source('s')}
         WHERE s.entity_type = 'concept' AND s.trade_date BETWEEN %s AND %s
         ORDER BY s.entity_key, s.trade_date

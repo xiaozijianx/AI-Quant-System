@@ -50,9 +50,7 @@ def _dates(start: str, end: str) -> List[str]:
 
 
 def backfill(start: str, end: str) -> Dict[str, Any]:
-    if not versions.is_hmm():
-        raise SystemExit("必须在 ROTATION_STATE=hmm11 下运行(当前 %s)"
-                         % versions.STATE_MAIN)
+
     dates = _dates(start, end)
     if not dates:
         return {"ok": False, "message": "窗口内没有 hmm 状态行"}

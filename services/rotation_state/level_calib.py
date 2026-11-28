@@ -40,7 +40,6 @@ from services.rotation_state import state_roles
 from services.rotation_state.stage_hmm import STAGE_KEYS as _KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _LABELS
 from services.rotation_state.versions import MAIN as STATE_VERSION
-from services.rotation_state.versions import is_hmm
 
 #: 校准用的最近交易日数（只统计标签已实现的日）
 #: 15 日是在 2026-09~11 窗口上按「偏差 / logloss / AUC」三项同时挑的：
@@ -199,10 +198,7 @@ def compute_mult(date: str, key: str = "q4b",
     info: Dict[str, Any] = {"date": date, "key": key, "mult": 1.0, "n": 0,
                             "actual": None, "pred": None, "days": 0,
                             "applied": False, "reason": ""}
-    if not is_hmm():
-        info["reason"] = "非 11 档口径"
-        _CACHE[ck] = dict(info)
-        return info
+
     try:
         df = _load(60, date, key)
     except Exception as exc:                      # noqa: BLE001

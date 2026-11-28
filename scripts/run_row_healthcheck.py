@@ -41,7 +41,7 @@ from services.rotation_eval.row_audit import (  # noqa: E402
 from services.rotation_hub.signal_registry import primary_key  # noqa: E402
 from services.rotation_eval.events import PRODUCTION_EVENT_VERSION  # noqa: E402
 from services.rotation_state.state_roles import members as _role_members  # noqa: E402
-from services.rotation_state.versions import STATE_MAIN, MAIN as STATE_VERSION, is_hmm  # noqa: E402
+from services.rotation_state.versions import STATE_MAIN, MAIN as STATE_VERSION  # noqa: E402
 
 FULL_START = "2026-01-26"
 STRICT_START = "2026-08-03"
@@ -354,63 +354,42 @@ def _q2_block() -> Dict[str, Any]:
     六档沿用旧的 R5.3 报告文件——之前统一读旧文件, 11 档下会把
     六类模型的数字当成本口径展示。
     """
-    if is_hmm():
-        rows = execute_query(
-            """
-            SELECT model_version, label_version, horizon, metrics
-            FROM rotation_model_registry
-            WHERE model_type = 'state_dist' AND status = 'active'
-              AND model_version LIKE 'hmm11%'
-            ORDER BY horizon
-            """)
-        if not rows:
-            return {"ok": False, "message": "缺少 11 档 Q2 模型注册记录"}
-        out: Dict[str, Any] = {"ok": True, "state_version": STATE_VERSION,
-                               "signal": "hmm11 Q2 分布模型", "type": "11 类分布",
-                               "horizons": {}}
-        for r in rows:
-            m = r.get("metrics") or {}
-            ho = m.get("holdout") or {}
-            mod = ho.get("model") or {}
-            pri = ho.get("prior") or {}
-            out["horizons"][str(r["horizon"])] = {
-                "version": r["model_version"],
-                "holdout_rows": mod.get("rows"),
-                "log_loss": mod.get("log_loss"),
-                "top1": mod.get("top1"),
-                "top2": mod.get("top2"),
-                "ece": mod.get("ece"),
-                "prior_log_loss": pri.get("log_loss"),
-                "prior_top1": pri.get("top1"),
-                "gate": m.get("gate"),
-                "gate_criteria": m.get("gate_criteria"),
-            }
-        out["verdict"] = ("holdout 优于先验, 已过 gate"
-                          if all((v or {}).get("gate")
-                                 for v in out["horizons"].values())
-                          else "holdout 优于先验, 未过 gate")
-        return out
-    path = ROOT / "data" / "r5_3_state_model.json"
-    if not path.exists():
-        return {"ok": False, "message": "缺少 R5.3 模型报告"}
-    rep = json.loads(path.read_text(encoding="utf-8"))
-    out = {"ok": bool(rep.get("ok")), "signal": "state_v2_20261113",
-           "type": "六类分布", "horizons": {}}
-    for h, item in (rep.get("horizons") or {}).items():
-        out["horizons"][h] = {
-            "version": item.get("version"),
-            "holdout_rows": item.get("test_rows"),
-            "log_loss": (item.get("model_metrics") or {}).get("log_loss"),
-            "top1": (item.get("model_metrics") or {}).get("top1"),
-            "top2": (item.get("model_metrics") or {}).get("top2"),
-            "ece": (item.get("model_metrics") or {}).get("ece"),
-            "prior_log_loss": (item.get("prior") or {}).get("log_loss"),
-            "prior_top1": (item.get("prior") or {}).get("top1"),
-            "gate": item.get("gate"),
-            "gate_criteria": item.get("gate_criteria"),
+    rows = execute_query(
+        """
+        SELECT model_version, label_version, horizon, metrics
+        FROM rotation_model_registry
+        WHERE model_type = 'state_dist' AND status = 'active'
+          AND model_version LIKE 'hmm11%'
+        ORDER BY horizon
+        """)
+    if not rows:
+        return {"ok": False, "message": "缺少 11 档 Q2 模型注册记录"}
+    out: Dict[str, Any] = {"ok": True, "state_version": STATE_VERSION,
+                           "signal": "hmm11 Q2 分布模型", "type": "11 类分布",
+                           "horizons": {}}
+    for r in rows:
+        m = r.get("metrics") or {}
+        ho = m.get("holdout") or {}
+        mod = ho.get("model") or {}
+        pri = ho.get("prior") or {}
+        out["horizons"][str(r["horizon"])] = {
+            "version": r["model_version"],
+            "holdout_rows": mod.get("rows"),
+            "log_loss": mod.get("log_loss"),
+            "top1": mod.get("top1"),
+            "top2": mod.get("top2"),
+            "ece": mod.get("ece"),
+            "prior_log_loss": pri.get("log_loss"),
+            "prior_top1": pri.get("top1"),
+            "gate": m.get("gate"),
+            "gate_criteria": m.get("gate_criteria"),
         }
-    out["verdict"] = "holdout 优于先验, 未过 gate"
+    out["verdict"] = ("holdout 优于先验, 已过 gate"
+                      if all((v or {}).get("gate")
+                             for v in out["horizons"].values())
+                      else "holdout 优于先验, 未过 gate")
     return out
+
 
 
 def _merge(panel: pd.DataFrame, sig: pd.DataFrame, label_df: pd.DataFrame,
@@ -485,8 +464,7 @@ def _run_window(panel: pd.DataFrame, close: pd.DataFrame,
             start5, on=["trade_date", "concept_code"], how="left")
         rows["Q3a"] = {
             "signal": q3a_key,
-            "target": ("next5_rise_rank" if is_hmm()
-                       else "next5_enter_ferment_or_advance"),
+            "target": ("next5_rise_rank"),
             **_eval_events(p5, q3a, "label"),
         }
 

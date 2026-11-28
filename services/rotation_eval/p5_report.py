@@ -206,7 +206,7 @@ def build_report(start: str, end: str) -> Dict[str, Any]:
     """四段指标一次算完 (只读)."""
     hmm = load_hmm(start, end)
     return {"window": [start, end], "state_main": STATE_MAIN,
-            "state_version": STATE_VERSION, "is_hmm": is_hmm(),
+            "state_version": STATE_VERSION, "is_hmm": True,
             "A_状态层": section_a(hmm),
             "B_Q2次日": section_b(start, end, hmm),
             "C_Q3b_Q4b": section_c(start, end, hmm),

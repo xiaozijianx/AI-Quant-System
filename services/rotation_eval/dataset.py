@@ -15,7 +15,7 @@ import pandas as pd
 
 from services.rotation.rotation_core import concept_index_table, execute_query
 from services.rotation.table_router import rotation_table, state_table
-from services.rotation_state.versions import HMM_VERSION, is_hmm
+from services.rotation_state.versions import HMM_VERSION
 
 # 前瞻窗口: 5 日为主, 10 日辅助, 20 日只看趋势
 HORIZONS = (5, 10, 20)
@@ -140,50 +140,25 @@ def _load_signals(start: str, end: str) -> pd.DataFrame:
 
 
 def _load_states(start: str, end: str) -> pd.DataFrame:
-    if is_hmm():
-        # 11 档: 数值/截面特征仍在 base, 但"阶段"必须取 stage_v2 的 hmm11 版本,
-        # 否则评估页会拿人工规则的六档去分组, 与状态卡/行体检的口径打架。
-        rows = execute_query(
-            f"""
-            SELECT b.trade_date, b.entity_key, s.stage, s.stage_reason, s.stage_days,
-                   s.stage_label,
-                   b.confidence, b.crowding_pct, b.sentiment_score,
-                   b.breadth_up_ratio, b.breadth_ma20_ratio, b.breadth_coverage,
-                   b.limit_up_count, b.highest_board, b.new_first_board,
-                   b.leader_code, b.leader_name, b.leader_board,
-                   b.amount_ratio, b.data_quality
-            FROM {state_table()} b
-            JOIN trade_rotation_state_stage_v2 s
-              ON s.trade_date = b.trade_date
-             AND s.entity_type = b.entity_type
-             AND s.entity_key = b.entity_key
-             AND s.state_version = %s
-            WHERE b.entity_type = 'concept' AND b.calc_source = 'strict'
-              AND b.trade_date >= %s AND b.trade_date <= %s
-            """,
-            (HMM_VERSION, start, end),
-        )
-        if not rows:
-            return pd.DataFrame(columns=["trade_date", "concept_code"])
-        df = pd.DataFrame(rows)
-        df["trade_date"] = df["trade_date"].map(_to_date_str)
-        df = df.rename(columns={"entity_key": "concept_code"})
-        df["concept_code"] = df["concept_code"].astype(str)
-        return df
-
     rows = execute_query(
         f"""
-        SELECT trade_date, entity_key, stage, stage_reason, stage_days,
-               confidence, crowding_pct, sentiment_score,
-               breadth_up_ratio, breadth_ma20_ratio, breadth_coverage,
-               limit_up_count, highest_board, new_first_board,
-               leader_code, leader_name, leader_board,
-               amount_ratio, data_quality
-        FROM {state_table()}
-        WHERE entity_type = 'concept' AND calc_source = 'strict'
-          AND trade_date >= %s AND trade_date <= %s
+        SELECT b.trade_date, b.entity_key, s.stage, s.stage_reason, s.stage_days,
+               s.stage_label,
+               b.confidence, b.crowding_pct, b.sentiment_score,
+               b.breadth_up_ratio, b.breadth_ma20_ratio, b.breadth_coverage,
+               b.limit_up_count, b.highest_board, b.new_first_board,
+               b.leader_code, b.leader_name, b.leader_board,
+               b.amount_ratio, b.data_quality
+        FROM {state_table()} b
+        JOIN trade_rotation_state_stage_v2 s
+          ON s.trade_date = b.trade_date
+         AND s.entity_type = b.entity_type
+         AND s.entity_key = b.entity_key
+         AND s.state_version = %s
+        WHERE b.entity_type = 'concept' AND b.calc_source = 'strict'
+          AND b.trade_date >= %s AND b.trade_date <= %s
         """,
-        (start, end),
+        (HMM_VERSION, start, end),
     )
     if not rows:
         return pd.DataFrame(columns=["trade_date", "concept_code"])
@@ -192,6 +167,7 @@ def _load_states(start: str, end: str) -> pd.DataFrame:
     df = df.rename(columns={"entity_key": "concept_code"})
     df["concept_code"] = df["concept_code"].astype(str)
     return df
+
 
 
 def _numeric(df: pd.DataFrame, cols) -> None:

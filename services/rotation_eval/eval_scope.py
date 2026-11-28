@@ -115,23 +115,23 @@ def stage_expr(alias: str = "s") -> str:
 
 def event_version() -> str:
     """事件表的 event_version; 与生产 events 步骤写的版本一致。"""
-    return "evt_v7" if is_hmm() else "evt_v6"
+    return "evt_v7"
 
 
 def target_events() -> Dict[str, Tuple[str, ...]]:
-    return TARGET_EVENTS_HMM if is_hmm() else TARGET_EVENTS_SIX
+    return TARGET_EVENTS_HMM
 
 
 def confirm_target() -> Dict[str, Tuple[str, ...]]:
-    return CONFIRM_TARGET_HMM if is_hmm() else CONFIRM_TARGET_SIX
+    return CONFIRM_TARGET_HMM
 
 
 def event_target() -> Dict[str, Tuple[str, ...]]:
-    return EVENT_TARGET_HMM if is_hmm() else EVENT_TARGET_SIX
+    return EVENT_TARGET_HMM
 
 
 def observe_events() -> Tuple[str, ...]:
-    return OBSERVE_EVENTS_HMM if is_hmm() else OBSERVE_EVENTS_SIX
+    return OBSERVE_EVENTS_HMM
 
 
 def start_stages() -> Tuple[str, ...]:
@@ -151,7 +151,7 @@ def early_stages() -> Tuple[str, ...]:
 
 def describe() -> Dict[str, object]:
     return {
-        "is_hmm": is_hmm(),
+        "is_hmm": True,
         "state_version": state_version(),
         "event_version": event_version(),
         "targets": sorted(target_events()),

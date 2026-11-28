@@ -19,7 +19,6 @@ from services.rotation_state.store import get_detail, load_entity_history
 from services.rotation_state.state_roles import (HMM_UP, ebb_prob, in_role,
                                                  start_prob)
 from services.rotation_state.versions import MAIN as STATE_VERSION
-from services.rotation_state.versions import is_hmm
 
 from .contract import (
     Q_RISK_DRAWDOWN, Q_RISK_EBB, Q_START_NEXT3, Q_START_NOW,
@@ -40,7 +39,7 @@ from .utils import clean_dict, f, i, normalize_rotation, normalize_state
 HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
 # stage_hmm 的两张表按 state_id 编号, 页面用英文键, 这里翻一次
 HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
-HMM_MAIN = is_hmm()
+HMM_MAIN = True
 
 def _dist11(raw: Any) -> Dict[str, Optional[float]]:
     """jsonb 概率分布转展示字典; 缺列返回空字典, 调用方回退 6 档列。"""
@@ -789,7 +788,7 @@ def _build_row_answers(detail: Dict[str, Any],
     # 11 档的"向上动档"里还有低位异动/高位滞涨/高位冲高这类不在 started 里的档:
     # 它们已经在向上动的路上, 起点白名单(冰点/缩量/分歧/高位横盘)不包含它们,
     # 所以概率无定义, 文案要说清"已在向上动档"而不是"未覆盖"。
-    up_now = bool(stage) and is_hmm() and (stage in HMM_UP)
+    up_now = bool(stage) and (stage in HMM_UP)
     if started_now:
         ans = f"已在{_label_of(stage)}，不算新启动"
     elif up_now:

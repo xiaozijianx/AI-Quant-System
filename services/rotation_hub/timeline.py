@@ -13,7 +13,7 @@ from services.rotation.table_router import rotation_table
 from services.rotation_state.model import STAGE_LABELS, STAGE_PRIORITY
 from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
-from services.rotation_state.versions import HMM_VERSION, is_hmm
+from services.rotation_state.versions import HMM_VERSION
 from services.rotation_state.store import (
     get_available_dates,
     load_snapshot,
@@ -34,7 +34,7 @@ from .utils import (
     stage_priority,
 )
 
-HMM_MAIN = is_hmm()
+HMM_MAIN = True
 HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
 
 def _universe_counts(dates: List[str]) -> Dict[str, int]:

@@ -23,7 +23,6 @@ from services.rotation.table_router import rotation_table, state_table
 from services.rotation_state.state_roles import opp_gate_sources as gate_sources
 from services.rotation_state.state_roles import opp_watch_sources as watch_sources
 from services.rotation_state.versions import MAIN as STATE_VERSION
-from services.rotation_state.versions import is_hmm
 
 from .eval_scope import event_version
 
@@ -107,34 +106,8 @@ def _load_strength(date: str) -> pd.DataFrame:
 
 
 def _load_opportunity(date: str) -> pd.DataFrame:
-    if is_hmm():
-        return _load_opportunity_hmm(date)
-    dates = _trading_dates(date, OPP_CARRY_DAYS)
-    if not dates:
-        return pd.DataFrame(columns=["concept_code", "opportunity_score",
-                                     "opportunity_pct", "opportunity_source"])
-    rows = execute_query(
-        """
-        SELECT trade_date, entity_key, signal_type, score, rank_pct
-        FROM rotation_ml_signal_daily
-        WHERE signal_type = ANY(%s) AND trade_date BETWEEN %s AND %s
-        ORDER BY rank_pct DESC NULLS LAST, created_at DESC
-        """, (list(OPP_SIGNAL_TYPES), dates[0], date))
-    df = pd.DataFrame.from_records(rows)
-    if df.empty:
-        return pd.DataFrame(columns=["concept_code", "opportunity_score",
-                                     "opportunity_pct", "opportunity_source"])
-    df["entity_key"] = df["entity_key"].astype(str)
-    df["score"] = pd.to_numeric(df["score"], errors="coerce")
-    df["rank_pct"] = pd.to_numeric(df["rank_pct"], errors="coerce")
-    df = df.drop_duplicates(subset=["entity_key"], keep="first")
-    out = pd.DataFrame({
-        "concept_code": df["entity_key"],
-        "opportunity_score": (df["score"] * 100).round(4),
-        "opportunity_pct": df["rank_pct"],
-        "opportunity_source": df["signal_type"].map(OPP_SOURCE),
-    })
-    return out
+    return _load_opportunity_hmm(date)
+
 
 
 _HMM_UP10_CACHE: Optional[Dict[str, float]] = None
@@ -300,29 +273,8 @@ def _tag(s_pct: Optional[float], o_pct: Optional[float],
     rh = r_pct is not None and not pd.isna(r_pct) and r_pct >= 0.80
     gate = (o_status == OPPORTUNITY_STATUS and o_src in gate_sources()
             and o_pct is not None and not pd.isna(o_pct))
-    if is_hmm():
-        # 11 档(2026-11-27 二次定稿): 机会轴改成结构机会后, Q8 直接按
-        # 机会三分位 x 风险三分位出五档, 不再要求事件门控。
-        return _hmm_tag(o_pct, r_pct)
-    sh = s_pct is not None and not pd.isna(s_pct) and s_pct >= 0.80
-    sl = s_pct is not None and not pd.isna(s_pct) and s_pct < 0.50
-    if gate:
-        oh = o_pct >= 0.80
-        om = 0.50 <= o_pct < 0.80
-        if oh and sh and rh:
-            return "风险优先"
-        if oh and sh:
-            return "重点观察"
-        if oh:
-            return "待确认"
-        if om:
-            return "事件观察"
-        return "忽略"
-    if sh:
-        return "强度观察"
-    if sl:
-        return "忽略"
-    return "无事件"
+    return _hmm_tag(o_pct, r_pct)
+
 
 
 def _tag_v2(s_pct: Optional[float], o_pct: Optional[float],
@@ -341,28 +293,8 @@ def _tag_v2(s_pct: Optional[float], o_pct: Optional[float],
     gate = (o_status == OPPORTUNITY_STATUS and o_src in gate_sources()
             and o_pct is not None and not pd.isna(o_pct))
     confirmed = str(q5b_tier or "") in ("burst", "rising")
-    if is_hmm():
-        # 11 档: 与 _tag 同源, 结构确认不再作为门槛(机会已是全市场连续量)。
-        return _hmm_tag(o_pct, r_pct)
-    if gate:
-        oh = o_pct >= 0.80
-        om = 0.50 <= o_pct < 0.80
-        if not confirmed:
-            return "事件观察(待结构确认)"
-        if oh and sh and rh:
-            return "风险优先"
-        if oh and sh:
-            return "重点观察"
-        if oh:
-            return "待确认"
-        if om:
-            return "事件观察"
-        return "事件观察"
-    if sh or sm:
-        return "强度观察"
-    if sl:
-        return "弱势"
-    return "无事件"
+    return _hmm_tag(o_pct, r_pct)
+
 
 
 def compute_day(date: str) -> List[Dict[str, Any]]:
