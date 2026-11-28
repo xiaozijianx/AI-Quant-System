@@ -24,6 +24,7 @@ HMM_VERSION: str = "hmm11"
 
 # 兼容旧名字：调用方传入的版本号一律按当前口径处理
 PROD_VERSION: str = "hmm11"
+STATE_VERSION: str = "hmm11"
 B1_VERSION: str = "state_b1"
 
 KNOWN_VERSIONS: Tuple[str, ...] = (HMM_VERSION,)

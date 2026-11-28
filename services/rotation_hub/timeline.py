@@ -22,7 +22,6 @@ from services.rotation_state.store import (
 
 from .day_strength import attach as attach_day_strength
 from .burst_quality import attach as attach_burst_quality
-from .state_label import attach_stage_label
 from .structure import load_day as load_structure_day
 from .structure import load_panel as load_structure_panel
 from .utils import (
@@ -38,7 +37,6 @@ from .utils import (
 HMM_MAIN = is_hmm()
 HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
 
-
 def _universe_counts(dates: List[str]) -> Dict[str, int]:
     if not dates:
         return {}
@@ -52,7 +50,6 @@ def _universe_counts(dates: List[str]) -> Dict[str, int]:
         (tuple(dates),),
     )
     return {str(r["trade_date"]): int(r["n"]) for r in rows}
-
 
 def _hmm_state_map(dates: List[str]) -> Dict[tuple, Dict[str, Any]]:
     """读取 11 档状态: 主口径切到 hmm11 时, 矩阵阶段取状态表的 hmm11 版本."""
@@ -70,7 +67,6 @@ def _hmm_state_map(dates: List[str]) -> Dict[tuple, Dict[str, Any]]:
     )
     return {(str(r["d"])[:10], str(r["concept_code"])): r for r in rows}
 
-
 def _apply_hmm(item: Dict[str, Any], row: Optional[Dict[str, Any]]) -> None:
     """用 11 档覆盖阶段字段; 档名/样式/排序都按 11 档给."""
     if not row:
@@ -81,44 +77,6 @@ def _apply_hmm(item: Dict[str, Any], row: Optional[Dict[str, Any]]) -> None:
     # 每档一个 CSS class(与前端色板同色相); 投影到 6 档会让低位异动穿发酵的绿
     item["stage_class"] = (f"stage-{stage}" if stage in HMM_LABELS else "stage-na")
     item["stage_days"] = i(row.get("stage_days"))
-
-
-def _b1_state_map(dates: List[str]) -> Dict[tuple, Dict[str, Any]]:
-    """读取 B1 状态: 生命周期/强度视图的阶段统一取 B1 的结构轴."""
-    if not dates:
-        return {}
-    rows = execute_query(
-        """
-        SELECT trade_date::text AS d, entity_key AS concept_code,
-               state_b1, structure, state_b1_pending, days
-        FROM trade_rotation_state_b1
-        WHERE state_version = 'state_b1' AND entity_type = 'concept'
-          AND trade_date IN %s
-        """, (tuple(dates),))
-    return {(str(r["d"])[:10], str(r["concept_code"])): r for r in rows}
-
-
-def _apply_b1(item: Dict[str, Any], row: Optional[Dict[str, Any]]) -> None:
-    """把 B1 结构覆盖到旧状态字段, 并附带复合标签供页面展示."""
-    if not row:
-        return
-    structure = row.get("structure")
-    if structure and structure != "unknown":
-        item["stage"] = structure
-        item["stage_label"] = STAGE_LABELS.get(str(structure), str(structure))
-        item["stage_class"] = "stage-" + str(structure)
-    elif structure == "unknown":
-        # 未判断结构沿用灰色兜底, 不新增第 7 种图例
-        item["stage"] = "unknown"
-        item["stage_label"] = "未判断"
-        item["stage_class"] = "stage-na"
-    state_b1 = row.get("state_b1")
-    if state_b1:
-        item["state_b1"] = state_b1
-        item["state_b1_label"] = STAGE_LABELS.get(str(state_b1), str(state_b1))
-    item["state_b1_pending"] = row.get("state_b1_pending")
-    item["state_b1_days"] = row.get("days")
-
 
 def _rotation_rows(trade_date: str, limit: Optional[int] = None) -> List[Dict[str, Any]]:
     sql = f"""
@@ -136,7 +94,6 @@ def _rotation_rows(trade_date: str, limit: Optional[int] = None) -> List[Dict[st
         sql += " LIMIT %s"
         params.append(limit)
     return execute_query(sql, tuple(params))
-
 
 def build_concept_strength(days: int = 20,
                            end_date: Optional[str] = None) -> Dict[str, Any]:
@@ -193,11 +150,10 @@ def build_concept_strength(days: int = 20,
     for r in load_timeline(dates):
         timeline_by_date.setdefault(str(r["trade_date"])[:10], []).append(r)
     for d, state_rows in timeline_by_date.items():
-        for r in attach_stage_label(state_rows, d):
+        for r in (state_rows or []):
             state_map[(str(r["trade_date"])[:10], str(r["entity_key"]))] = normalize_state(r)
     # 阶段统一取 B1 的结构轴: 旧 7 类状态含"启动", 与 B1 的 6 类结构不一致
-    b1_map = _b1_state_map(dates)
-    # 主口径切到 11 档时, 后面的 _apply_hmm 会覆盖 B1 覆盖过的字段
+    # 11 档是唯一状态来源, 下面的 _apply_hmm 直接覆盖 stage 三件套
     hmm_map = _hmm_state_map(dates)
 
     def make_cell(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -239,7 +195,6 @@ def build_concept_strength(days: int = 20,
             "highest_board": (int(s_row.highest_board) if s_row
                               else st.get("highest_board", 0)),
         }
-        _apply_b1(cell, b1_map.get((d, code)))
         _apply_hmm(cell, hmm_map.get((d, code)))
         return cell
 
@@ -274,7 +229,6 @@ def build_concept_strength(days: int = 20,
     attach_burst_quality(table, latest)
     # 最新日表格的阶段也切到 B1 结构轴
     for r in table:
-        _apply_b1(r, b1_map.get((latest, str(r.get("concept_code")))))
         _apply_hmm(r, hmm_map.get((latest, str(r.get("concept_code")))))
     latest_universe = universe.get(latest) or len(rotation)
     for r in table:
@@ -295,7 +249,6 @@ def build_concept_strength(days: int = 20,
         "universe": universe,
     }
 
-
 def build_concept_sentiment(days: int = 20,
                             end_date: Optional[str] = None) -> Dict[str, Any]:
     dates = get_available_dates(days=days, end_date=end_date)
@@ -305,13 +258,10 @@ def build_concept_sentiment(days: int = 20,
                 "message": "状态表暂无数据, 请先点击“重建状态”"}
 
     latest = dates[-1]
-    # 阶段统一取 B1 的结构轴, 避免生命周期页继续使用旧 7 类状态
-    b1_map = _b1_state_map(dates)
+    # 阶段统一取 11 档 HMM(唯一状态来源), 结构列取 E(t) 重建口径
     # 结构列统一取 E(t) 重建口径
     struct_day = load_structure_day(latest)
-    snapshot = attach_stage_label(load_snapshot(latest), latest)
-    for r in snapshot:
-        _apply_b1(r, b1_map.get((latest, str(r["entity_key"]))))
+    snapshot = load_snapshot(latest)
     rotation = _rotation_rows(latest)
     rotation_by_code = {str(r["concept_code"]): r for r in rotation}
     universe = len(rotation)
@@ -354,7 +304,6 @@ def build_concept_sentiment(days: int = 20,
     for c in concepts:
         c["rank_pct"] = round((rank_pct(c["composite_rank"], universe) or 0) * 100, 1)
         _fill_struct(c, c.get("concept_code"))
-        _apply_b1(c, b1_map.get((latest, str(c.get("concept_code")))))
 
     timeline_rows = load_timeline(dates)
     # 生命周期单元格跨多日: 按 (日期, 概念) 取结构, 不能拿最新日覆盖历史
@@ -389,7 +338,6 @@ def build_concept_sentiment(days: int = 20,
             "risk_flags": s["risk_flags"],
             "risk_labels": s["risk_labels"],
         }
-        _apply_b1(cell, b1_map.get((str(s["trade_date"])[:10], code)))
         cells.append(cell)
     for c in cells:
         s_row = hist_map.get((str(c.get("date"))[:10], str(c.get("concept_code"))))
@@ -429,7 +377,6 @@ def build_concept_sentiment(days: int = 20,
             "breadth_coverage_pct": s["breadth_coverage_pct"],
             "confidence_pct": s["confidence_pct"],
         }
-        _apply_b1(item, b1_map.get((latest, code)))
         scatter.append(item)
     for c in scatter:
         _fill_struct(c, c.get("concept_code"))
@@ -441,7 +388,6 @@ def build_concept_sentiment(days: int = 20,
     for r in table:
         r["rank_pct"] = round((rank_pct(r["composite_rank"], universe) or 0) * 100, 1)
         _fill_struct(r, r.get("concept_code"))
-        _apply_b1(r, b1_map.get((latest, str(r.get("concept_code")))))
 
     return {
         "ok": True,
@@ -456,11 +402,9 @@ def build_concept_sentiment(days: int = 20,
         "universe": universe,
     }
 
-
 _TIMELINE_TTL = 300.0
 _TIMELINE_MAX = 64
 _TIMELINE_CACHE: Dict[Any, Any] = {}
-
 
 def build_timeline(view: str = "concept-strength", days: int = 20,
                    end_date: Optional[str] = None) -> Dict[str, Any]:

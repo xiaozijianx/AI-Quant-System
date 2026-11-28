@@ -20,7 +20,7 @@ from services.rotation.rotation_core import (
     member_set_mode,
 )
 from services.rotation.table_router import rotation_table, state_table
-from services.rotation_state.versions import is_hmm
+from services.rotation_state.versions import STATE_VERSION, is_hmm
 
 # 指数口径 -> 展示标签
 _INDEX_LABELS = {
@@ -105,7 +105,8 @@ def _build_health() -> Dict[str, Any]:
     )
     state_v2 = _latest_safe(
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        "COUNT(DISTINCT trade_date) AS days FROM trade_rotation_state_daily_v2"
+        "COUNT(DISTINCT trade_date) AS days FROM trade_rotation_state_stage_v2 "
+        "WHERE state_version = %s", (STATE_VERSION,)
     )
     event_label = _latest_safe(
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "

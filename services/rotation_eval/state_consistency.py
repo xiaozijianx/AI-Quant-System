@@ -346,13 +346,6 @@ def _daily(
               "stage_days", "confidence", "breadth_coverage", "c_breadth_pct"):
         if c in df.columns:
             df[c] = pd.to_numeric(df[c], errors="coerce")
-    if stage_df is not None and not stage_df.empty:
-        sm = stage_df[["trade_date", "concept_code", "stage"]].rename(
-            columns={"stage": "stage_v2"})
-        df = df.drop(columns=["stage"], errors="ignore").merge(
-            sm, on=["trade_date", "concept_code"], how="left")
-        df["stage"] = df["stage_v2"].fillna("diverge")
-        df = df.drop(columns=["stage_v2"])
     limit_by_date = _load_limit_up(start, end)
 
     dates = sorted(df["trade_date"].unique())
@@ -617,35 +610,13 @@ def _grade(score: Optional[float]) -> str:
     return "低"
 
 
-def _load_stage_v2(start: str, end: str) -> Optional[pd.DataFrame]:
-    """读取 R2 影子状态(state_v2 六档), 供评估做"按 v2 阶段重算"的对照.
-
-    注意: 这张表故意**不**跟随主口径 —— 它存在的意义就是把当前 hmm11 口径
-    和历史 state_v2 口径放在一起比。表已冻结在 2026-10-30, 因此对照窗口
-    也止于那天; 影子表不存在时返回 None。
-    """
-    rows = execute_query(
-        """
-        SELECT trade_date, entity_key AS concept_code, stage
-        FROM trade_rotation_state_daily_v2
-        WHERE state_version = 'state_v2'
-          AND trade_date >= %s AND trade_date <= %s
-        """, (start, end))
-    if not rows:
-        return None
-    df = pd.DataFrame.from_records(rows)
-    df["trade_date"] = df["trade_date"].astype(str).str[:10]
-    df["concept_code"] = df["concept_code"].astype(str)
-    return df
-
-
 def _build(start: str, end: str, min_members: int, top_n: int,
            topn_min_members: int, days: int, member_weight: bool = False,
            version: str = M3_VERSION,
-           stage_source: Optional[str] = None) -> Dict[str, Any]:
+           ) -> Dict[str, Any]:
     conf_df = None
     ret_df = None
-    stage_df = _load_stage_v2(start, end) if stage_source == "v2" else None
+    stage_df = None
     stock_close = _load_stock_panel(start, end)
     if not stock_close.empty:
         ret_df = stock_close.pct_change()
@@ -744,7 +715,6 @@ def build_state_report(
     days: int = DEFAULT_DAYS,
     member_weight: bool = False,
     force: bool = False,
-    stage_source: Optional[str] = None,
 ) -> Dict[str, Any]:
     start = start or DEFAULT_START
     if end is None:
@@ -754,7 +724,7 @@ def build_state_report(
     if end is None:
         return {"ok": False, "message": "轮动数据为空"}
     key = (start, end, int(min_members), int(top_n), int(topn_min_members),
-           int(days), bool(member_weight), stage_source)
+           int(days), bool(member_weight))
     now = time.time()
     if not force and key in _CACHE:
         ts, cached = _CACHE[key]
@@ -762,8 +732,7 @@ def build_state_report(
             _CACHE.move_to_end(key)
             return cached
     result = _build(start, end, int(min_members), int(top_n),
-                    int(topn_min_members), int(days), member_weight=bool(member_weight),
-                    stage_source=stage_source)
+                    int(topn_min_members), int(days), member_weight=bool(member_weight))
     _CACHE[key] = (now, result)
     while len(_CACHE) > _CACHE_MAX:
         _CACHE.popitem(last=False)

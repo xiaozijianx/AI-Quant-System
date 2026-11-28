@@ -14,7 +14,18 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from services.rotation.rotation_core import concept_index_table, member_set_table
+from services.rotation.table_router import rotation_table, state_table
+from services.rotation_state.stage_hmm import (
+    STAGE_KEYS as _HMM_KEYS, STAGE_LABELS as _HMM_LABELS,
+)
+
 from .db_config import execute_query
+
+
+def _morning_member_mode() -> str:
+    """晨会成员口径固定 v1 (member_set_v1); tag 回滚已下线."""
+    return "v1"
 
 
 # ============================================================
@@ -23,6 +34,26 @@ from .db_config import execute_query
 
 def list_concepts() -> List[Dict]:
     """列出所有已筛选的活跃概念"""
+    if _morning_member_mode() == "v1":
+        from services.rotation.member_canon import load_members, snapshot_dates
+        snaps = snapshot_dates()
+        counts: Dict[str, int] = {}
+        if snaps:
+            members = load_members(snaps[-1])
+            if not members.empty:
+                counts = (members.groupby("concept_code")["stock_code"]
+                          .nunique().to_dict())
+        rows = execute_query(
+            """
+            SELECT concept_code, concept_name, source_prefix
+            FROM concept_meta
+            WHERE is_active = TRUE AND is_curated = TRUE
+            ORDER BY concept_code
+            """
+        )
+        return [{**r, "member_count": int(counts.get(str(r["concept_code"]), 0))}
+                for r in rows]
+
     sql = """
         SELECT cm.concept_code, cm.concept_name, cm.source_prefix,
                COALESCE(tag_counts.cnt, 0) AS member_count
@@ -41,6 +72,16 @@ def list_concepts() -> List[Dict]:
 
 def get_concept_member_codes(concept_code: str) -> List[str]:
     """取某概念最新交易日的成分股代码列表"""
+    if _morning_member_mode() == "v1":
+        from services.rotation.member_canon import load_members, snapshot_dates
+        snaps = snapshot_dates()
+        if not snaps:
+            return []
+        members = load_members(snaps[-1])
+        if members.empty:
+            return []
+        return sorted(members[members["concept_code"] == concept_code]["stock_code"].tolist())
+
     rows = execute_query(
         "SELECT stock_code FROM concept_stock_tag "
         "WHERE concept_code = %s "
@@ -53,7 +94,7 @@ def get_concept_member_codes(concept_code: str) -> List[str]:
 
 def load_concept_index(concept_code: str,
                         end_date: Optional[str] = None) -> pd.DataFrame:
-    """从 concept_daily_full 加载单概念的合成指数 K 线"""
+    """按生产口径加载单概念的合成指数 K 线"""
     conditions = ["concept_code = %s"]
     params: list = [concept_code]
     if end_date:
@@ -64,7 +105,7 @@ def load_concept_index(concept_code: str,
         SELECT trade_date, concept_name,
                open_idx, high_idx, low_idx, close_idx,
                total_volume, total_amount, change_pct, stock_count
-        FROM concept_daily_full
+        FROM {concept_index_table()}
         WHERE {' AND '.join(conditions)}
         ORDER BY trade_date ASC
     """
@@ -281,67 +322,98 @@ PHASE_BONUS = {
 }
 
 
+_TREND_LABELS = {
+    "leading": "领先",
+    "weakening": "疲软",
+    "improving": "改善",
+    "lagging": "滞后",
+}
+# 阶段名以 11 档 HMM 为准(stage_hmm 的键是 0..10, 页面/库里的键是英文档名)
+_STAGE_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
+
+
+def _safe_num(v):
+    if v is None:
+        return 0.0
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.0 if pd.isna(x) else x
+
+
 def rank_concepts_with_phase(end_date: Optional[str] = None,
                               lookback_days: int = 40,
                               top_n: int = 10) -> pd.DataFrame:
     """
-    给 graph.py 调用的主接口: 一次性返回 Top N 概念, 含静态强度 + 拐点 phase
+    M3: 直接读概念统一快照, 不再复制旧强度 + phase_bonus 计算.
 
-    返回 DataFrame, index=concept_code, columns=[
+    返回列保持 graph.py 兼容:
         concept_name, composite_score, composite_rank, score, rank,
-        MOM_10, RS_20, VOL_RATIO,
-        phase, phase_desc, ROC_20, MA20_SLOPE, MACD_HIST, MA20_ACCEL,
-        member_count
-    ]
+        MOM_10, RS_20, VOL_RATIO, phase, phase_desc, ROC_20,
+        MA20_SLOPE, MACD_HIST, MA20_ACCEL, member_count
+    其中 MOM_10/RS_20/VOL_RATIO 取统一快照的截面 Z-score, ROC_20 为百分比。
+    另附 lifecycle_stage / lifecycle_stage_desc / confidence(阶段为 11 档 HMM, 字段名沿用 graph.py 的旧键)。
     """
-    panel = load_all_concepts(end_date=end_date)
-    if not panel:
+    if not end_date:
+        latest = execute_query(f"SELECT MAX(trade_date) AS d FROM {rotation_table()}")
+        if not latest or not latest[0].get("d"):
+            return pd.DataFrame()
+        end_date = str(latest[0]["d"])
+
+    rows = execute_query(
+        f"""
+        SELECT r.concept_code, r.concept_name, r.member_count,
+               r.strength_score, r.unified_score, r.unified_rank,
+               r.mom10_z, r.rs20_z, r.vol_ratio_z, r.roc_20,
+               r.ma20_slope, r.ma20_accel, r.macd_hist, r.hist_delta,
+               r.trend_state, r.phase,
+               s.stage, s.stage_reason, s.confidence
+        FROM {rotation_table()} r
+        LEFT JOIN {state_table()} s
+          ON s.trade_date = r.trade_date
+         AND s.entity_key = r.concept_code
+         AND s.entity_type = 'concept'
+         AND s.calc_source = 'strict'
+        WHERE r.trade_date = %s
+          AND r.unified_rank IS NOT NULL
+        ORDER BY r.unified_rank ASC
+        LIMIT %s
+        """,
+        (end_date, int(top_n or 10)),
+    )
+    if not rows:
         return pd.DataFrame()
 
-    bench = build_market_benchmark(panel)
-    if bench.empty:
-        return pd.DataFrame()
-
-    concepts_meta = {c["concept_code"]: c for c in list_concepts()}
-
-    min_bars = 22
-    rows = {}
-    for code, df in panel.items():
-        df_window = df.tail(max(lookback_days, min_bars))
-        if len(df_window) < min_bars:
-            continue
-        bench_window = bench.loc[bench.index.intersection(df_window.index)]
-
-        ind = calc_strength_indicators(df_window, bench_window)
-        if not ind:
-            continue
-        derivs = calc_all_derivatives(df_window["close"])
-        phase_info = detect_phase(derivs)
-
-        meta = concepts_meta.get(code, {})
-        rows[code] = {
-            **ind,
-            **derivs,
-            **phase_info,
-            "concept_name": meta.get("concept_name", code),
-            "member_count": meta.get("member_count", 0),
+    data = {}
+    for r in rows:
+        code = str(r["concept_code"])
+        trend = r.get("trend_state")
+        stage = r.get("stage")
+        trend_label = _TREND_LABELS.get(trend, trend or "未知")
+        stage_label = _STAGE_LABELS.get(stage, stage or "")
+        phase_desc = trend_label + (f"·{stage_label}" if stage_label else "")
+        data[code] = {
+            "concept_name": r.get("concept_name") or code,
+            "composite_score": _safe_num(r.get("unified_score")),
+            "composite_rank": int(r.get("unified_rank") or 0),
+            "score": _safe_num(r.get("strength_score")),
+            "rank": int(r.get("unified_rank") or 0),
+            # MOM_10 / RS_20 / VOL_RATIO 为截面 Z-score (0=全部概念均值)
+            "MOM_10": _safe_num(r.get("mom10_z")),
+            "RS_20": _safe_num(r.get("rs20_z")),
+            "VOL_RATIO": _safe_num(r.get("vol_ratio_z")),
+            "phase": r.get("phase") or "neutral",
+            "phase_desc": phase_desc,
+            "ROC_20": _safe_num(r.get("roc_20")),
+            "MA20_SLOPE": _safe_num(r.get("ma20_slope")),
+            "MACD_HIST": _safe_num(r.get("macd_hist")),
+            "HIST_DELTA": _safe_num(r.get("hist_delta")),
+            "MA20_ACCEL": _safe_num(r.get("ma20_accel")),
+            "member_count": int(r.get("member_count") or 0),
+            "lifecycle_stage": stage,
+            "lifecycle_stage_desc": stage_label,
+            "confidence": _safe_num(r.get("confidence")),
+            "stage_reason": r.get("stage_reason"),
         }
-
-    df_all = pd.DataFrame.from_dict(rows, orient="index").dropna(
-        subset=["MOM_10", "RS_20", "VOL_RATIO"])
-    if df_all.empty:
-        return df_all
-
-    df_all["MOM_10_z"]    = _zscore(df_all["MOM_10"])
-    df_all["RS_20_z"]     = _zscore(df_all["RS_20"])
-    df_all["VOL_RATIO_z"] = _zscore(df_all["VOL_RATIO"])
-    df_all["score"]       = df_all["MOM_10_z"] + df_all["RS_20_z"] + 0.5 * df_all["VOL_RATIO_z"]
-    df_all = df_all.sort_values("score", ascending=False)
-    df_all["rank"] = range(1, len(df_all) + 1)
-
-    df_all["phase_bonus"]     = df_all["phase"].map(PHASE_BONUS).fillna(0.0)
-    df_all["composite_score"] = df_all["score"] + df_all["phase_bonus"]
-    df_all = df_all.sort_values("composite_score", ascending=False)
-    df_all["composite_rank"]  = range(1, len(df_all) + 1)
-
-    return df_all.head(top_n) if top_n else df_all
+    return pd.DataFrame.from_dict(data, orient="index")

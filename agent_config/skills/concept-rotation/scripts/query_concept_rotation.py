@@ -20,15 +20,22 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import pandas as pd
-from services.rotation.rotation_store import (
-    load_matrix,
-    get_detail,
-    get_concept_history,
-    get_concept_index,
-    get_top_relevant_stocks,
-    get_available_dates,
-)
+from services.rotation.rotation_store import CONCEPT_STORE
 from services.rotation.rotation_core import execute_query
+from services.rotation.table_router import rotation_table, state_table
+from services.rotation_state.stage_hmm import (
+    STAGE_KEYS as _HMM_KEYS, STAGE_LABELS as _HMM_LABELS,
+)
+
+_STAGE_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
+
+# 概念维度存储实例; 脚本内以简名复用其查询方法
+load_matrix = CONCEPT_STORE.load_matrix
+get_detail = CONCEPT_STORE.get_detail
+get_concept_history = CONCEPT_STORE.get_history
+get_concept_index = CONCEPT_STORE.get_item_index
+get_top_relevant_stocks = CONCEPT_STORE.get_top_relevant_stocks
+get_available_dates = CONCEPT_STORE.get_available_dates
 
 # 指标中文含义 (输出时附带, 帮助 LLM 理解数值方向)
 # Z-score 指标均为截面标准化: 0=全部概念均值, 正值=强于均值, 负值=弱于均值
@@ -41,7 +48,70 @@ INDICATOR_MEANINGS = {
     "ma20_accel": "MA20加速度(斜率变化)，正值表示趋势加速",
     "macd_hist": "MACD柱状值(DIF-DEA)，正值表示多头",
     "hist_delta": "MACD柱变化(当日-前日)，正值表示动能增强",
+    "unified_score": "统一综合分(0~100)，趋势55% + 情绪45% - 风险10%",
+    "strength_score": "优化强度分，MOM10/20/60 + RS20/60 + VOL 加权Z-score",
+    "trend_state": "RRG趋势状态：leading领先 / weakening疲软 / improving改善 / lagging滞后",
+    "lifecycle_stage": "11 档状态(HMM)：冰点/低位异动/低位启动/中位缩量/中位分歧/中位涨停/高位滞涨/高位横盘/主升/高位冲高/高潮",
+    "confidence": "生命周期置信度(0~1)，由数据覆盖度与信号一致度构成",
 }
+
+TREND_LABELS = {
+    "leading": "领先",
+    "weakening": "疲软",
+    "improving": "改善",
+    "lagging": "滞后",
+}
+
+
+
+def _state_map(dates, codes=None) -> dict:
+    if not dates:
+        return {}
+    sql = (
+        "SELECT trade_date, entity_key, stage, stage_reason, confidence, "
+        "breadth_up_ratio, breadth_ma20_ratio, breadth_coverage, data_quality "
+        f"FROM {state_table()} "
+        "WHERE entity_type='concept' AND calc_source='strict' AND trade_date IN %s "
+        "ORDER BY trade_date"
+    )
+    params = [tuple(dates)]
+    if codes:
+        sql += " AND entity_key IN %s"
+        params.append(tuple(codes))
+    rows = execute_query(sql, tuple(params))
+    return {(str(r["trade_date"]), str(r["entity_key"])): r for r in rows}
+
+
+def _state_fields(st) -> dict:
+    if not st:
+        return {
+            "lifecycle_stage": None, "lifecycle_stage_desc": None,
+            "confidence": None, "stage_reason": None,
+            "breadth_up_pct": None, "breadth_ma20_pct": None,
+            "breadth_coverage_pct": None, "data_gaps": [],
+        }
+    stage = st.get("stage")
+    dq = st.get("data_quality") or {}
+    gaps = []
+    if dq.get("breadth_missing"):
+        gaps.append("广度缺失")
+    cov = _num(st.get("breadth_coverage"))
+    if cov is not None and cov < 0.6:
+        gaps.append("广度覆盖不足")
+    if dq.get("trend_missing"):
+        gaps.append("趋势缺失")
+    return {
+        "lifecycle_stage": stage,
+        "lifecycle_stage_desc": _STAGE_LABELS.get(stage, stage or ""),
+        "confidence": _num(st.get("confidence")),
+        "stage_reason": st.get("stage_reason"),
+        "breadth_up_pct": round(_num(st.get("breadth_up_ratio")) * 100, 1)
+                          if _num(st.get("breadth_up_ratio")) is not None else None,
+        "breadth_ma20_pct": round(_num(st.get("breadth_ma20_ratio")) * 100, 1)
+                            if _num(st.get("breadth_ma20_ratio")) is not None else None,
+        "breadth_coverage_pct": round(cov * 100, 1) if cov is not None else None,
+        "data_gaps": gaps,
+    }
 
 def _num(v):
     if v is None:
@@ -104,7 +174,7 @@ def _resolve_concept_code(concept: str) -> tuple:
     """将概念名称解析为 concept_code, 若输入已是代码则直接返回。返回 (code, name)"""
     # 先按 concept_code 精确匹配
     rows = execute_query(
-        "SELECT concept_code, concept_name FROM trade_concept_rotation_daily "
+        f"SELECT concept_code, concept_name FROM {rotation_table()} "
         "WHERE concept_code = %s LIMIT 1",
         (concept,))
     if rows:
@@ -112,7 +182,7 @@ def _resolve_concept_code(concept: str) -> tuple:
 
     # 按概念名称精确匹配
     rows = execute_query(
-        "SELECT concept_code, concept_name FROM trade_concept_rotation_daily "
+        f"SELECT concept_code, concept_name FROM {rotation_table()} "
         "WHERE concept_name = %s LIMIT 1",
         (concept,))
     if rows:
@@ -120,7 +190,7 @@ def _resolve_concept_code(concept: str) -> tuple:
 
     # 模糊匹配名称
     rows = execute_query(
-        "SELECT concept_code, concept_name FROM trade_concept_rotation_daily "
+        f"SELECT concept_code, concept_name FROM {rotation_table()} "
         "WHERE concept_name LIKE %s LIMIT 1",
         (f"%{concept}%",))
     if rows:
@@ -134,24 +204,38 @@ def _resolve_concept_code(concept: str) -> tuple:
 # ============================================================
 
 def mode_matrix(days: int, top_n: int) -> dict:
-    df = load_matrix(days=days, top_n=top_n)
+    df = load_matrix(days=days, top_n=top_n, by_unified=True)
     if df.empty:
         return {"ok": False, "error": f"最近 {days} 个交易日无概念轮动数据"}
 
+    dates = [str(x) for x in df["trade_date"].astype(str).unique().tolist()]
+    codes = [str(x) for x in df["concept_code"].astype(str).unique().tolist()]
+    state_by = _state_map(dates, codes)
+
     data = []
     for trade_date, group in df.groupby("trade_date", sort=False):
+        dkey = str(trade_date)
         concepts = []
         for _, row in group.iterrows():
+            code = str(row.get("concept_code", ""))
+            trend = row.get("trend_state")
+            st = state_by.get((dkey, code))
             concepts.append({
                 "rank": _int(row.get("composite_rank")),
-                "concept_code": row.get("concept_code", ""),
+                "unified_rank": _int(row.get("unified_rank")),
+                "concept_code": code,
                 "concept": row.get("concept_name", ""),
                 "source": row.get("source_prefix", ""),
                 "score": _num(row.get("score")),
+                "strength_score": _num(row.get("strength_score")),
                 "composite_score": _num(row.get("composite_score")),
+                "unified_score": _num(row.get("unified_score")),
                 "phase": row.get("phase", ""),
+                "trend_state": trend,
+                "trend_state_desc": TREND_LABELS.get(trend, trend or ""),
+                **_state_fields(st),
             })
-        data.append({"date": trade_date, "top_concepts": concepts})
+        data.append({"date": dkey, "top_concepts": concepts})
 
     return {
         "ok": True,
@@ -181,6 +265,8 @@ def mode_detail(concept: str, days: int) -> dict:
     if not detail:
         return {"ok": False, "error": f"概念 '{concept_name}'({concept_code}) 在 {latest} 无数据"}
 
+    state_row = _state_map([latest], [concept_code]).get((latest, concept_code))
+    trend = detail.get("trend_state")
     detail_out = {
         "trade_date": str(detail.get("trade_date", "")),
         "concept_code": detail.get("concept_code", ""),
@@ -188,10 +274,16 @@ def mode_detail(concept: str, days: int) -> dict:
         "source_prefix": detail.get("source_prefix", ""),
         "rank": _int(detail.get("rank")),
         "composite_rank": _int(detail.get("composite_rank")),
+        "unified_rank": _int(detail.get("unified_rank")),
         "score": _num(detail.get("score")),
+        "strength_score": _num(detail.get("strength_score")),
         "composite_score": _num(detail.get("composite_score")),
+        "unified_score": _num(detail.get("unified_score")),
         "phase": detail.get("phase", ""),
         "phase_desc": detail.get("phase_desc", ""),
+        "trend_state": trend,
+        "trend_state_desc": TREND_LABELS.get(trend, trend or ""),
+        **_state_fields(state_row),
         "member_count": _int(detail.get("member_count")),
         "indicators": {
             "mom10_z": {"value": _num(detail.get("mom10_z")), "meaning": INDICATOR_MEANINGS["mom10_z"]},
@@ -213,8 +305,12 @@ def mode_detail(concept: str, days: int) -> dict:
             history.append({
                 "date": r.get("trade_date", ""),
                 "composite_rank": _int(r.get("composite_rank")),
+                "unified_rank": _int(r.get("unified_rank")),
                 "score": _num(r.get("score")),
+                "strength_score": _num(r.get("strength_score")),
+                "unified_score": _num(r.get("unified_score")),
                 "phase": r.get("phase", ""),
+                "trend_state": r.get("trend_state"),
             })
 
     # 概念指数K线 (近1年, 取最近60条)

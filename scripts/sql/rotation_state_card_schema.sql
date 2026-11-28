@@ -1,27 +1,15 @@
 -- R5.1 每个概念每天的状态卡: 输出优先, 核心字段不允许空白
+-- 2026-11-28 单一口径: 状态只有 HMM 11 档一套。
+--   六档定宽概率(p_next1_*/p_next3_*)、current_stage_six、B1 复合状态列全部移除,
+--   状态与转移概率只保留 *_hmm 列(jsonb 存 11 档分布, 不写 11 个定宽列)。
 CREATE TABLE IF NOT EXISTS rotation_state_card_daily (
     trade_date        date        NOT NULL,
     concept_code      varchar(32) NOT NULL,
     concept_name      varchar(64),
     current_stage     varchar(16) NOT NULL,
-    -- 主口径切到 11 档时 current_stage 存 11 档, 六档生命周期值留在这里;
-    -- 默认口径下两者相同, 老代码读 current_stage 行为不变。
-    current_stage_six varchar(16),
     stage_days        integer,
     stage_confidence  numeric(6,4),
     data_quality      jsonb,
-    p_next1_advance   numeric(6,4),
-    p_next1_climax    numeric(6,4),
-    p_next1_diverge   numeric(6,4),
-    p_next1_ebb       numeric(6,4),
-    p_next1_ferment   numeric(6,4),
-    p_next1_ice       numeric(6,4),
-    p_next3_advance   numeric(6,4),
-    p_next3_climax    numeric(6,4),
-    p_next3_diverge   numeric(6,4),
-    p_next3_ebb       numeric(6,4),
-    p_next3_ferment   numeric(6,4),
-    p_next3_ice       numeric(6,4),
     state_status      varchar(16) NOT NULL,
     p_start_now       numeric(6,4),
     p_start_next3     numeric(6,4),
@@ -78,44 +66,16 @@ ALTER TABLE rotation_state_card_daily
     ADD COLUMN IF NOT EXISTS p_burst_3d numeric(6,4);
 ALTER TABLE rotation_state_card_daily
     ADD COLUMN IF NOT EXISTS burst_3d_status varchar(16);
--- Q5c 佐证: 阶段天数桶 x Q2 高潮三分位的冷门偏热提示
+-- Q5c 佐证: 阶段天数桶 x Q2 偏热三分位的冷门偏热提示
 ALTER TABLE rotation_state_card_daily
     ADD COLUMN IF NOT EXISTS p_ignite_3d numeric(6,4);
 ALTER TABLE rotation_state_card_daily
     ADD COLUMN IF NOT EXISTS ignite_3d_status varchar(16);
 
--- B1 复合状态(2026-11-18 主口径): 结构确认阶段 x 趋势档 x 趋势方向.
--- 结构轴与 state_v2 确认阶段同源, 趋势档为统一分 S 的 3 日平滑后取 70/40;
--- v2 的 current_stage / p_next3_* 等字段全部保留, 作为对照与回滚口径。
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS current_state_b1 varchar(32);
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS structure varchar(16);
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS trend_band varchar(8);
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS trend_dir varchar(8);
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS state_b1_pending varchar(32);
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS state_b1_days integer;
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS p_next3_b1 jsonb;
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS p_structure_b1 jsonb;
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS q3b_b1 numeric(10,7);
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS q4b_b1 numeric(10,7);
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS q5c_b1 numeric(10,7);
-ALTER TABLE rotation_state_card_daily
-    ADD COLUMN IF NOT EXISTS b1_status varchar(16);
-
--- P3 HMM 11 档通道(2026-11-25): 影子口径, 默认不参与主口径计算;
--- v2 的 p_next1_*/p_next3_* 六列与 B1 各列全部保留作对照与回滚。
+-- HMM 11 档主口径(2026-11-28 唯一口径)。
 -- p_next1_hmm / p_next3_hmm 是 {档位 key: 概率} 的 jsonb, 不用 11 个定宽列,
 -- 因为 11 档的可枚举性由 state_registry 保证, 加列会随档位调整反复改表。
+-- p_next1_hmm_prior / p_next3_hmm_prior 是转移先验(佐证口径), 与模型预测分开存。
 ALTER TABLE rotation_state_card_daily
     ADD COLUMN IF NOT EXISTS current_state_hmm varchar(16);
 ALTER TABLE rotation_state_card_daily
@@ -126,8 +86,6 @@ ALTER TABLE rotation_state_card_daily
     ADD COLUMN IF NOT EXISTS p_next1_hmm jsonb;
 ALTER TABLE rotation_state_card_daily
     ADD COLUMN IF NOT EXISTS p_next3_hmm jsonb;
--- 同上两列是 Q2 主口径(11 档 ML 模型预测); 转移概率先验单独存, 作佐证口径,
--- 免得"模型预测"与"马尔可夫先验"混在一列里分不开。
 ALTER TABLE rotation_state_card_daily
     ADD COLUMN IF NOT EXISTS p_next1_hmm_prior jsonb;
 ALTER TABLE rotation_state_card_daily
@@ -135,7 +93,8 @@ ALTER TABLE rotation_state_card_daily
 ALTER TABLE rotation_state_card_daily
     ADD COLUMN IF NOT EXISTS hmm_status varchar(16);
 
--- P2.5: Q4c/Q5c 主口径用 1e-6 原始分做 tie-breaker, 4 位小数会把它抹平;-- 只在精度不足时扩到 7 位, 避免每次 ensure_table 重写整表。
+-- P2.5: Q4c/Q5c 主口径用 1e-6 原始分做 tie-breaker, 4 位小数会把它抹平;
+-- 只在精度不足时扩到 7 位, 避免每次 ensure_table 重写整表。
 DO $$
 BEGIN
     IF EXISTS (

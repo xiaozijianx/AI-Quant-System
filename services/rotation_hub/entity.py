@@ -28,12 +28,11 @@ from .contract import (
 from .day_strength import TIER_LABELS, compute as compute_day_strength
 from .signal_registry import load as load_signal_registry
 from .signal_registry import primary_key
-from .state_card import Q7_GATE_SOURCES, _prior, b1_main_enabled, build_prior
+from .state_card import Q7_GATE_SOURCES, _prior, build_prior
 from .structure import load_day as load_structure_day
 from .structure import load_series as load_structure_series
 from .structure import TABLE as STRUCTURE_TABLE
 from .strength_direction import compute as strength_direction
-from .state_label import attach_single
 from .utils import clean_dict, f, i, normalize_rotation, normalize_state
 
 # P4-2(2026-11-26): 11 档口径。顺序与中文名取 stage_hmm, 不维护第二份枚举;
@@ -43,26 +42,21 @@ HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
 HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
 HMM_MAIN = is_hmm()
 
-
 def _dist11(raw: Any) -> Dict[str, Optional[float]]:
     """jsonb 概率分布转展示字典; 缺列返回空字典, 调用方回退 6 档列。"""
     if not isinstance(raw, dict):
         return {}
     return {k: f(raw.get(k)) for k in HMM_ORDER}
 
-
-
 @lru_cache(maxsize=4)
 def _prior_cached(end: str) -> Dict[str, Any]:
     """Q2 佐证: 阶段+天数桶先验按截止日缓存, 避免详情每次请求全量重算."""
     return build_prior("2026-01-26", end)
 
-
 def _label_of(stage: str) -> str:
     """阶段键转展示名: 11 档优先, 回落到 6 档, 都没有就原样返回."""
     key = str(stage or "")
     return (HMM_LABELS.get(key) if HMM_MAIN else None) or STAGE_LABELS.get(key, key)
-
 
 def _switch_target(dist: Dict[str, Optional[float]],
                    current: str) -> Optional[Dict[str, Any]]:
@@ -83,21 +77,12 @@ def _switch_target(dist: Dict[str, Optional[float]],
             "top2_label": _label_of(order[1][0]),
             "top2_p": round(order[1][1], 4)}
 
-
-def _b1_text(label: Optional[str]) -> Optional[str]:
-    """B1 标签转展示名: 六个纯结构键复用阶段中文名, 复合标签本身即中文."""
-    if not label:
-        return None
-    return STAGE_LABELS.get(str(label), str(label))
-
-
 def _stock_name(code: str) -> str:
     rows = execute_query(
         "SELECT stock_name FROM trade_stock_status WHERE stock_code = %s",
         (code,),
     )
     return (rows[0]["stock_name"] or "") if rows else ""
-
 
 def _history_rows(df) -> list:
     if df is None or df.empty:
@@ -115,7 +100,6 @@ def _history_rows(df) -> list:
         })
     return out
 
-
 def _index_rows(df) -> list:
     if df is None or df.empty:
         return []
@@ -129,18 +113,15 @@ def _index_rows(df) -> list:
         for _, r in df.iterrows()
     ]
 
-
 _ENTITY_TTL = 300.0
 _ENTITY_MAX = 16
 _ENTITY_CACHE: Dict[tuple, Any] = {}
 _ENTITY_LOCK = threading.Lock()
 
-
 def invalidate_entity_cache() -> None:
     """刷新/重建后清空详情缓存, 避免抽屉继续展示旧证据链."""
     with _ENTITY_LOCK:
         _ENTITY_CACHE.clear()
-
 
 def build_entity(entity_type: str = "concept", entity_key: str = "",
                  date: Optional[str] = None) -> Dict[str, Any]:
@@ -161,7 +142,6 @@ def build_entity(entity_type: str = "concept", entity_key: str = "",
             _ENTITY_CACHE.pop(oldest, None)
     return data
 
-
 def _build_entity(entity_type: str = "concept", entity_key: str = "",
                   date: Optional[str] = None) -> Dict[str, Any]:
     if not entity_key:
@@ -178,7 +158,7 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
         if not raw_detail:
             return {"ok": False, "message": "未找到该概念的轮动详情"}
 
-    state_detail = attach_single(get_detail(entity_key, actual_date), actual_date)
+    state_detail = get_detail(entity_key, actual_date)
     detail = clean_dict(raw_detail)
     nr = normalize_rotation(raw_detail)
     detail.update({
@@ -191,9 +171,6 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
         detail.update({
             "stage": s["stage"],
             "stage_label": s["stage_label"],
-            "stage_label_v2": s.get("stage_label_v2"),
-            "strength_band": s.get("strength_band"),
-            "trend_axis": s.get("trend_axis"),
             "stage_class": s["stage_class"],
             "stage_reason": s["stage_reason"],
             "stage_days": s["stage_days"],
@@ -276,40 +253,6 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                                  else (HMM_LABELS if HMM_MAIN else STAGE_LABELS)
                                  .get(v2_stage, v2_stage))
         detail["stage_days"] = v2_rows[0]["stage_days"]
-    # B1 主口径(2026-11-18): 详情状态改用复合标签, 结构/趋势档作子字段;
-    # v2 的 stage/stage_label 被覆盖前先保留一份 stage_v2 供对照。
-    b1_rows = execute_query(
-        """
-        SELECT state_b1, state_b1_pending, days, structure, trend_band, trend_dir
-        FROM trade_rotation_state_b1
-        WHERE state_version = 'state_b1' AND entity_type = 'concept'
-          AND entity_key = %s AND trade_date = %s
-        """, (entity_key, actual_date))
-    if b1_rows and b1_main_enabled():
-        b1r = b1_rows[0]
-        detail["stage_v2"] = detail.get("stage")
-        detail["stage_label_v2"] = detail.get("stage_label")
-        b1_state = str(b1r.get("state_b1") or "unknown")
-        if b1_state != "unknown":
-            detail["stage"] = b1r.get("structure")
-            detail["stage_label"] = _b1_text(b1r.get("state_b1"))
-            detail["stage_days"] = b1r.get("days")
-            detail["state_b1"] = b1r.get("state_b1")
-            detail["state_b1_label"] = _b1_text(b1r.get("state_b1"))
-            detail["state_b1_pending"] = _b1_text(b1r.get("state_b1_pending"))
-            detail["state_b1_days"] = b1r.get("days")
-            detail["structure"] = b1r.get("structure")
-            detail["trend_band"] = b1r.get("trend_band")
-            detail["trend_dir"] = b1r.get("trend_dir")
-        else:
-            # B1 覆盖不足: 保留 v2 阶段, 主状态不再显示 unknown
-            detail["state_b1"] = None
-            detail["state_b1_label"] = None
-            detail["state_b1_pending"] = None
-            detail["state_b1_days"] = None
-            detail["structure"] = None
-            detail["trend_band"] = None
-            detail["trend_dir"] = None
     # Q5a 强度方向: 统一分自身 3 日变化, 只做展示
     sd = strength_direction(actual_date).get(str(entity_key)) or {}
     detail["strength_direction"] = sd.get("direction")
@@ -379,22 +322,14 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
     detail["event_types"] = [str(r["event_type"]) for r in ev_today]
     card_rows = execute_query(
         """
-        SELECT p_next1_ice, p_next1_ebb, p_next1_diverge, p_next1_climax,
-               p_next1_ferment, p_next1_advance,
-               p_next3_ice, p_next3_ebb, p_next3_diverge, p_next3_climax,
-               p_next3_ferment, p_next3_advance,
-               current_stage, stage_days,
+        SELECT current_stage, stage_days,
                p_start_now_primary, p_start_next3_primary, start_next3_status,
                start_evidence, p_climax_next3, p_ebb_10d, p_ebb_10d_primary, ebb10_status,
                p_ebb_20d, p_drawdown_5d, drawdown_5d_status,
                p_burst_3d, burst_3d_status, p_ignite_3d, ignite_3d_status,
-               current_state_b1, structure, trend_band, trend_dir,
-               state_b1_pending, state_b1_days, p_next3_b1, p_structure_b1,
-               q3b_b1, q4b_b1, q5c_b1, b1_status,
                p_opportunity_5d, opportunity_status, opportunity_source,
                current_state_hmm, state_prob_hmm, state_days_hmm,
-               p_next1_hmm, p_next3_hmm, p_next1_hmm_prior, p_next3_hmm_prior,
-               current_stage_six
+               p_next1_hmm, p_next3_hmm, p_next1_hmm_prior, p_next3_hmm_prior
         FROM rotation_state_card_daily
         WHERE trade_date = %s AND concept_code = %s
         """, (actual_date, entity_key))
@@ -407,74 +342,39 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
             "opportunity_status": c.get("opportunity_status") or "unavailable",
             "opportunity_source": c.get("opportunity_source") or "none",
         })
-        # Q2 佐证: 历史先验分布, 与 ML 主口径并列展示
+        # 单一 11 档口径: 未来 1/3 日分布、当日与未来启动概率
+        stage_now = str(c.get("current_state_hmm") or c.get("current_stage") or "")
+        d1_card = _dist11(c.get("p_next1_hmm"))
+        d3_card = _dist11(c.get("p_next3_hmm"))
         prior3 = {}
         prior = _prior_cached(actual_date)
         if prior.get("ok"):
-            prior3 = _prior(prior, str(c.get("current_stage") or ""),
-                            c.get("stage_days"), 3)
+            prior3 = _prior(prior, stage_now,
+                            c.get("state_days_hmm") or c.get("stage_days"), 3)
         detail.update({
-            "p_next3_dist": {
-                k: f(c.get(f"p_next3_{k}"))
-                for k in ("ice", "ebb", "diverge", "climax", "ferment", "advance")
-            },
-            "p_next1_dist": {
-                k: f(c.get(f"p_next1_{k}"))
-                for k in ("ice", "ebb", "diverge", "climax", "ferment", "advance")
-            },
-            "prior3_dist": ({k: round(float(v), 4) for k, v in prior3.items()}
-                            if prior3 else None),
-            # Q2 条件去向: 直接取 argmax 会被"维持当前阶段"淹没(维持率 68.6%),
-            # 去掉当前阶段后归一化, 才是"若切换最可能去哪";
-            # 2026-04~11 滚动: 全部切换样本 top1 55.2%, 预测会变且真变 58.6%
-            "next3_switch": _switch_target(
-                {k: f(c.get(f"p_next3_{k}"))
-                 for k in ("ice", "ebb", "diverge", "climax", "ferment", "advance")},
-                str(c.get("current_stage") or "")),
+            "p_next3_dist": {k: f(v) for k, v in d3_card.items()} or None,
+            "p_next1_dist": {k: f(v) for k, v in d1_card.items()} or None,
+            "next3_switch": (_switch_target(d3_card, stage_now) if d3_card else None),
+            "next1_switch": (_switch_target(d1_card, stage_now) if d1_card else None),
+            "prior3_dist": ({k: round(float(v), 4) for k, v in prior3.items()
+                             if v is not None} if prior3 else None),
             "p_start_now": f(c.get("p_start_now_primary")),
             "p_start_next3": f(c.get("p_start_next3_primary")),
             "start_next3_status": c.get("start_next3_status"),
             "start_grade": ((c.get("start_evidence") or {}).get("e1_grade")
                             if isinstance(c.get("start_evidence"), dict) else None),
             "p_climax_next3": f(c.get("p_climax_next3")),
-            # Q4b 主口径(2026-11-13): n3 的 3 日退潮概率, P5 值单独保留对照
             "p_ebb_10d": f(c.get("p_ebb_10d_primary")),
             "p_ebb_10d_p5": f(c.get("p_ebb_10d")),
             "ebb_10d_status": c.get("ebb10_status"),
             "p_ebb_20d": f(c.get("p_ebb_20d")),
-            # Q4c 主口径(2026-11-13): 5 日 -8% 回撤概率; 20 日值保留对照
             "p_drawdown_5d": f(c.get("p_drawdown_5d")),
             "drawdown_5d_status": c.get("drawdown_5d_status"),
-            # Q5c 主口径(2026-11-14): 未来 3 日爆发概率; 佐证为冷门偏热
             "p_burst_3d": f(c.get("p_burst_3d")),
             "burst_3d_status": c.get("burst_3d_status"),
             "p_ignite_3d": f(c.get("p_ignite_3d")),
             "ignite_3d_status": c.get("ignite_3d_status"),
         })
-        # B1 主口径(2026-11-18): Q2/Q3b/Q4b/Q5c 主位切到 B1, v2 值保留在 _v2 字段
-        if b1_main_enabled():
-            b1_struct = (c.get("p_structure_b1")
-                         if isinstance(c.get("p_structure_b1"), dict) else {})
-            b1_dist = {
-                k: f(b1_struct.get(k))
-                for k in ("ice", "ebb", "diverge", "climax", "ferment", "advance")
-            }
-            detail["p_next3_dist_v2"] = detail.get("p_next3_dist")
-            detail["p_next3_dist"] = b1_dist
-            detail["next3_switch"] = _switch_target(
-                b1_dist, str(c.get("structure") or ""))
-            detail["p_start_next3_v2"] = detail.get("p_start_next3")
-            detail["p_start_next3"] = f(c.get("q3b_b1"))
-            detail["start_next3_status"] = (
-                "validated" if c.get("q3b_b1") is not None else "unavailable")
-            detail["p_ebb_10d_v2"] = detail.get("p_ebb_10d")
-            detail["p_ebb_10d"] = f(c.get("q4b_b1"))
-            detail["ebb_10d_status"] = (
-                "validated" if c.get("q4b_b1") is not None else "unavailable")
-            detail["p_burst_3d_v2"] = detail.get("p_burst_3d")
-            detail["p_burst_3d"] = f(c.get("q5c_b1"))
-            detail["burst_3d_status"] = (
-                "experimental" if c.get("q5c_b1") is not None else "unavailable")
         # P4-2(2026-11-26): 11 档主口径。状态卡由 sync_hmm_card / sync_q2_hmm 每日写入:
         # current_state_hmm=当日档位, p_next1_hmm/p_next3_hmm=Q2 模型分布,
         # p_next*_hmm_prior=转移先验(佐证)。6 档字段整体改名保留作对照, 前端契约不变。
@@ -483,11 +383,6 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
             d1 = _dist11(c.get("p_next1_hmm"))
             d3 = _dist11(c.get("p_next3_hmm"))
             if hmm_state and (d1 or d3):
-                detail["stage_six"] = (c.get("current_stage_six")
-                                       or c.get("current_stage"))
-                detail["stage_label_six"] = STAGE_LABELS.get(
-                    str(c.get("current_stage_six")
-                        or c.get("current_stage") or ""), None)
                 detail["stage"] = hmm_state
                 detail["stage_label"] = HMM_LABELS.get(hmm_state, hmm_state)
                 # 11 档每档一个 CSS class(与前端色板同色相); 不覆盖会留着 6 档的投影类,
@@ -511,16 +406,14 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                 detail["state_hmm_label"] = HMM_LABELS.get(hmm_state, hmm_state)
                 detail["state_prob_hmm"] = f(c.get("state_prob_hmm"))
                 if d1:
-                    detail["p_next1_dist_six"] = detail.get("p_next1_dist")
-                    detail["p_next1_dist"] = d1
+                    detail["p_next1_dist"] = {k: f(v) for k, v in d1.items()}
                     stay = d1.get(hmm_state)
                     # 换档风险 = 1 - 留档概率; 11 档切换率 32%, 0.3 以上就值得看
                     detail["flip_risk"] = (round(1 - float(stay), 4)
                                            if stay is not None else None)
                     detail["next1_switch"] = _switch_target(d1, hmm_state)
                 if d3:
-                    detail["p_next3_dist_six"] = detail.get("p_next3_dist")
-                    detail["p_next3_dist"] = d3
+                    detail["p_next3_dist"] = {k: f(v) for k, v in d3.items()}
                     detail["next3_switch"] = _switch_target(d3, hmm_state)
                 prior3 = _dist11(c.get("p_next3_hmm_prior"))
                 if prior3:
@@ -557,36 +450,19 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
         """, (actual_date, entity_key))
     detail["p_drawdown_5d_v1"] = (
         f(dd_v1_rows[0]["value"]) if dd_v1_rows else None)
-    # Q9: 前一交易日的阶段, 用于详情里显示"昨日 → 今日";
-    # B1 主口径下前后都读复合标签, v2 模式仍读 state_v2。
-    if b1_main_enabled():
-        prev_rows = execute_query(
-            """
-            SELECT state_b1 FROM trade_rotation_state_b1
-            WHERE state_version = 'state_b1' AND entity_key = %s
-              AND entity_type = 'concept' AND trade_date < %s
-            ORDER BY trade_date DESC LIMIT 1
-            """, (entity_key, actual_date))
-        if prev_rows:
-            prev_b1 = prev_rows[0].get("state_b1")
-            detail["prev_stage"] = prev_b1
-            detail["prev_stage_label"] = _b1_text(prev_b1)
-            detail["stage_changed"] = str(prev_b1) != str(
-                detail.get("state_b1"))
-    else:
-        prev_rows = execute_query(
-            f"""
-            SELECT stage FROM trade_rotation_state_stage_v2
-            WHERE state_version = '{STATE_VERSION}' AND entity_key = %s
-              AND entity_type = 'concept' AND trade_date < %s
-            ORDER BY trade_date DESC LIMIT 1
-            """, (entity_key, actual_date))
-        if prev_rows:
-            prev_stage = prev_rows[0].get("stage")
-            detail["prev_stage"] = prev_stage
-            detail["prev_stage_label"] = STAGE_LABELS.get(str(prev_stage),
-                                                          prev_stage)
-            detail["stage_changed"] = str(prev_stage) != str(detail.get("stage"))
+    # Q9: 前一交易日档位(11 档), 详情里显示"昨日 → 今日"
+    prev_rows = execute_query(
+        f"""
+        SELECT stage FROM trade_rotation_state_stage_v2
+        WHERE state_version = '{STATE_VERSION}' AND entity_key = %s
+          AND entity_type = 'concept' AND trade_date < %s
+        ORDER BY trade_date DESC LIMIT 1
+        """, (entity_key, actual_date))
+    if prev_rows:
+        prev_stage = prev_rows[0].get("stage")
+        detail["prev_stage"] = prev_stage
+        detail["prev_stage_label"] = HMM_LABELS.get(str(prev_stage), prev_stage)
+        detail["stage_changed"] = str(prev_stage) != str(detail.get("stage"))
 
     # 当日全部已登记格子: 主口径与佐证一起返回, 供详情抽屉按问题域展示证据链
     sig_rows = execute_query(
@@ -783,13 +659,11 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
         },
     }
 
-
 def _pct_text(v: Any) -> str:
     try:
         return f"{float(v) * 100:.0f}%"
     except (TypeError, ValueError):
         return "-"
-
 
 ROW_ANSWER_HELP = {
     "Q0": "全市场状态：强/回暖/分化/弱。用于判断大环境，不改变个股判断；括号内为信号日期。",
@@ -830,7 +704,6 @@ ROW_ANSWER_HELP_HMM = {
           "（如 E1 首板扩散、E2 高位加速、E5 破位反转、B2 拥挤背离、B1a 首次高潮、B3 退潮）。",
 }
 
-
 def _build_row_answers(detail: Dict[str, Any],
                        signals: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """P5-2 详情页"行答案": 每行一句话, 只读已算好的字段, 不新增计算."""
@@ -864,32 +737,14 @@ def _build_row_answers(detail: Dict[str, Any],
         (q0 or {}).get("status")
         or ("validated" if q0_label else "unavailable"), 0)
 
-    # Q1 当前状态: 主口径是 11 档时直接给 11 档语义(B1 只作佐证列);
-    # B1 主口径时给复合状态 + 趋势档 + 方向, 只留一句
-    b1_label = detail.get("state_b1_label")
-    if b1_label and not HMM_MAIN and str(b1_label) != "unknown":
-        parts = [str(b1_label)]
-        band_txt = {"weak": "趋势弱", "mid": "趋势中",
-                    "strong": "趋势强"}.get(str(detail.get("trend_band") or ""))
-        dir_txt = {"up": "方向向上", "down": "方向向下",
-                   "flat": "方向走平"}.get(str(detail.get("trend_dir") or ""))
-        if band_txt:
-            parts.append(band_txt)
-        if dir_txt:
-            parts.append(dir_txt)
-        ans = "，".join(parts)
-        if detail.get("state_b1_pending"):
-            ans += "；确认中→" + str(detail["state_b1_pending"])
+    if not stage or stage_label in ("unknown", "未识别", "-"):
+        ans = "状态未识别（历史数据不足）"
     else:
-        if not stage or stage_label in ("unknown", "未识别", "-"):
-            ans = "状态未识别（历史数据不足）"
-        else:
-            days = (f"，已持续 {int(stage_days)} 天"
-                    if stage_days is not None else "")
-            ans = f"当前{stage_label}{days}"
+        days = (f"，已持续 {int(stage_days)} 天"
+                if stage_days is not None else "")
+        ans = f"当前{stage_label}{days}"
     add("Q1", "当前状态", ans,
-        "validated" if (b1_label or (stage and stage != "unknown"))
-        else "unavailable", 0)
+        "validated" if (stage and stage != "unknown") else "unavailable", 0)
 
     dist = detail.get("p_next3_dist") or {}
     valid = {k: v for k, v in dist.items() if v is not None}
@@ -1038,7 +893,6 @@ def _build_row_answers(detail: Dict[str, Any],
         "shadow", 0)
     return out
 
-
 def _track_meta() -> Dict[str, Any]:
     """轨道元数据: 页面据此标注口径, 不再自行判断字段含义."""
     keys = (Q_START_NOW, Q_START_NEXT3, Q_RISK_EBB, Q_RISK_DRAWDOWN,
@@ -1051,7 +905,6 @@ def _track_meta() -> Dict[str, Any]:
             "scale": QUESTION_SPECS[q]["scale"]}
         for q in keys
     }
-
 
 def build_entity_timeline(entity_key: str, days: int = 60,
                           end_date: Optional[str] = None) -> Dict[str, Any]:
@@ -1071,8 +924,6 @@ def build_entity_timeline(entity_key: str, days: int = 60,
                p_climax_next3, p_ebb_10d, p_ebb_10d_primary, ebb10_status,
                p_ebb_20d, p_drawdown_5d, drawdown_5d_status,
                p_burst_3d, burst_3d_status, p_ignite_3d, ignite_3d_status,
-               current_state_b1, structure, trend_band, trend_dir,
-               state_b1_pending, state_b1_days, q3b_b1, q4b_b1, q5c_b1,
                strength_pct, detail
         FROM rotation_state_card_daily
         WHERE concept_code = %s
@@ -1171,7 +1022,6 @@ def build_entity_timeline(entity_key: str, days: int = 60,
         ds[d_key] = d
 
     points = []
-    b1_main = b1_main_enabled()
     for c in cards:
         d = str(c["trade_date"])[:10]
         u = rot.get(d) or {}
@@ -1184,48 +1034,24 @@ def build_entity_timeline(entity_key: str, days: int = 60,
         ds_main = ds_sig.get("q5b_rule_day_strength") or {}
         ds_bq = ds_sig.get("q5b_burst_quality") or {}
         tier = ds_main.get("value_text") or s.get("tier")
-        if b1_main:
-            stage_v = c.get("structure")
-            stage_label_v = _b1_text(c.get("current_state_b1"))
-            stage_days_v = i(c.get("state_b1_days"))
-            start_next3_v = f(c.get("q3b_b1"))
-            start_next3_status_v = "validated"
-            ebb_10d_v = f(c.get("q4b_b1"))
-            ebb_10d_status_v = "validated"
-            burst_3d_v = f(c.get("q5c_b1"))
-            burst_3d_status_v = "experimental"
-        else:
-            stage_v = c.get("current_stage")
-            # 11 档: current_stage 存的是英文键, 中文名要从 stage_hmm 的表取;
-            # 6 档仍走 STAGE_LABELS(表里有"未判断"兜底)。
-            stage_label_v = (HMM_LABELS.get(str(stage_v), stage_v) if HMM_MAIN
-                             else STAGE_LABELS.get(str(stage_v), stage_v))
-            stage_days_v = i(c.get("stage_days"))
-            start_next3_v = f(c.get("p_start_next3_primary"))
-            start_next3_status_v = c.get("start_next3_status")
-            ebb_10d_v = f(c.get("p_ebb_10d_primary"))
-            ebb_10d_status_v = c.get("ebb10_status")
-            burst_3d_v = f(c.get("p_burst_3d"))
-            burst_3d_status_v = c.get("burst_3d_status")
+        # 单一 11 档口径: 阶段名取自 stage_hmm 的中文表
+        stage_v = c.get("current_stage")
+        stage_label_v = HMM_LABELS.get(str(stage_v), stage_v)
+        stage_days_v = i(c.get("stage_days"))
+        start_next3_v = f(c.get("p_start_next3_primary"))
+        start_next3_status_v = c.get("start_next3_status")
+        ebb_10d_v = f(c.get("p_ebb_10d_primary"))
+        ebb_10d_status_v = c.get("ebb10_status")
+        burst_3d_v = f(c.get("p_burst_3d"))
+        burst_3d_status_v = c.get("burst_3d_status")
         points.append({
             "date": d,
             "stage": stage_v,
             "stage_label": stage_label_v,
-            # 状态条/热力图按这个 class 上色; 11 档每档一个, 6 档沿用 stage-xxx
+            # 状态条/热力图按这个 class 上色; 11 档每档一个
             "stage_class": (f"stage-{stage_v}"
-                            if HMM_MAIN and str(stage_v) in HMM_LABELS
-                            else (None if HMM_MAIN else f"stage-{stage_v}")),
+                            if str(stage_v) in HMM_LABELS else "stage-na"),
             "stage_days": stage_days_v,
-            "state_b1": c.get("current_state_b1") if b1_main else None,
-            "state_b1_label": (_b1_text(c.get("current_state_b1"))
-                               if b1_main else None),
-            "state_b1_pending": (_b1_text(c.get("state_b1_pending"))
-                                 if b1_main else None),
-            "state_b1_days": (i(c.get("state_b1_days"))
-                              if b1_main else None),
-            "structure": c.get("structure") if b1_main else None,
-            "trend_band": c.get("trend_band") if b1_main else None,
-            "trend_dir": c.get("trend_dir") if b1_main else None,
             "start_now": f(c.get("p_start_now")),
             "start_next3": f(c.get("p_start_next3")),
             # 主口径轨道: 页面画图读这两个字段, 旧字段保留供对照

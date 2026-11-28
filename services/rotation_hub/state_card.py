@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """R5.1 状态卡: 每个概念每天都必须有状态、概率与证据.
 
 本模块只聚合已有资产, 不替代三轴、事件、P5/B4 或 v3 状态:
@@ -42,7 +42,6 @@ from services.rotation_state.state_roles import opp_watch_sources as _opp_watch_
 from services.rotation_state.stage_hmm import STAGE_KEYS as HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS_BY_IDX
 from services.rotation_state.versions import HMM_VERSION, MAIN as STATE_VERSION
-from services.rotation_state.versions import b1_main_enabled as _b1_main_enabled
 # Q1 的事件佐证在 11 档下要用"事件靶子表"把事件翻译成档位(6 档时是写死的发酵/退潮)
 from services.rotation_eval.eval_scope import event_target  # noqa: E402
 
@@ -168,22 +167,6 @@ Q7_AUDIT_TEXT = (
 # 旧规则合成的权重保留, 作为全市场强度候选(q7_rule_opportunity)的佐证口径
 Q7_WEIGHTS = {"strength_pct": 0.50, "burst_3d": 0.30, "risk_inv": 0.20}
 
-# B1 复合状态(2026-11-18 主口径): 结构确认阶段 x 趋势档 x 趋势方向。
-# 模型版本与 services/rotation_ml/b1_shadow.py 保持一致; 此处只读影子表,
-# 不在模块顶层 import b1_shadow, 避免 state_model -> state_card 的循环导入。
-B1_Q2_VERSION = "state_b1_20261118_n3"
-B1_Q5C_VERSION = "q5c_b1_20261118"
-
-
-def b1_main_enabled() -> bool:
-    """页面与接口是否以 B1 为主口径 (统一由 versions.STATE_MAIN 决定).
-
-    保留这个函数名是因为 7 个调用点都在 hub 层; 真正读环境变量的只剩
-    services/rotation_state/versions.py 一处。
-    """
-    return _b1_main_enabled()
-
-
 HMM_MAIN = STATE_VERSION == HMM_VERSION
 # 全档位集合: 6 档定宽列用 STAGES, 11 档分布用 ALPHABET。
 # _dist 的兜底如果仍按 STAGES 建键, 11 档下的先验会整片归零(静默错)。
@@ -265,8 +248,6 @@ def ensure_table() -> None:
 
 #: 状态卡增量列（11 档 / 主口径切换用）。ADD COLUMN IF NOT EXISTS 是幂等的。
 CARD_ADD_COLUMNS = (
-    "ALTER TABLE rotation_state_card_daily "
-    "ADD COLUMN IF NOT EXISTS current_stage_six varchar(16)",
     "ALTER TABLE rotation_state_card_daily "
     "ADD COLUMN IF NOT EXISTS current_state_hmm varchar(16)",
     "ALTER TABLE rotation_state_card_daily "
@@ -787,9 +768,9 @@ def build_q5c_series(start: str, end: str) -> Dict[str, Dict[str, Any]]:
     df["y"] = pd.concat([g.shift(-1), g.shift(-2), g.shift(-3)],
                         axis=1).max(axis=1)
 
-    # 佐证所用 Q2 高潮概率: 历史值读状态卡, 按当日截面三分位分档
+    # 佐证所用"偏热"概率: 11 档 p_next3_hmm 里 冲高+高潮 的占比
     cli = execute_query(
-        "SELECT trade_date::text AS trade_date, concept_code, p_next3_climax "
+        "SELECT trade_date::text AS trade_date, concept_code, p_next3_hmm "
         "FROM rotation_state_card_daily WHERE trade_date BETWEEN %s AND %s",
         (start, end))
     cdf = pd.DataFrame.from_records(cli)
@@ -797,8 +778,11 @@ def build_q5c_series(start: str, end: str) -> Dict[str, Dict[str, Any]]:
         return {}
     cdf["trade_date"] = cdf["trade_date"].str[:10]
     cdf["concept_code"] = cdf["concept_code"].astype(str)
-    cdf["p_next3_climax"] = pd.to_numeric(cdf["p_next3_climax"],
-                                          errors="coerce")
+    cdf["p_next3_climax"] = [
+        float(sum((v or 0.0) for k, v in (d or {}).items()
+                  if k in ("high_spike", "climax")))
+        if isinstance(d, dict) else 0.0
+        for d in cdf["p_next3_hmm"]]
     df = df.merge(cdf, on=["trade_date", "concept_code"], how="left")
     df["climax_tier"] = (df.groupby("trade_date")["p_next3_climax"]
                          .rank(pct=True).mul(3).clip(upper=2.999)
@@ -991,17 +975,6 @@ def _climax(prior3: Dict[str, float], stage: str, heat: float,
     return round(p, 4), level
 
 
-def _load_b1_day(date: str) -> Tuple[Dict[str, Dict[str, Any]],
-                                     Dict[str, Dict[str, Any]],
-                                     Dict[str, Dict[str, Any]]]:
-    """B1 复合口径已删除(2026-11-28 单一口径), 恒返回空表。
-
-    保留函数签名只为不打断 compute_day 的调用点; 所有下游 `b1_*` 字段随之为空,
-    main_label/main_days/退潮与爆发文案自动回落到 11 档主口径。
-    """
-    return {}, {}, {}
-
-
 def compute_day(date: str, prior: Dict[str, Any],
                 model1: Optional[Dict[str, Any]] = None,
                 model3: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
@@ -1047,7 +1020,6 @@ def compute_day(date: str, prior: Dict[str, Any],
     for r in parts["events"]:
         event_map.setdefault(str(r["concept_code"]), set()).add(str(r["event_type"]))
     # B1 复合状态与模型预测: 与 v2 字段并存, 页面按开关选择主口径
-    b1_map, b1_pred_map, b1_q5c_map = _load_b1_day(date)
     # Q5b 覆盖判断: 结构表按 E(t) 重建, 覆盖全部交易日; 缺数据日不判档
     struct_day = load_structure_day(date)
     ds_ok = bool(struct_day) or day_strength_covered(date)
@@ -1174,27 +1146,6 @@ def compute_day(date: str, prior: Dict[str, Any],
         else:
             state_status = "heuristic"
         score = score_map.get(code, {})
-        # B1 行: 结构/趋势档/方向来自独立状态表, 概率来自 B1 模型影子表
-        b1_row = b1_map.get(code) or {}
-        b1_pred = b1_pred_map.get(code) or {}
-        b1_state = b1_row.get("state_b1")
-        b1_structure = b1_row.get("structure")
-        b1_band = b1_row.get("trend_band")
-        b1_dir = b1_row.get("trend_dir")
-        b1_pending = b1_row.get("state_b1_pending")
-        b1_days = b1_row.get("days")
-        b1_p_state = b1_pred.get("p_state")
-        b1_p_struct = b1_pred.get("p_structure")
-        # Q3b/Q4b 语义与 v2 一致: 已在发酵/推进/高潮不算新启动,
-        # 已在退潮不算新退潮; 模型原始概率保留在 p_next3_b1/p_structure_b1 分布里。
-        q3b_b1_raw = b1_pred.get("p_start_structural")
-        q4b_b1_raw = b1_pred.get("p_ebb_structural")
-        q3b_b1 = (None if b1_structure in ("ferment", "advance", "climax")
-                  else q3b_b1_raw)
-        q4b_b1 = (None if b1_structure == "ebb" else q4b_b1_raw)
-        q5c_b1_row = b1_q5c_map.get(code) or {}
-        q5c_b1 = q5c_b1_row.get("score")
-
         # Q3a 当期启动: 只用当期证据(点火档位、事件 E1), 不与未来概率合成。
         # 旧实现把 ML 未来概率并入 p_now, 与"今天是否已经启动"不同源,
         # 现按问题域契约拆分, 旧合成值保留在 start_evidence 便于对照。
@@ -1997,7 +1948,7 @@ def compute_day(date: str, prior: Dict[str, Any],
             "evidence": {
                 "horizon": 3, "target": "next3_any_burst",
                 "cell": q5c_icell,
-                "from": "q2_ml_stage_n3.p_next3_climax",
+                "from": "card.p_next3_hmm[high_spike+climax]",
                 "role": "佐证: 冷门偏热提示, 仅非爆发档给值",
                 "direction": "同向",
             },
@@ -2552,7 +2503,6 @@ def backfill(start: str = "2026-01-26", end: str = "2026-10-30") -> Dict[str, An
 
 def load_overview_lists(date: str, limit: int = 8) -> Dict[str, Any]:
     """概览页: 疑似启动 + 高潮风险; 只读状态卡."""
-    b1_main = b1_main_enabled()
     struct_rows = execute_query(
         """
         SELECT entity_code, value FROM rotation_signal_daily
@@ -2572,10 +2522,6 @@ def load_overview_lists(date: str, limit: int = 8) -> Dict[str, Any]:
                    p_ebb_10d_primary, ebb10_status, p_ebb_20d,
                    p_drawdown_5d, drawdown_5d_status,
                    p_burst_3d, burst_3d_status, p_ignite_3d, ignite_3d_status,
-                   p_next3_ferment, p_next3_advance,
-                   current_state_b1, structure, trend_band, trend_dir,
-                   state_b1_pending, state_b1_days, p_structure_b1,
-                   q3b_b1, q4b_b1, q5c_b1,
                    next3_status, summary_text
             FROM {OUT_TABLE}
             WHERE trade_date = %s AND {where}
@@ -2583,77 +2529,39 @@ def load_overview_lists(date: str, limit: int = 8) -> Dict[str, Any]:
             """, (date, limit))
         out = []
         for r in rows:
-            b1_struct = r.get("structure") if b1_main else r.get("current_stage")
-            b1_label = (_label(r.get("current_state_b1")) if b1_main
-                        else _label(r.get("current_stage")))
-            b1_days = (r.get("state_b1_days") if b1_main
-                       else r.get("stage_days"))
-            b1_pending = (r.get("state_b1_pending") if b1_main
-                          else None)
-            p_struct = (r.get("p_structure_b1")
-                        if isinstance(r.get("p_structure_b1"), dict) else {})
-            start_next3 = (r.get("q3b_b1") if b1_main
-                           else r.get("p_start_next3_primary"))
-            ebb_10d = (r.get("q4b_b1") if b1_main
-                       else r.get("p_ebb_10d_primary"))
-            burst_3d = (r.get("q5c_b1") if b1_main
-                        else r.get("p_burst_3d"))
-            ferment_p = (p_struct.get("ferment") if b1_main
-                         else r.get("p_next3_ferment"))
-            advance_p = (p_struct.get("advance") if b1_main
-                         else r.get("p_next3_advance"))
+            stage = r.get("current_stage")
             out.append({
                 "concept_code": str(r["concept_code"]),
                 "concept_name": r.get("concept_name"),
-                "current_stage": b1_struct,
-                "stage_label": b1_label,
-                "stage_days": b1_days,
-                "stage_pending": b1_pending,
-                "state_b1": r.get("current_state_b1") if b1_main else None,
-                "state_b1_label": (STAGE_LABELS.get(
-                    str(r.get("current_state_b1")), r.get("current_state_b1"))
-                    if b1_main and r.get("current_state_b1") else None),
-                "state_b1_pending": (r.get("state_b1_pending")
-                                     if b1_main else None),
-                "state_b1_days": (r.get("state_b1_days")
-                                  if b1_main else None),
-                "structure": r.get("structure") if b1_main else None,
-                "trend_band": r.get("trend_band") if b1_main else None,
-                "trend_dir": r.get("trend_dir") if b1_main else None,
+                "current_stage": stage,
+                "stage_label": _label(stage),
+                "stage_days": r.get("stage_days"),
+                "stage_pending": None,
                 "p_start_now": None if r.get("p_start_now") is None else float(r["p_start_now"]),
                 "p_start_next3": None if r.get("p_start_next3") is None else float(r["p_start_next3"]),
                 "p_start_now_primary": (None if r.get("p_start_now_primary") is None
                                         else float(r["p_start_now_primary"])),
-                "p_start_next3_primary": (None if start_next3 is None
-                                          else float(start_next3)),
-                "start_next3_status": (("validated" if b1_main else None)
-                                       or r.get("start_next3_status")),
+                "p_start_next3_primary": (None if r.get("p_start_next3_primary") is None
+                                          else float(r["p_start_next3_primary"])),
+                "start_next3_status": r.get("start_next3_status"),
                 "start_state": r.get("start_state"),
                 "start_status": r.get("start_status"),
                 "p_climax_next3": None if r.get("p_climax_next3") is None else float(r["p_climax_next3"]),
                 "climax_level": r.get("climax_level"),
                 "p_ebb_10d": None if r.get("p_ebb_10d") is None else float(r["p_ebb_10d"]),
-                "p_ebb_10d_primary": (None if ebb_10d is None
-                                      else float(ebb_10d)),
-                "ebb_10d_status": (("validated" if b1_main else None)
-                                   or r.get("ebb10_status")),
+                "p_ebb_10d_primary": (None if r.get("p_ebb_10d_primary") is None
+                                      else float(r["p_ebb_10d_primary"])),
+                "ebb_10d_status": r.get("ebb10_status"),
                 "p_ebb_20d": None if r.get("p_ebb_20d") is None else float(r["p_ebb_20d"]),
                 "p_drawdown_5d": (None if r.get("p_drawdown_5d") is None
                                   else float(r["p_drawdown_5d"])),
                 "drawdown_5d_status": r.get("drawdown_5d_status"),
-                # Q5c 未来爆发: 主口径 3 日爆发概率, 佐证为冷门偏热
-                "p_burst_3d": (None if burst_3d is None
-                               else float(burst_3d)),
-                "burst_3d_status": (("experimental" if b1_main else None)
-                                    or r.get("burst_3d_status")),
+                "p_burst_3d": (None if r.get("p_burst_3d") is None
+                               else float(r["p_burst_3d"])),
+                "burst_3d_status": r.get("burst_3d_status"),
                 "p_ignite_3d": (None if r.get("p_ignite_3d") is None
                                 else float(r["p_ignite_3d"])),
                 "ignite_3d_status": r.get("ignite_3d_status"),
-                # 未来阶段分布的两类上行概率, 供第三段"可能发酵/推进"列表
-                "p_next3_ferment": (None if ferment_p is None
-                                    else float(ferment_p)),
-                "p_next3_advance": (None if advance_p is None
-                                    else float(advance_p)),
                 "next3_status": r.get("next3_status"),
                 "summary_text": r.get("summary_text"),
                 # P5: Q3b 结构证据徽标 (ice 阶段 shadow)
@@ -2739,27 +2647,16 @@ def load_overview_lists(date: str, limit: int = 8) -> Dict[str, Any]:
     stage_changes = stage_changes_all[:limit]
     # 主表"今日变化"列需要全量变化映射, 卡片仍只展示最近 8 条
     change_map = {c["concept_code"]: c for c in stage_changes_all}
-    if b1_main:
-        # B1 主口径: 启动/发酵/退潮列表都取 B1 结构头概率
-        suspected_start = _items(
-            "q3b_b1 IS NOT NULL "
-            "AND structure NOT IN ('ferment','advance','climax')",
-            "q3b_b1")
-        next3_forward = _items(
-            "p_next3_b1 IS NOT NULL",
-            "GREATEST((p_structure_b1->>'ferment')::numeric, "
-            "(p_structure_b1->>'advance')::numeric)")
-        ebb_risk_10d = _items("q4b_b1 IS NOT NULL", "q4b_b1")
-    else:
-        # P5: Q3b 成员 = 未处于发酵/推进/高潮的 n3 Top; 结构证据作为徽标
-        suspected_start = _items(
-            "p_start_next3_primary IS NOT NULL "
-            "AND current_stage NOT IN ('ferment','advance','climax')",
-            "p_start_next3_primary")
-        next3_forward = _items("p_next3_ferment IS NOT NULL",
-                               "GREATEST(p_next3_ferment, p_next3_advance)")
-        ebb_risk_10d = _items("p_ebb_10d_primary IS NOT NULL",
-                              "p_ebb_10d_primary")
+    # P5: Q3b 成员 = 未处于"已在向上动"的档位的 n3 Top; 结构证据作为徽标
+    suspected_start = _items(
+        "p_start_next3_primary IS NOT NULL "
+        "AND current_stage NOT IN ('low_start','low_shift','mid_limit',"
+        "'advance','high_stall','high_spike','climax','high_flat')",
+        "p_start_next3_primary")
+    next3_forward = _items("p_start_next3_primary IS NOT NULL",
+                           "p_start_next3_primary")
+    ebb_risk_10d = _items("p_ebb_10d_primary IS NOT NULL",
+                          "p_ebb_10d_primary")
     return {
         "suspected_start": suspected_start,
         "climax_risk": _items("climax_level IN ('high','mid')", "p_climax_next3"),
@@ -2798,9 +2695,6 @@ def load_state_card(date: str, top_n: int = 20) -> Dict[str, Any]:
             "stage_days": r.get("stage_days"),
             "stage_confidence": (None if r.get("stage_confidence") is None
                                  else float(r["stage_confidence"])),
-            "p_next3_ebb": (None if r.get("p_next3_ebb") is None else float(r["p_next3_ebb"])),
-            "p_next3_ferment": (None if r.get("p_next3_ferment") is None
-                                else float(r["p_next3_ferment"])),
             "p_start_now": None if r.get("p_start_now") is None else float(r["p_start_now"]),
             "p_start_next3": None if r.get("p_start_next3") is None else float(r["p_start_next3"]),
             "start_state": r.get("start_state"),
@@ -2825,30 +2719,8 @@ def load_state_card(date: str, top_n: int = 20) -> Dict[str, Any]:
             "state_status": r.get("state_status"),
             "next1_status": r.get("next1_status"),
             "next3_status": r.get("next3_status"),
-            # B1 复合状态主口径字段
-            "state_b1": r.get("current_state_b1"),
-            "state_b1_label": (STAGE_LABELS.get(
-                str(r.get("current_state_b1")), r.get("current_state_b1"))
-                if r.get("current_state_b1") else None),
-            "structure": r.get("structure"),
-            "trend_band": r.get("trend_band"),
-            "trend_dir": r.get("trend_dir"),
-            "state_b1_pending": r.get("state_b1_pending"),
-            "state_b1_days": r.get("state_b1_days"),
-            "p_next3_b1": r.get("p_next3_b1"),
-            "p_structure_b1": r.get("p_structure_b1"),
-            "q3b_b1": (None if r.get("q3b_b1") is None
-                       else float(r["q3b_b1"])),
-            "q4b_b1": (None if r.get("q4b_b1") is None
-                       else float(r["q4b_b1"])),
-            "q5c_b1": (None if r.get("q5c_b1") is None
-                       else float(r["q5c_b1"])),
-            "b1_status": r.get("b1_status"),
         })
-    if HMM_MAIN:
-        note = ("11 档状态为主口径(状态/天数); B1 的结构/结构→ebb/ferment 列在 11 档下"
-                "不再展示, 需要对照时切回 state_b1 口径; 模型列为状态与 n1/n3 状态")
-    else:
-        note = "B1 复合状态为主口径; p_next3_* 与 next1/next3 为 v2 对照"
+    note = ("11 档状态(HMM)是唯一口径: 状态/天数取 stage_v2, 概率取状态卡 jsonb; "
+            "模型列为 n1/n3 状态预测")
     return {"ok": True, "date": date, "rows": len(items), "items": items,
             "note": note}

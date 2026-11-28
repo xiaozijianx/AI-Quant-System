@@ -506,6 +506,9 @@ def main() -> None:
     rows = []
     for (key, q, algo, target, horizon, scale, status, primary,
          table, field, filt, stage, evidence) in SIGNALS:
+        if status == "stale":
+            # 单一口径: 旧口径遗留信号不再入库(历史行由下方 DELETE 清掉)
+            continue
         rows.append((key, q, algo, target, horizon, scale, status, primary,
                      table or None, field or None,
                      Json(filt) if filt else None, stage, Json(evidence)))
@@ -515,6 +518,8 @@ def main() -> None:
     conn = get_connection()
     try:
         with conn.cursor() as cur:
+            # 单一口径: 清掉旧口径留下的 stale 行, 避免页面/体检读到
+            cur.execute(f"DELETE FROM {REGISTRY_TABLE} WHERE status = 'stale'")
             cur.execute(
                 f"UPDATE {REGISTRY_TABLE} SET is_primary = FALSE "
                 "WHERE question = ANY(%s) AND is_primary", (primary_qs,))

@@ -82,12 +82,9 @@ def state_version() -> str:
 def stage_source() -> Tuple[str, str]:
     """JOIN 状态表时用哪张表 + 哪个 state_version。
 
-    11 档: `trade_rotation_state_stage_v2`(和主链路同源, 一直更新到最新交易日);
-    六档: 沿用 R2 影子表 `trade_rotation_state_daily_v2`(止于 2026-10-30, 已冻结)。
+    单一口径: `trade_rotation_state_stage_v2` 的 hmm11 版本, 与主链路同源。
     """
-    if is_hmm():
-        return "trade_rotation_state_stage_v2", STATE_VERSION
-    return "trade_rotation_state_daily_v2", "state_v2"
+    return "trade_rotation_state_stage_v2", STATE_VERSION
 
 
 def state_source(alias: str = "s") -> str:

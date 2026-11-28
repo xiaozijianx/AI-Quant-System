@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """P5 影子验收指标: 四段可比数字 (可被脚本与每日任务共用).
 
-A 状态层   覆盖度 / 切换率 / 平均停留 (hmm11 vs state_v2)
+A 状态层   覆盖度 / 切换率 / 平均停留 (hmm11)
 B Q2 次日   top1 命中率 / 命中概率均值 / log-loss (hmm11 vs B1 结构头)
 C Q3b/Q4b   预测均值 vs 实际第 3 日走高·走低频率 (校准)
 D Q5c       预测均值 vs 实际 3 日内 burst 频率 + top10% 命中
@@ -31,7 +31,6 @@ HMM_KEYS = sorted(HMM_LADDER, key=lambda s: HMM_RANK[s])
 # state_name_stable 存中文名, 计算强弱序前要先折回英文键
 CN2KEY = {_L[k]: _K[k] for k in _K}
 
-V2_VERSION = "state_v2"
 
 
 def signal_table() -> str:
@@ -65,15 +64,7 @@ def load_hmm(start: str, end: str) -> pd.DataFrame:
         "AND trade_date BETWEEN %s AND %s", (start, end)))
 
 
-def load_v2(start: str, end: str) -> pd.DataFrame:
-    return _norm(_df(
-        "SELECT trade_date, entity_key, stage AS s, stage_days AS state_days "
-        "FROM trade_rotation_state_stage_v2 "
-        "WHERE state_version=%s AND entity_type='concept' "
-        "AND trade_date BETWEEN %s AND %s", (V2_VERSION, start, end)))
-
-
-def section_a(hmm: pd.DataFrame, v2: pd.DataFrame) -> Dict[str, Any]:
+def section_a(hmm: pd.DataFrame) -> Dict[str, Any]:
     def stats(df: pd.DataFrame, name: str) -> Dict[str, Any]:
         d = df.copy()
         d["trade_date"] = d["trade_date"].astype(str)
@@ -95,34 +86,25 @@ def section_a(hmm: pd.DataFrame, v2: pd.DataFrame) -> Dict[str, Any]:
                 "最大单档占比": round(float(share.max()), 4),
                 "头三档": " / ".join("%s %.1f%%" % (k, v * 100)
                                      for k, v in share.sort_values(ascending=False).head(3).items())}
-    return {"hmm11": stats(hmm, "hmm11"), "state_v2": stats(v2, "state_v2")}
+    return {"hmm11": stats(hmm, "hmm11")}
 
 
-def section_b(start: str, end: str, hmm: pd.DataFrame,
-              v2: pd.DataFrame) -> Dict[str, Any]:
+def section_b(start: str, end: str, hmm: pd.DataFrame) -> Dict[str, Any]:
     """Q2 次日: 卡片 p_next1_hmm(top1) vs 实际次日档位; b1 用 6 档定宽列对齐次日六档."""
     rows = _df(
-        "SELECT c.trade_date, c.concept_code, c.p_next1_hmm, c.p_next1_advance, "
-        "c.p_next1_ferment, c.p_next1_climax, c.p_next1_ebb, c.p_next1_diverge, "
-        "c.p_next1_ice "
+        "SELECT c.trade_date, c.concept_code, c.p_next1_hmm "
         "FROM rotation_state_card_daily c WHERE c.trade_date BETWEEN %s AND %s",
         (start, end))
     rows["trade_date"] = rows["trade_date"].astype(str).str.slice(0, 10)
     nxt = hmm.sort_values(["entity_key", "trade_date"]).copy()
     nxt["next_s"] = nxt.groupby("entity_key")["s"].shift(-1)
     nxt = nxt.set_index(["trade_date", "entity_key"])["next_s"]
-    n6 = v2.sort_values(["entity_key", "trade_date"]).copy()
-    n6["next_s"] = n6.groupby("entity_key")["s"].shift(-1)
-    n6 = n6.set_index(["trade_date", "entity_key"])["next_s"]
     rows["next_s"] = [nxt.get((d, c)) for d, c in
                       zip(rows["trade_date"], rows["concept_code"])]
-    rows["next_six"] = [n6.get((d, c)) for d, c in
-                        zip(rows["trade_date"], rows["concept_code"])]
 
     hit = tot = 0
     p_act: List[float] = []
     ll: List[float] = []
-    b1_hit = b1_tot = 0
     for r in rows.itertuples():
         ns = r.next_s
         if not isinstance(ns, str) or not ns:
@@ -138,21 +120,12 @@ def section_b(start: str, end: str, hmm: pd.DataFrame,
         pa = float(dist.get(ns, 0.0))
         p_act.append(pa)
         ll.append(-math.log(max(pa, 1e-6)))
-        six = {"advance": r.p_next1_advance, "ferment": r.p_next1_ferment,
-               "climax": r.p_next1_climax, "ebb": r.p_next1_ebb,
-               "diverge": r.p_next1_diverge, "ice": r.p_next1_ice}
-        ns6 = r.next_six
-        if isinstance(ns6, str) and all(v is not None for v in six.values()):
-            b1_tot += 1
-            b1_hit += int(max(six, key=lambda k: six[k]) == ns6)
     return {"口径": "Q2 次日分布", "样本": tot,
             "hmm_top1命中": round(hit / tot, 4) if tot else None,
             "hmm命中概率均值": round(float(np.mean(p_act)), 4) if p_act else None,
             "hmm_logloss": round(float(np.mean(ll)), 4) if ll else None,
-            "b1样本": b1_tot,
-            "b1_top1命中": round(b1_hit / b1_tot, 4) if b1_tot else None,
-            "说明": ("hmm 用次日 state_name_stable, b1 用次日 state_v2 stage; "
-                     "两者目标集不同, 命中率不可直接比较")}
+            "说明": ("hmm 用次日 state_name_stable; 六档定宽列已随单一口径删除, "
+                     "不再做六档对照")}
 
 
 def section_c(start: str, end: str, hmm: pd.DataFrame) -> Dict[str, Any]:
@@ -232,10 +205,9 @@ def section_d(start: str, end: str) -> Dict[str, Any]:
 def build_report(start: str, end: str) -> Dict[str, Any]:
     """四段指标一次算完 (只读)."""
     hmm = load_hmm(start, end)
-    v2 = load_v2(start, end)
     return {"window": [start, end], "state_main": STATE_MAIN,
             "state_version": STATE_VERSION, "is_hmm": is_hmm(),
-            "A_状态层": section_a(hmm, v2),
-            "B_Q2次日": section_b(start, end, hmm, v2),
+            "A_状态层": section_a(hmm),
+            "B_Q2次日": section_b(start, end, hmm),
             "C_Q3b_Q4b": section_c(start, end, hmm),
             "D_Q5c": section_d(start, end)}

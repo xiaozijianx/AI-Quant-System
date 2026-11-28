@@ -42,8 +42,7 @@ from .structure import load_day as load_structure_day
 from .structure import market_day as structure_market_day
 from .shadow_v3 import build_v3_shadow
 from .signal_registry import resolve_all as resolve_signal_registry
-from .state_card import b1_main_enabled, load_overview_lists
-from .state_label import attach_stage_label
+from .state_card import load_overview_lists
 from .three_axis_view import load_three_axis
 from .utils import f, i, merge_state_into_rotation, normalize_state
 from .utils import stage_priority
@@ -59,12 +58,10 @@ _OVERVIEW_MAX = 8
 _OVERVIEW_CACHE: Dict[str, Any] = {}
 _OVERVIEW_LOCK = threading.Lock()
 
-
 def invalidate_overview_cache() -> None:
     """重建/刷新后清空概览缓存, 避免页面继续读旧结果."""
     with _OVERVIEW_LOCK:
         _OVERVIEW_CACHE.clear()
-
 
 # 分段输出字段: 只保留页面对应段落真正读取的字段, 降低首屏 JSON 解析量.
 # health / market_breadth 较慢, 由前端首屏渲染后单独异步加载, 不阻塞主内容。
@@ -80,8 +77,6 @@ _TABLE_FIELDS = (
     "concept_code", "concept_name", "unified_rank",
     "stage", "stage_label", "stage_class", "stage_days",
     "stage_raw", "stage_pending",
-    "state_b1", "state_b1_label", "state_b1_pending", "state_b1_days",
-    "structure", "trend_band", "trend_dir", "state_b1_rank",
     "stage_score_pct", "stage_score_n",
     "day_strength", "day_strength_tier", "day_strength_label",
     "burst_quality_label",
@@ -107,7 +102,6 @@ _SECTION3_FIELDS = (
     "ignition_observations", "shadow_events", "shadow_v3",
 )
 
-
 def _top_rows(rows: List[Dict[str, Any]], key: str, n: int = 6,
               secondary: Optional[str] = None) -> List[Dict[str, Any]]:
     """第三段 Top 列表: 后端一次算好, 主表接口不再携带预测列."""
@@ -129,14 +123,9 @@ def _top_rows(rows: List[Dict[str, Any]], key: str, n: int = 6,
         "concept_name": r.get("concept_name"),
         "stage": r.get("stage"),
         "stage_label": r.get("stage_label"),
-        "state_b1": r.get("state_b1"),
-        "state_b1_label": r.get("state_b1_label"),
-        "state_b1_pending": r.get("state_b1_pending"),
-        "state_b1_days": r.get("state_b1_days"),
         key: r.get(key),
         "tie": tie.get(round(float(r[key]), 3), 1),
     } for r in valid[:n]]
-
 
 def compact_overview(data: Dict[str, Any], section: Optional[str]) -> Dict[str, Any]:
     """按段落裁剪概览响应.
@@ -176,21 +165,6 @@ HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
 HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
 HMM_MAIN = is_hmm()
 # B1 复合状态展示顺序: 结构生命周期在前, 趋势确认分支紧跟同结构
-B1_ORDER = (
-    "ice", "领先未扩散", "ebb", "结构退潮·趋势未弱",
-    "diverge", "弱分歧", "ferment", "结构发酵·趋势不跟",
-    "advance", "结构强·趋势弱", "climax", "结构高潮·趋势背离",
-)
-B1_RANK = {k: i for i, k in enumerate(B1_ORDER)}
-
-
-def _b1_text(label: Any) -> Optional[str]:
-    """B1 标签转展示名: 六个纯结构键复用阶段中文名, 复合标签本身即中文."""
-    if not label:
-        return None
-    return STAGE_LABELS.get(str(label), str(label))
-
-
 def _dist_from(raw: Any, order: tuple) -> Dict[str, Any]:
     """jsonb 概率分布转展示字典; 缺列或空值时返回空字典, 由调用方回退到 6 档定宽列.
 
@@ -206,7 +180,6 @@ def _dist_from(raw: Any, order: tuple) -> Dict[str, Any]:
             out[k] = v
     return out
 
-
 # 11 档按位置分四块: 图例分组、色阶、排序都以它为准, 与 stage_hmm 的语义一致
 _HMM_BLOCK = {
     "ice": "low", "low_shift": "low", "low_start": "low",
@@ -215,12 +188,10 @@ _HMM_BLOCK = {
     "high_stall": "high", "high_flat": "high", "high_spike": "high",
 }
 
-
 def _stage_legend() -> List[Dict[str, str]]:
     """11 档图例: key/label 取 stage_hmm, block 供页面按 低/中/强/高 分块着色。"""
     return [{"key": k, "label": HMM_LABELS.get(k, k),
              "block": _HMM_BLOCK.get(k, "")} for k in HMM_ORDER]
-
 
 def _signal_meta() -> Dict[str, Any]:
     """页面列头标注: 每个问题域当前主口径的算法、可信度与视野.
@@ -258,16 +229,13 @@ def _signal_meta() -> Dict[str, Any]:
         }
     return out
 
-
 def _risk_rank_enabled() -> bool:
     raw = (os.environ.get("ROTATION_RISK_RANK") or "off").strip().lower()
     return raw in _RISK_RANK_ON
 
-
 def _latest_rotation_date() -> Optional[str]:
     rows = execute_query(f"SELECT MAX(trade_date) AS d FROM {rotation_table()}")
     return str(rows[0]["d"]) if rows and rows[0]["d"] else None
-
 
 def _rotation_rows(trade_date: str) -> List[Dict[str, Any]]:
     return execute_query(
@@ -284,12 +252,10 @@ def _rotation_rows(trade_date: str) -> List[Dict[str, Any]]:
         (trade_date,),
     )
 
-
 def _risk_score(row: Dict[str, Any]) -> int:
     flags = row.get("risk_flags") or []
     weights = {"divergence": 4, "crowded": 3, "break_risk": 2, "high_board": 1}
     return sum(weights.get(x, 0) for x in flags)
-
 
 def _risk_score_map(trade_date: str) -> Dict[str, Dict[str, Any]]:
     """读取当日 M8 规则风险分; 失败时返回空, 页面退回 risk_flags 排序."""
@@ -302,7 +268,6 @@ def _risk_score_map(trade_date: str) -> Dict[str, Dict[str, Any]]:
     if not rep.get("ok"):
         return {}
     return {str(r["concept_code"]): r for r in rep.get("top") or []}
-
 
 def build_conclusion(market: Dict[str, Any], strong: List[Dict[str, Any]],
                      ferment: List[Dict[str, Any]], risk: List[Dict[str, Any]],
@@ -349,7 +314,6 @@ def build_conclusion(market: Dict[str, Any], strong: List[Dict[str, Any]],
     )
     return lines
 
-
 def _q3a_evidence(trade_date: str) -> Dict[str, Dict[str, Any]]:
     """Q3a 主口径的分级与有效佐证: 只取有值的行, 供概览列展示强弱读法."""
     rows = execute_query(
@@ -364,7 +328,6 @@ def _q3a_evidence(trade_date: str) -> Dict[str, Dict[str, Any]]:
     for r in rows:
         out.setdefault(str(r["entity_code"]), {})[str(r["signal_key"])] = r
     return out
-
 
 def _start_read(ev: Dict[str, Any], stage: str = "") -> Any:
     """把 Q3a 主口径与佐证合成读法; 已在高位时标为启动滞后(反向)."""
@@ -385,7 +348,6 @@ def _start_read(ev: Dict[str, Any], stage: str = "") -> Any:
     text = base + ("·" + "+".join(corr) if corr else "·无佐证")
     return text, ("+".join(corr) if corr else None), direction
 
-
 def _market_table(rotation: List[Dict[str, Any]],
                   state_rows: List[Dict[str, Any]],
                   card_rows: List[Dict[str, Any]],
@@ -405,7 +367,6 @@ def _market_table(rotation: List[Dict[str, Any]],
     rot_by = {str(r["concept_code"]): r for r in rotation}
     card_by = {str(r["concept_code"]): r for r in card_rows}
     ax_by = three_axis.get("by_code", {}) if three_axis.get("ok") else {}
-    b1_main = b1_main_enabled()
     # Q5b 当日档位: 全市场批量计算 (绝对阈值 + 断板/休眠 + 点火 + 放量确认)
     turn_rank = pd.Series(
         [float(s.get("turnover_pct") or 0) for s in state_rows]).rank(pct=True).tolist()
@@ -460,17 +421,10 @@ def _market_table(rotation: List[Dict[str, Any]],
         # 涨停明细缺失日不能把 0 家当成转弱, 当日爆发置为未覆盖
         ds = ds_by_code.get(code) or {"score": None, "tier": "unavailable",
                                       "label": "-"}
-        # 未来 3 日最可能阶段: 11 档取状态卡 jsonb, B1 取结构头 6 类, v2 取定宽列
-        p_struct = (c.get("p_structure_b1")
-                    if isinstance(c.get("p_structure_b1"), dict) else {})
-        hmm_next1 = _dist_from(c.get("p_next1_hmm"), HMM_ORDER) if HMM_MAIN else {}
-        hmm_next3 = _dist_from(c.get("p_next3_hmm"), HMM_ORDER) if HMM_MAIN else {}
-        if hmm_next3:
-            next3 = hmm_next3
-        elif b1_main:
-            next3 = {st: f(p_struct.get(st)) for st in STAGES}
-        else:
-            next3 = {st: f(c.get(f"p_next3_{st}")) for st in STAGES}
+        # 未来 3 日最可能档位: 状态卡 jsonb (11 档) 是唯一来源
+        hmm_next1 = _dist_from(c.get("p_next1_hmm"), HMM_ORDER)
+        hmm_next3 = _dist_from(c.get("p_next3_hmm"), HMM_ORDER)
+        next3 = hmm_next3
         valid_next3 = {k: v for k, v in next3.items() if v is not None}
         if valid_next3:
             top_stage = max(valid_next3, key=valid_next3.get)
@@ -498,29 +452,12 @@ def _market_table(rotation: List[Dict[str, Any]],
                     ebb_prior3 = None if ep is None else round(float(ep), 4)
                 except Exception:
                     start_prior3 = ebb_prior3 = None
-        # Q2 佐证: v2 n3 的 6 类分布 top1, 只在 B1 主口径下作为对照
-        v2_next3 = {st: f(c.get(f"p_next3_{st}")) for st in STAGES}
-        v2_valid = {k: v for k, v in v2_next3.items() if v is not None}
-        if v2_valid:
-            v2_top_stage = max(v2_valid, key=v2_valid.get)
-            v2_top_prob = v2_valid[v2_top_stage]
-        else:
-            v2_top_stage, v2_top_prob = None, None
-        # B1 主口径: 启动/退潮/爆发三项主值取 B1 模型; v2 值保留在独立字段
-        if b1_main:
-            start_next3_v = f(c.get("q3b_b1"))
-            start_next3_status_v = "validated"
-            ebb_10d_v = f(c.get("q4b_b1"))
-            ebb_10d_status_v = "validated"
-            burst_3d_v = f(c.get("q5c_b1"))
-            burst_3d_status_v = "experimental"
-        else:
-            start_next3_v = f(c.get("p_start_next3_primary"))
-            start_next3_status_v = c.get("start_next3_status")
-            ebb_10d_v = f(c.get("p_ebb_10d_primary"))
-            ebb_10d_status_v = c.get("ebb10_status")
-            burst_3d_v = f(c.get("p_burst_3d"))
-            burst_3d_status_v = c.get("burst_3d_status")
+        start_next3_v = f(c.get("p_start_next3_primary"))
+        start_next3_status_v = c.get("start_next3_status")
+        ebb_10d_v = f(c.get("p_ebb_10d_primary"))
+        ebb_10d_status_v = c.get("ebb10_status")
+        burst_3d_v = f(c.get("p_burst_3d"))
+        burst_3d_status_v = c.get("burst_3d_status")
         # 11 档下"退潮"只对处在高位/中止档的概念有定义: 低位概念没有高位可退,
         # 这一列会是空的。给出原因文案, 免得整列 "--" 被当成数据坏了。
         ebb_10d_note_v = ""
@@ -543,23 +480,8 @@ def _market_table(rotation: List[Dict[str, Any]],
                             if HMM_MAIN and str(s.get("stage")) in HMM_LABELS
                             else ("stage-na" if HMM_MAIN else None)),
             "stage_raw": s.get("stage_raw"),
-            "stage_pending": (c.get("state_b1_pending") if b1_main
-                              else s.get("stage_pending")),
+            "stage_pending": s.get("stage_pending"),
             "stage_days": i(s.get("stage_days")),
-            # B1 复合状态: 结构 x 趋势档 x 方向, 页面主状态读这一组;
-            # 回滚到 v2 时整组置空, 让页面回到 stage/stage_label。
-            "state_b1": c.get("current_state_b1") if b1_main else None,
-            "state_b1_label": (_b1_text(c.get("current_state_b1"))
-                               if b1_main else None),
-            "state_b1_pending": (_b1_text(c.get("state_b1_pending"))
-                                 if b1_main else None),
-            "state_b1_days": (i(c.get("state_b1_days"))
-                              if b1_main else None),
-            "structure": c.get("structure") if b1_main else None,
-            "trend_band": c.get("trend_band") if b1_main else None,
-            "trend_dir": c.get("trend_dir") if b1_main else None,
-            "state_b1_rank": (B1_RANK.get(str(c.get("current_state_b1")), 99)
-                              if b1_main else None),
             "day_strength": ds["score"],
             "day_strength_tier": ds["tier"],
             "day_strength_label": ds["label"],
@@ -662,7 +584,6 @@ def _market_table(rotation: List[Dict[str, Any]],
             r["stage_score_n"] = n
     return out
 
-
 def _market_state(market: Dict[str, Any]) -> Dict[str, Any]:
     """市场温度结论: 只回答"今天整体强不强", 不涉及概念层.
 
@@ -697,14 +618,12 @@ def _market_state(market: Dict[str, Any]) -> Dict[str, Any]:
             f"晋级率 {'-' if pr_v is None else f'{pr_v * 100:.1f}%'}，断板 {br} 家")
     return {"level": level, "label": label, "note": note}
 
-
 XSEC_LABELS = {
     "strong": "环境强",
     "warming": "环境偏强",
     "mixed": "环境分化",
     "weak": "环境偏弱",
 }
-
 
 def _market_regime_xsec(trade_date: str) -> Dict[str, Any]:
     """周频市场环境 (xsec 口径): 从长表读最近一条, 不在请求里重算.
@@ -736,7 +655,6 @@ def _market_regime_xsec(trade_date: str) -> Dict[str, Any]:
         "stale": str(r["d"])[:10] != trade_date,
     }
 
-
 def _apply_v2_stage(state_rows: List[Dict[str, Any]], trade_date: str) -> None:
     """0 阶段接线: 用 state_v2(v4) 的阶段覆盖生产表 v3 的阶段与天数."""
     rows = execute_query(
@@ -754,7 +672,6 @@ def _apply_v2_stage(state_rows: List[Dict[str, Any]], trade_date: str) -> None:
             s["stage_raw"] = v["stage_raw"]
             s["stage_pending"] = v["stage_pending"]
             s["stage_days"] = v["stage_days"]
-
 
 def build_overview(date: Optional[str] = None,
                    section: Optional[str] = None) -> Dict[str, Any]:
@@ -780,7 +697,6 @@ def build_overview(date: Optional[str] = None,
             _OVERVIEW_CACHE.pop(oldest, None)
     return data
 
-
 def warm_latest_overview() -> None:
     """启动后预热最近 3 个交易日概览, 避免首屏与历史切换承担冷启动."""
     try:
@@ -794,7 +710,6 @@ def warm_latest_overview() -> None:
     except Exception as exc:
         print(f"[WARN] 概览预热失败: {exc}")
 
-
 def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
     # 首屏分段请求跳过健康与广度: 两者各约 7-10 秒, 由前端渲染后异步加载
     health = ({"items": [], "warnings": [], "loading": True}
@@ -803,7 +718,7 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
     # 0 阶段接线: 页面阶段读 state_v2(v4), 结构列仍来自 v3 快照
     state_rows = load_snapshot(trade_date)
     _apply_v2_stage(state_rows, trade_date)
-    state_rows = attach_stage_label(state_rows, trade_date)
+    state_rows = list(state_rows or [])
     # Q5b/Q5c 与结构列统一读 E(t) 重建口径; 缺结构日才回落到状态表
     struct_day = load_structure_day(trade_date)
     state_by_code = {str(r["entity_key"]): r for r in state_rows}
@@ -989,15 +904,13 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
     shadow_v3 = build_v3_shadow(trade_date)
     three_axis = load_three_axis(trade_date)
     state_card_lists = load_overview_lists(trade_date)
-    # 把原始/待确认阶段带到第三段列表, 解释"退潮候选为何启动概率高";
-    # B1 主口径下 _items 已返回复合标签的待确认项, 不再用 v2 阶段覆盖。
-    if not b1_main_enabled():
-        pending_map = {str(s["entity_key"]): s.get("stage_pending")
-                       for s in state_rows}
-        for key in ("suspected_start", "next3_forward",
-                    "ebb_risk_10d", "climax_risk"):
-            for r in state_card_lists.get(key) or []:
-                r["stage_pending"] = pending_map.get(str(r.get("concept_code")))
+    # 把原始/待确认阶段带到第三段列表, 解释"退潮候选为何启动概率高"
+    pending_map = {str(s["entity_key"]): s.get("stage_pending")
+                   for s in state_rows}
+    for key in ("suspected_start", "next3_forward",
+                "ebb_risk_10d", "climax_risk"):
+        for r in state_card_lists.get(key) or []:
+            r["stage_pending"] = pending_map.get(str(r.get("concept_code") or ""))
     if three_axis.get("ok"):
         for group in (strong, ferment, ebb, risk):
             for r in group:
@@ -1022,13 +935,8 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
                p_ebb_10d, p_ebb_10d_primary, ebb10_status, p_ebb_20d,
                p_drawdown_5d, drawdown_5d_status,
                p_burst_3d, burst_3d_status,
-               current_state_b1, structure, trend_band, trend_dir,
-               state_b1_pending, state_b1_days, p_next3_b1, p_structure_b1,
-               q3b_b1, q4b_b1, q5c_b1, b1_status,
                p_opportunity_5d, opportunity_status, opportunity_source,
                start_state, start_evidence, p_climax_next3,
-               p_next3_advance, p_next3_climax, p_next3_diverge,
-               p_next3_ebb, p_next3_ferment, p_next3_ice,
                current_state_hmm, state_days_hmm, state_prob_hmm,
                p_next1_hmm, p_next3_hmm, p_next3_hmm_prior
         FROM rotation_state_card_daily WHERE trade_date = %s
