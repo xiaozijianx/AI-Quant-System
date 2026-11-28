@@ -39,13 +39,18 @@ from services.rotation_eval.row_audit import (  # noqa: E402
     audit_stage_row,
 )
 from services.rotation_hub.signal_registry import primary_key  # noqa: E402
+from services.rotation_eval.events import PRODUCTION_EVENT_VERSION  # noqa: E402
+from services.rotation_state.state_roles import members as _role_members  # noqa: E402
+from services.rotation_state.versions import STATE_MAIN, MAIN as STATE_VERSION, is_hmm  # noqa: E402
 
 FULL_START = "2026-01-26"
 STRICT_START = "2026-08-03"
 DRAWDOWN_THRESHOLD = -0.08
 DRAWDOWN_HORIZON = 5
 TOP_Q = 0.9
-STARTED = ("ferment", "advance")
+# 6 档: 发酵/主升; 11 档: 从 state_roles 取"已启动"集合(含中位涨停/低位启动等)。
+# 之前写死 ("ferment","advance"), 11 档下这两个键根本不存在, Q3a 的启动率会恒为 0。
+STARTED = _role_members("started")
 
 
 # ============================================================
@@ -54,7 +59,7 @@ STARTED = ("ferment", "advance")
 def _latest_date() -> str:
     rows = execute_query(
         "SELECT MAX(trade_date)::text AS d FROM trade_rotation_state_stage_v2 "
-        "WHERE state_version = 'state_v2'")
+        "WHERE state_version = %s", (STATE_VERSION,))
     return str(rows[0]["d"])[:10] if rows and rows[0]["d"] else FULL_START
 
 
@@ -64,9 +69,9 @@ def _load_panel(start: str, end: str) -> pd.DataFrame:
         """
         SELECT trade_date::text AS trade_date, entity_key AS concept_code, stage
         FROM trade_rotation_state_stage_v2
-        WHERE state_version = 'state_v2' AND trade_date BETWEEN %s AND %s
+        WHERE state_version = %s AND trade_date BETWEEN %s AND %s
         ORDER BY entity_key, trade_date
-        """, (start, end))
+        """, (STATE_VERSION, start, end))
     df = pd.DataFrame.from_records(rows)
     if df.empty:
         return df
@@ -343,13 +348,54 @@ def _eval_events(panel: pd.DataFrame, events: pd.DataFrame, label: str) -> Dict[
 
 
 def _q2_block() -> Dict[str, Any]:
-    """Q2 六类分布模型: 直接读 R5.3 holdout 报告, 不用二值 AUC 代替."""
+    """Q2 分布模型: 直接读模型的 holdout 指标, 不用二值 AUC 代替.
+
+    11 档下读 `rotation_model_registry`（当前口径的 active 模型），
+    六档沿用旧的 R5.3 报告文件——之前统一读旧文件, 11 档下会把
+    六类模型的数字当成本口径展示。
+    """
+    if is_hmm():
+        rows = execute_query(
+            """
+            SELECT model_version, label_version, horizon, metrics
+            FROM rotation_model_registry
+            WHERE model_type = 'state_dist' AND status = 'active'
+              AND model_version LIKE 'hmm11%'
+            ORDER BY horizon
+            """)
+        if not rows:
+            return {"ok": False, "message": "缺少 11 档 Q2 模型注册记录"}
+        out: Dict[str, Any] = {"ok": True, "state_version": STATE_VERSION,
+                               "signal": "hmm11 Q2 分布模型", "type": "11 类分布",
+                               "horizons": {}}
+        for r in rows:
+            m = r.get("metrics") or {}
+            ho = m.get("holdout") or {}
+            mod = ho.get("model") or {}
+            pri = ho.get("prior") or {}
+            out["horizons"][str(r["horizon"])] = {
+                "version": r["model_version"],
+                "holdout_rows": mod.get("rows"),
+                "log_loss": mod.get("log_loss"),
+                "top1": mod.get("top1"),
+                "top2": mod.get("top2"),
+                "ece": mod.get("ece"),
+                "prior_log_loss": pri.get("log_loss"),
+                "prior_top1": pri.get("top1"),
+                "gate": m.get("gate"),
+                "gate_criteria": m.get("gate_criteria"),
+            }
+        out["verdict"] = ("holdout 优于先验, 已过 gate"
+                          if all((v or {}).get("gate")
+                                 for v in out["horizons"].values())
+                          else "holdout 优于先验, 未过 gate")
+        return out
     path = ROOT / "data" / "r5_3_state_model.json"
     if not path.exists():
         return {"ok": False, "message": "缺少 R5.3 模型报告"}
     rep = json.loads(path.read_text(encoding="utf-8"))
-    out: Dict[str, Any] = {"ok": bool(rep.get("ok")), "signal": "state_v2_20261113",
-                           "type": "六类分布", "horizons": {}}
+    out = {"ok": bool(rep.get("ok")), "signal": "state_v2_20261113",
+           "type": "六类分布", "horizons": {}}
     for h, item in (rep.get("horizons") or {}).items():
         out["horizons"][h] = {
             "version": item.get("version"),
@@ -439,7 +485,8 @@ def _run_window(panel: pd.DataFrame, close: pd.DataFrame,
             start5, on=["trade_date", "concept_code"], how="left")
         rows["Q3a"] = {
             "signal": q3a_key,
-            "target": "next5_enter_ferment_or_advance",
+            "target": ("next5_rise_rank" if is_hmm()
+                       else "next5_enter_ferment_or_advance"),
             **_eval_events(p5, q3a, "label"),
         }
 
@@ -534,7 +581,7 @@ def _summarize(rows: Dict[str, Any]) -> List[Dict[str, Any]]:
         if name == "Q1":
             ev = r.get("event") or {}
             out.append({
-                "row": name, "signal": "state_v2", "days": (r.get("coverage") or {}).get("dates"),
+                "row": name, "signal": STATE_MAIN, "days": (r.get("coverage") or {}).get("dates"),
                 "base_rate": None, "auc": None, "top_precision": ev.get("rate"),
                 "top_lift": None, "monotonic": None,
                 "monthly_min": None, "verdict": "见明细",
@@ -580,7 +627,7 @@ def _summarize(rows: Dict[str, Any]) -> List[Dict[str, Any]]:
             inc = (r.get("increment") or {})
             e1 = inc.get("E1") or {}
             out.append({
-                "row": name, "signal": "evt_v6", "days": None,
+                "row": name, "signal": PRODUCTION_EVENT_VERSION, "days": None,
                 "base_rate": e1.get("mig_ctrl"), "auc": None,
                 "top_precision": e1.get("mig_event"), "top_lift": None,
                 "monotonic": None, "monthly_min": None,

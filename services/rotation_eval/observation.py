@@ -98,7 +98,7 @@ def status() -> Dict[str, Any]:
     }
 
 
-def _score(p: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
+def _score(p: np.ndarray, y: np.ndarray, n_cls: int = None) -> Dict[str, Any]:
     n = len(y)
     if n == 0:
         return {"rows": 0}
@@ -110,8 +110,9 @@ def _score(p: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
     brier = np.mean(np.sum((p - onehot) ** 2, axis=1))
     top1 = np.mean(np.argmax(p, axis=1) == y)
     bins = {}
+    n_cls = int(n_cls or p.shape[1])
     for i in range(n):
-        for j in range(len(STAGES)):
+        for j in range(n_cls):
             b = min(9, int(p[i, j] * 10))
             bins.setdefault(b, []).append((p[i, j], 1.0 if j == y[i] else 0.0))
     ece = 0.0
@@ -125,11 +126,102 @@ def _score(p: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
             "ece": round(float(ece), 4)}
 
 
+def _evaluate_hmm(st: Dict[str, Any]) -> Dict[str, Any]:
+    """11 档观察期评估: 概率矩阵取状态卡的 p_next1_hmm / p_next3_hmm(jsonb),
+    真实去向取 stage_v2(state_version=hmm11) 的次日/3 日档位。
+
+    六档分支读的是卡片 12 个定宽列(p_next1_advance…), 11 档下这些列只是
+    project_to_six 的投影, 拿它算 11 档命中率会把"投影恰好相同"记成正确,
+    所以这里必须走 jsonb 原件。
+    """
+    from services.rotation_hub.state_card import ALPHABET
+    from services.rotation_state.versions import MAIN as STATE_VERSION
+
+    dates = execute_query(
+        f"SELECT DISTINCT trade_date FROM {OUT_TABLE} WHERE NOT is_backfill "
+        "ORDER BY trade_date")
+    ds = [str(r["trade_date"])[:10] for r in dates]
+    if not ds:
+        return {**st, "ok": False, "message": "观察期快照为空"}
+    start, end = ds[0], max(ds[-1], st.get("last_date") or ds[-1])
+
+    card = execute_query(
+        """
+        SELECT trade_date, concept_code, p_next1_hmm, p_next3_hmm
+        FROM rotation_state_card_daily
+        WHERE trade_date BETWEEN %s AND %s
+        """, (start, end))
+    if not card:
+        return {**st, "ok": False, "message": "状态卡无 11 档分布"}
+    cdf = pd.DataFrame.from_records(card)
+    cdf["trade_date"] = cdf["trade_date"].astype(str).str[:10]
+    cdf["concept_code"] = cdf["concept_code"].astype(str)
+
+    # 标签需要多取 5 个交易日, 否则窗口末尾两天没有"次日/3 日"可对
+    lab = execute_query(
+        """
+        SELECT trade_date, entity_key AS concept_code, stage
+        FROM trade_rotation_state_stage_v2
+        WHERE state_version = %s
+          AND entity_type = 'concept'
+          AND trade_date BETWEEN %s::date AND (%s::date + INTERVAL '10 day')
+        ORDER BY entity_key, trade_date
+        """, (STATE_VERSION, start, end))
+    ldf = pd.DataFrame.from_records(lab)
+    if ldf.empty:
+        return {**st, "ok": False, "message": "stage_v2 无 11 档状态"}
+    ldf["trade_date"] = ldf["trade_date"].astype(str).str[:10]
+    ldf["concept_code"] = ldf["concept_code"].astype(str)
+    ldf["stage"] = ldf["stage"].astype(str)
+    g = ldf.groupby("concept_code", sort=False)
+    ldf["next1"] = g["stage"].shift(-1)
+    ldf["next3"] = g["stage"].shift(-3)
+    ldf = ldf[ldf["trade_date"] <= end]
+
+    df = cdf.merge(ldf[["trade_date", "concept_code", "stage",
+                        "next1", "next3"]],
+                   on=["trade_date", "concept_code"], how="left")
+    n_cls = len(ALPHABET)
+    ymap = {s: i for i, s in enumerate(ALPHABET)}
+    out: Dict[str, Any] = {**st, "ok": True, "state_version": STATE_VERSION,
+                           "stages": list(ALPHABET)}
+    for h, col, label in ((1, "p_next1_hmm", "next1"),
+                          (3, "p_next3_hmm", "next3")):
+        sub = df.dropna(subset=[label, col]).copy()
+        if sub.empty:
+            out[str(h)] = {"rows": 0}
+            continue
+        mat = np.full((len(sub), n_cls), 1.0 / n_cls)
+        for i, raw in enumerate(sub[col]):
+            dist = raw if isinstance(raw, dict) else {}
+            vec = np.array([float(dist.get(s) or 0.0) for s in ALPHABET])
+            if vec.sum() <= 0:
+                continue
+            mat[i] = vec / vec.sum()
+        y = sub[label].map(ymap).to_numpy()
+        keep = ~pd.isna(y)
+        mat, y = mat[keep], y[keep].astype(int)
+        sub2 = sub[keep]
+        pp = np.full_like(mat, 0.004)
+        for i, stage in enumerate(sub2["stage"]):
+            pp[i, ymap.get(str(stage), 0)] = 0.98
+        out[str(h)] = {
+            "rows": int(len(y)),
+            "coverage": round(float(len(y)) / max(1, len(df)), 3),
+            "model": _score(mat, y, n_cls),
+            "persistence": _score(pp, y, n_cls),
+        }
+    return out
+
+
 def evaluate() -> Dict[str, Any]:
     st = status()
     if st["days"] == 0:
         return {**st, "ok": False,
                 "message": "观察期尚无真实样本; 每日手动采集后自动累积"}
+    from services.rotation_state.versions import is_hmm
+    if is_hmm():
+        return _evaluate_hmm(st)
     rows = execute_query(
         f"""
         SELECT trade_date, concept_code, payload

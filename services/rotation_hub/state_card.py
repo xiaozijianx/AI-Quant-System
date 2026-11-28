@@ -1969,7 +1969,11 @@ def compute_day(date: str, prior: Dict[str, Any],
         # 其他阶段沿用 V1 校准, 保持同一问题域只有一个 KPI。
         q5c_struct = q5c_struct_map.get(code)
         q5c_struct_bin = None
-        if stage in ("advance", "diverge") and q5c_struct is not None:
+        # 结构校准只对"有涨停梯队/分歧"的档位做: 六档是 advance/diverge,
+        # 11 档下这两个名字几乎不出现, 会把整条 V2 校准静默跳过——所以按口径取集合。
+        struct_stages = (("advance", "mid_diverge", "high_stall") if HMM_MAIN
+                         else ("advance", "diverge"))
+        if stage in struct_stages and q5c_struct is not None:
             q5c_struct_bin = min(len(Q5C_STRUCT_RATES) - 1,
                                  int(float(q5c_struct) * len(Q5C_STRUCT_RATES)))
         # P2.5: 概率取五档校准; 结构阶段用结构分做 tie-breaker,
@@ -2639,6 +2643,22 @@ def sync_b1_card(date: str) -> Dict[str, Any]:
             "pred_rows": pred_n, "q5c_rows": q5c_n}
 
 
+# 11 档口径下不再产出六档时代的信号。
+# 这些键的取值来自卡片里冻结的 *_b1 列、六档模型或旧 R2 表, 在 11 档下
+# 已不再被更新——继续写等于每天把旧口径数值重新贴一遍, 下游读到会误以为
+# 它们仍在参与判断(注册表里这些行已标 stale, 这里再从"供给侧"掐断)。
+HMM_DROP_SIGNALS = frozenset({
+    "q1_rule_stage",
+    "q2_rule_mode_stage", "q2_b1_structure_n3", "q2_ml_stage_n1",
+    "q2_ml_stage_n3", "q2_prior_stage_3d",
+    "q3b_b1_start", "q3b_ml_5d", "q3b_stage_model_3d",
+    "q4b_b1_ebb", "q4b_ebb_10d", "q4c_ebb_20d", "q4c_event_drawdown",
+    "q4c_ml_5d", "q4c_prior_drawdown_20d",
+    "q5c_b1_burst_3d", "q5c_ml_burst_3d",
+    "q6_event_evt_v5", "q7_event_watch", "q8_rule_decision",
+})
+
+
 def _save_signals(rows: List[Dict[str, Any]], date: str) -> int:
     """把长表信号写入 SIGNAL_WRITE_TABLE, 按日覆盖."""
     if SIGNAL_WRITE_TABLE != SIGNAL_TABLE:
@@ -2655,6 +2675,8 @@ def _save_signals(rows: List[Dict[str, Any]], date: str) -> int:
     items = []
     for r in rows:
         for s in (r.get("_signals") or []):
+            if HMM_MAIN and s.get("signal_key") in HMM_DROP_SIGNALS:
+                continue
             items.append((
                 date, "concept", r["concept_code"], s["signal_key"],
                 s.get("value"), s.get("value_text"),
@@ -2672,6 +2694,13 @@ def _save_signals(rows: List[Dict[str, Any]], date: str) -> int:
     conn = get_connection()
     try:
         with conn.cursor() as cur:
+            if HMM_MAIN:
+                # 清掉当日可能由更早运行或其他生产者写下的旧口径行,
+                # 否则"今天不写"只保证以后没有, 当天仍留着上一版数值。
+                cur.execute(
+                    f"DELETE FROM {SIGNAL_WRITE_TABLE} WHERE trade_date = %s "
+                    "AND signal_key = ANY(%s)",
+                    (date, sorted(HMM_DROP_SIGNALS)))
             cur.execute(
                 f"DELETE FROM {SIGNAL_WRITE_TABLE} WHERE trade_date = %s "
                 "AND signal_key = ANY(%s)", (date, keys))

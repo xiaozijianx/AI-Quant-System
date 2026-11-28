@@ -1,4 +1,4 @@
-﻿{% extends "base.html" %}
+{% extends "base.html" %}
 {% block title %}轮动中心 - AI 量化交易系统{% endblock %}
 
 {% block head_extra %}
@@ -1972,7 +1972,9 @@
                 <div class="mt-2 space-y-2">
                     <div class="text-[11px] text-gray-500"
                          x-text="'日期 ' + (threeAxisData.date || '-') + ' · 覆盖 ' + fmtNum(threeAxisData.summary?.rows, 0) + ' 个 · Opportunity 有证据 ' + fmtNum(threeAxisData.summary?.opportunity_covered, 0) + ' 个 · 总 gate ' + ((threeAxisData.validation?.gate) ? '通过' : '未通过')"></div>
-                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                    <div x-show="hmmMode" class="text-[11px] text-gray-500"
+                         x-text="threeAxisData.validation_note || ''"></div>
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-3" x-show="!hmmMode">
                         <div>
                             <div class="text-[11px] text-gray-600 mb-1">轴相关性</div>
                             <div class="text-[11px] text-gray-500"
@@ -1991,7 +1993,7 @@
                             <div class="text-[10px] text-gray-400" x-text="threeAxisData.validation?.risk?.note || ''"></div>
                         </div>
                     </div>
-                    <div class="text-[11px] text-gray-500"
+                    <div class="text-[11px] text-gray-500" x-show="!hmmMode"
                          x-text="'矩阵：重点观察 ' + fmtNum(threeAxisData.validation?.matrix?.focus_vs_strength_top?.focus, 2) + '% vs Strength 最高档 ' + fmtNum(threeAxisData.validation?.matrix?.focus_vs_strength_top?.strength_top, 2) + '% · ' + (threeAxisData.validation?.matrix?.status || '-')"></div>
                     <div class="text-[11px] text-gray-500"
                          x-text="'标签：' + (threeAxisData.summary?.tags ? Object.entries(threeAxisData.summary.tags).map(([k, v]) => k + ' ' + v).join(' · ') : '-')"></div>
@@ -2119,8 +2121,8 @@
 
         <div class="card" x-show="evalTab === 'research'">
             <div class="card-header">
-                <div class="card-title">转移先验（R5.2 · v2 结构轴）<span class="text-[10px] text-gray-400 ml-2" x-text="'截至 ' + evalAsOf(statePriorData)"></span></div>
-                <div class="card-subtitle">评估快照（按需重算，非当日数据）；次日/3 日结构分布由历史转移先验给出，仅作历史参考，不参与主口径</div>
+                <div class="card-title"><span x-text="hmmMode ? '转移先验（11 档 · 结构迁移）' : '转移先验（R5.2 · v2 结构轴）'"></span><span class="text-[10px] text-gray-400 ml-2" x-text="'截至 ' + evalAsOf(statePriorData)"></span></div>
+                <div class="card-subtitle" x-text="hmmMode ? '评估快照（按需重算，非当日数据）；次日/3 日状态分布由 11 档历史转移先验给出，仅作历史参考，不参与主口径' : '评估快照（按需重算，非当日数据）；次日/3 日结构分布由历史转移先验给出，仅作历史参考，不参与主口径'"></div>
             </div>
             <div class="flex flex-wrap items-center gap-3">
                 <button class="btn btn-sm btn-secondary" :disabled="statePriorLoading"
@@ -2151,7 +2153,7 @@
                                 <th>阶段（次日）</th><th>样本</th><th>实际占比</th><th>平均预测概率</th><th>top1 召回</th>
                             </tr></thead>
                             <tbody>
-                                <template x-for="k in ['advance','ferment','diverge','climax','ebb','ice']" :key="'prior-stage-' + k">
+                                <template x-for="k in (statePriorData?.stages || ['advance','ferment','diverge','climax','ebb','ice'])" :key="'prior-stage-' + k">
                                     <tr>
                                         <td x-text="stageName(k)"></td>
                                         <td class="hub-num" x-text="fmtNum(statePriorData?.by_horizon?.['1']?.per_stage?.[k]?.n, 0)"></td>
@@ -2671,7 +2673,7 @@
 
                 <div class="grid grid-cols-1 xl:grid-cols-3 gap-3">
                     <div class="card">
-                        <div class="card-header"><div class="card-title">结构阶段收益（v2）</div><div class="card-subtitle">state_v2 六阶段分组的前瞻收益，仅作历史对照</div></div>
+                        <div class="card-header"><div class="card-title" x-text="hmmMode ? '状态阶段收益（11 档）' : '结构阶段收益（v2）'"></div><div class="card-subtitle" x-text="hmmMode ? '按 11 档状态分组的前瞻收益，仅作历史对照' : 'state_v2 六阶段分组的前瞻收益，仅作历史对照'"></div></div>
                         <div class="overflow-auto" style="max-height: 360px;">
                             <table class="hub-table">
                                 <thead><tr><th>阶段</th><th>样本</th><th>占比</th><th>5日</th><th>10日</th><th>20日</th></tr></thead>

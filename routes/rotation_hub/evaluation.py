@@ -265,12 +265,21 @@ def evaluation_three_axis(
             rows = execute_query(f"SELECT MAX(trade_date) AS d FROM {state_table()}")
             d = str(rows[0]["d"])[:10] if rows and rows[0]["d"] else None
         payload = load_three_axis(d) if d else {"ok": False, "message": "无三分数据"}
+        from services.rotation_state.versions import is_hmm
         val_path = (Path(__file__).resolve().parent.parent.parent
                     / "data" / "r4_7_c5_axis_validation.json")
         validation = None
-        if val_path.exists():
+        if val_path.exists() and not is_hmm():
             validation = json.loads(val_path.read_text(encoding="utf-8"))
-        return _clean_nan({**payload, "validation": validation})
+        # 该快照是六档时代(样本外/矩阵)的验收数字, 11 档下不再展示,
+        # 改用每日验收快照与事件实时评估; 这里给出说明而不是让旧数字混进来。
+        note = None
+        if is_hmm():
+            note = ("三轴验收快照（样本外共动/矩阵/Opportunity 命中）是六档时代产物，"
+                    "11 档下不参与判断；请以「每日验收快照」与「事件实时评估」为准。"
+                    "三轴自身的口径见上方各轴说明。")
+        return _clean_nan({**payload, "validation": validation,
+                           "validation_note": note})
     except Exception as e:
         return _clean_nan({"ok": False, "message": f"{type(e).__name__}: {e}"})
 
@@ -294,11 +303,47 @@ def evaluation_state_card(
 
 @router.get("/evaluation/state-model")
 def evaluation_state_model():
-    """R5.3 六类状态模型评估报告; 只读.
+    """状态分布模型评估报告; 按当前口径给数.
 
-    页面状态卡已展示模型结果, 该接口供诊断/复现报告使用。
+    11 档: 直接读 `rotation_model_registry` 里 hmm11 的 active 模型(含 holdout/gate);
+    六档: 沿用 R5.3 离线报告。之前不分口径统一读旧 json, 11 档下会把六类模型
+    的数字当作当前模型展示。
     """
     try:
+        from services.rotation_state.versions import is_hmm, MAIN as STATE_VERSION
+        if is_hmm():
+            rows = execute_query(
+                """
+                SELECT model_version, label_version, horizon, train_start,
+                       train_end, metrics, created_at
+                FROM rotation_model_registry
+                WHERE model_type = 'state_dist' AND status = 'active'
+                  AND model_version LIKE 'hmm11%'
+                ORDER BY horizon
+                """)
+            if not rows:
+                return {"ok": False, "message": "缺少 11 档状态模型注册记录"}
+            horizons: Dict[str, Any] = {}
+            for r in rows:
+                m = r.get("metrics") or {}
+                ho = m.get("holdout") or {}
+                horizons[str(r["horizon"])] = {
+                    "version": r["model_version"],
+                    "label_version": r.get("label_version"),
+                    "train": m.get("train"),
+                    "test": m.get("test"),
+                    "model": ho.get("model"),
+                    "prior": ho.get("prior"),
+                    "persistence": ho.get("persistence"),
+                    "flip": ho.get("flip"),
+                    "gate": m.get("gate"),
+                    "gate_criteria": m.get("gate_criteria"),
+                    "cv": m.get("cv"),
+                    "calibration_temperature": m.get("calibration_temperature"),
+                    "created_at": str(r.get("created_at") or "")[:19],
+                }
+            return _clean_nan({"ok": True, "state_version": STATE_VERSION,
+                               "source": "registry", "horizons": horizons})
         path = (Path(__file__).resolve().parent.parent.parent
                 / "data" / "r5_3_state_model.json")
         if not path.exists():
@@ -322,13 +367,22 @@ def evaluation_observation():
 
 @router.get("/evaluation/risk-breakdown")
 def evaluation_risk_breakdown():
-    """R5.5 高潮/退潮/断板风险分解报告; 只读."""
+    """高潮/退潮/断板风险分解; 按当前口径实时算, 离线 json 仅作兜底."""
     try:
+        from services.rotation_eval.risk_breakdown import evaluate as _evaluate
+        payload = _evaluate()
+        if payload.get("ok"):
+            payload["source"] = "live"
+            return _clean_nan(payload)
         path = (Path(__file__).resolve().parent.parent.parent
                 / "data" / "r5_5_risk_breakdown.json")
-        if not path.exists():
-            return {"ok": False, "message": "风险分解报告不存在"}
-        return _clean_nan(json.loads(path.read_text(encoding="utf-8")))
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["source"] = "offline_snapshot"
+            data["offline_reason"] = payload.get("message")
+            return _clean_nan(data)
+        return _clean_nan({"ok": False,
+                           "message": payload.get("message") or "风险分解不可用"})
     except Exception as e:
         return _clean_nan({"ok": False, "message": f"{type(e).__name__}: {e}"})
 
@@ -380,14 +434,26 @@ def evaluation_ml(
             rows = execute_query(f"SELECT MAX(trade_date) AS d FROM {state_table()}")
             d = str(rows[0]["d"])[:10] if rows and rows[0]["d"] else None
         payload = load_ml_signals(d, signal_type)
+        from services.rotation_state.versions import is_hmm
+        # 11 档下启动/退潮由 Q3b/Q4b 的状态分布投影给出, 没有独立的 start/ebb
+        # 分类模型; 这里若不过滤, 列表会把六档时代的 logit_start/hgb_start 当成
+        # "可用的第二信号源"展示, 属于旧口径残留。
         models = [m for m in list_models()
                   if "start" in str(m.get("model_type") or "")]
+        hmm = is_hmm()
+        if hmm:
+            models = [m for m in models
+                      if str(m.get("model_version") or "").startswith("hmm11")]
+        note = ("ML 信号为可选第二信号源; 只读展示, 不进入统一分与排序; "
+                "环境标签只提示近期参考价值, 不改变分数")
+        if hmm:
+            note += ("; 11 档下没有独立的 start/ebb 分类模型 —— 启动/退潮由 "
+                     "Q3b/Q4b 的状态分布投影给出, 此处仅列出 hmm11 模型")
         return _clean_nan({
             "ok": True, "mode": signal_mode(), "date": d,
             "signal_type": signal_type, "signal": payload, "models": models,
             "regime": build_regime_report(d),
-            "note": "ML 信号为可选第二信号源; 只读展示, 不进入统一分与排序; "
-                    "环境标签只提示近期参考价值, 不改变分数",
+            "note": note,
         })
     except Exception as e:
         return _clean_nan({"ok": False, "message": f"{type(e).__name__}: {e}"})

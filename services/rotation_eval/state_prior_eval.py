@@ -17,17 +17,24 @@ import numpy as np
 import pandas as pd
 
 from services.rotation.rotation_core import execute_query
-from services.rotation.table_router import state_table
-from services.rotation_hub.state_card import STAGES, _bucket, _dist
+from services.rotation_hub.state_card import ALPHABET as _ALPHABET, _bucket, _dist
+from services.rotation_eval.eval_scope import state_source
+from services.rotation_state.versions import is_hmm, MAIN as STATE_VERSION
+
+# 口径决定字母表: 11 档用 HMM 的 11 个档位, 六档仍是原六阶段。
+# 之前这里写死 `STAGES`, 11 档下"次日/3 日阶段分布"整张表都是空行。
+STAGES = _ALPHABET
 
 
 def _load(start: str, end: str) -> pd.DataFrame:
     rows = execute_query(
         f"""
-        SELECT trade_date, entity_key AS concept_code, stage, stage_days
-        FROM {state_table()}
-        WHERE entity_type = 'concept' AND trade_date BETWEEN %s AND %s
-        ORDER BY entity_key, trade_date
+        SELECT s.trade_date, s.entity_key AS concept_code,
+               {('sv.stage' if is_hmm() else 's.stage')} AS stage,
+               s.stage_days
+        FROM {state_source('s')}
+        WHERE s.entity_type = 'concept' AND s.trade_date BETWEEN %s AND %s
+        ORDER BY s.entity_key, s.trade_date
         """, (start, end))
     df = pd.DataFrame.from_records(rows)
     if df.empty:
@@ -168,6 +175,8 @@ def evaluate(start: str = "2026-01-26", end: str = "2026-10-30",
     out: Dict[str, Any] = {
         "ok": True, "start": start, "end": end,
         "warmup_dates": warmup, "dates": len(dates), "rows": int(len(df)),
+        "state_version": STATE_VERSION,
+        "stages": list(STAGES),
         "by_horizon": {},
     }
     for h in (1, 3):
