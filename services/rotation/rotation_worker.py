@@ -21,10 +21,10 @@ import time
 import traceback
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from .dimension import RotationDimension, SECTOR, CONCEPT
-from .rotation_core import execute_query, rank_with_phase
+from .rotation_core import concept_index_table, execute_query, rank_with_phase
 from .rotation_store import RotationStore, SECTOR_STORE, CONCEPT_STORE
 
 # 状态文件目录 (项目根 data/)
@@ -174,10 +174,13 @@ class RotationWorker:
             params.append(end_date)
 
         where_clause = "WHERE " + " AND ".join(conditions) if conditions else ""
+        # 概念按原始行情取交易日: 指数缺失的日期也要纳入重建区间, 否则缺口永远补不上
+        daily_table = ("trade_stock_daily" if self.dim.key == "concept"
+                       else self.dim.daily_table)
         rows = execute_query(
             f"""
             SELECT DISTINCT trade_date
-            FROM {self.dim.daily_table}
+            FROM {daily_table}
             {where_clause}
             ORDER BY trade_date DESC
             LIMIT %s
@@ -227,10 +230,187 @@ class RotationWorker:
             traceback.print_exc()
             self._set_finished("error", f"计算失败: {e}")
 
+    def _missing_index_dates(self, dates: List[str]) -> List[str]:
+        """区间内原始行情有、但修正指数缺的交易日."""
+        rows = execute_query(
+            f"""
+            SELECT DISTINCT trade_date
+            FROM {concept_index_table()}
+            WHERE trade_date >= %s AND trade_date <= %s
+            """,
+            (dates[0], dates[-1]),
+        )
+        have = {str(r["trade_date"])[:10] for r in rows}
+        return [d for d in dates if d not in have]
+
+    # 页面直接读取的派生表: 必须与轮动/状态同日更新,
+    # 否则会出现"轮动到 11-05, 概览/评估卡片仍停在 10-30"的时间不一致。
+    _DERIVED_TABLES = (
+        ("events", "rotation_event_label"),
+        ("state_card", "rotation_state_card_daily"),
+        ("three_axis", "rotation_score_daily"),
+        ("ignition", "rotation_ignition_observation"),
+        ("observation", "rotation_observation_daily"),
+    )
+
+    def _table_missing_dates(self, table: str, dates: List[str]) -> List[str]:
+        """区间内原始行情有、但派生表缺的交易日."""
+        rows = execute_query(
+            f"""
+            SELECT DISTINCT trade_date
+            FROM {table}
+            WHERE trade_date >= %s AND trade_date <= %s
+            """,
+            (dates[0], dates[-1]),
+        )
+        have = {str(r["trade_date"])[:10] for r in rows}
+        return [d for d in dates if d not in have]
+
+    def _missing_event_dates(self, dates: List[str]) -> List[str]:
+        """区间内缺当前事件版本标签的交易日 (按 event_version/param_set 隔离)."""
+        from services.rotation_eval.events import EVENT_VERSION, PARAM_SET
+
+        rows = execute_query(
+            """
+            SELECT DISTINCT trade_date
+            FROM rotation_event_label
+            WHERE trade_date >= %s AND trade_date <= %s
+              AND event_version = %s AND param_set = %s
+            """,
+            (dates[0], dates[-1], EVENT_VERSION, PARAM_SET),
+        )
+        have = {str(r["trade_date"])[:10] for r in rows}
+        return [d for d in dates if d not in have]
+
+    def _run_derived_backfill(self, dates: List[str]) -> Dict[str, Dict[str, int]]:
+        """补齐区间内缺失的派生数据; 只补缺日, 已存在的日期不重算.
+
+        顺序按依赖关系: 事件 -> 三分 -> 点火 -> 最新日 ML/P5/阶段 -> 状态卡 -> 观察期。
+        状态卡会消费三分/点火/阶段/P5 作为证据, 必须最后算。
+        """
+        end = dates[-1]
+        missing = {name: self._table_missing_dates(table, dates)
+                   for name, table in self._DERIVED_TABLES if name != "events"}
+        missing["events"] = self._missing_event_dates(dates)
+        out: Dict[str, Dict[str, int]] = {}
+
+        if missing["events"]:
+            from services.rotation_eval.events import (
+                DEFAULT_START, EVENT_VERSION, PARAM_SET, build_event_labels)
+            # 事件定义依赖前值/更长窗口, 从缺失日重算会丢事件;
+            # 统一从表内最早日重算到区间末, 保证与全量口径一致。
+            head = execute_query(
+                "SELECT MIN(trade_date) AS d FROM rotation_event_label "
+                "WHERE event_version = %s AND param_set = %s",
+                (EVENT_VERSION, PARAM_SET))
+            ev_start = (str(head[0]["d"])[:10] if head and head[0]["d"]
+                        else DEFAULT_START)
+            res = build_event_labels(start=ev_start, end=end)
+            out["events"] = {"missing": len(missing["events"]),
+                             "rows": int((res or {}).get("rows") or 0)}
+
+        if missing["three_axis"]:
+            from services.rotation_eval.three_axis import (
+                compute_day as axis_day, save_rows as axis_save)
+            written = 0
+            for d in missing["three_axis"]:
+                if self._check_stop():
+                    break
+                rows = axis_day(d)
+                written += axis_save(rows, d, d) if rows else 0
+            out["three_axis"] = {"missing": len(missing["three_axis"]), "rows": written}
+
+        if missing["ignition"]:
+            from services.rotation_hub.ignition import build_ignition_observation
+            written = 0
+            for d in missing["ignition"]:
+                if self._check_stop():
+                    break
+                res = build_ignition_observation(d)
+                written += int((res or {}).get("written") or 0)
+            out["ignition"] = {"missing": len(missing["ignition"]), "rows": written}
+
+        # 状态卡依赖三分/点火/证据, 必须放在最后计算
+        if missing["state_card"]:
+            from services.rotation_hub.state_card import (
+                build_prior_series, compute_day, save_day)
+            from services.rotation_ml.state_model import predict_range
+            prior_series = build_prior_series("2026-01-26", end)
+            first = missing["state_card"][0]
+            m1 = predict_range(first, end, 1)
+            m3 = predict_range(first, end, 3)
+            written = 0
+            for d in missing["state_card"]:
+                if self._check_stop():
+                    break
+                rows = compute_day(d, prior_series.get(d) or {}, m1, m3)
+                written += save_day(rows, d) if rows else 0
+            out["state_card"] = {"missing": len(missing["state_card"]), "rows": written}
+
+        # 观察期读状态卡快照, 必须放在状态卡补齐之后
+        if missing["observation"]:
+            from services.rotation_eval.observation import OBS_START, record_day
+            # 观察期只从起点开始记录; 更早日期不写, 避免制造回填噪声
+            obs_dates = [d for d in missing["observation"] if d >= OBS_START]
+            written = 0
+            for d in obs_dates:
+                if self._check_stop():
+                    break
+                res = record_day(d)
+                if (res or {}).get("ok"):
+                    written += int(res.get("rows") or 0)
+            out["observation"] = {"missing": len(obs_dates), "rows": written}
+
+        return out
+
+    def _run_concept_chain(self, dates: List[str]) -> None:
+        """概念全链路重建: 修正指数 -> 轮动 -> 状态 -> 快照 -> 派生数据.
+
+        走与手动采集相同的 services.rotation.chain_rebuild.rebuild,
+        再补齐区间内缺失的派生表, 确保页面「重建选中区间」一次补齐漏跑的日期。
+        """
+        from .chain_rebuild import rebuild as rebuild_chain
+
+        start, end = dates[0], dates[-1]
+        missing = self._missing_index_dates(dates)
+        try:
+            self._set_progress(start, 0,
+                               f"正在构建修正指数 {start} ~ {end}, 缺失 {len(missing)} 天")
+            detail = rebuild_chain(start=start, end=end, warmup=60)
+            if self._check_stop():
+                self._set_finished("stopped", "任务已停止")
+                return
+            if not detail.get("ok"):
+                self._set_finished("error", detail.get("message") or "重建失败")
+                return
+            steps = detail.get("steps") or {}
+            rotation = steps.get("rotation") or {}
+            state = steps.get("state_pass2") or {}
+
+            self._set_progress(end, len(dates),
+                               f"核心链路完成 {detail.get('start')} ~ {detail.get('end')}, "
+                               f"正在补齐派生数据")
+            derived = self._run_derived_backfill(dates)
+            if self._check_stop():
+                self._set_finished("stopped", "任务已停止")
+                return
+            extra = "".join(
+                f", {name} 补 {v.get('missing', 0)} 天/{v.get('rows', 0)} 行"
+                for name, v in derived.items())
+            self._set_finished(
+                "success",
+                f"重建完成: {len(dates)} 个交易日, 补齐指数缺失 {len(missing)} 天, "
+                f"轮动 {rotation.get('rows', 0)} 行, 状态 {state.get('saved', 0)} 行{extra}")
+        except Exception as e:
+            print(f"{self.dim.log_prefix} 概念链路重建失败: {e}", flush=True)
+            traceback.print_exc()
+            self._set_finished("error", f"重建失败: {e}")
+
     def _run_rebuild(self, dates: List[str], level: int = 2) -> None:
         """后台线程: 批量重建指定日期列表.
 
         单日失败会记录错误并继续计算后续日期, 不会中断整个任务。
+        概念维度走全链路重建, 板块维度保持原有的逐日排名逻辑。
         """
         if not dates:
             self._set_finished("error", f"未找到{self.dim.label}日线数据, 请先运行{self.dim.label}数据准备")
@@ -238,6 +418,9 @@ class RotationWorker:
 
         self._set_running("rebuild", total=len(dates),
                           message=f"开始重建最近 {len(dates)} 个交易日")
+        if self.dim.key == "concept":
+            self._run_concept_chain(dates)
+            return
         failed_dates = []
         try:
             for i, trade_date in enumerate(dates, start=1):

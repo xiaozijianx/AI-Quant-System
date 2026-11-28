@@ -48,6 +48,66 @@ def _load_env() -> dict:
 
 
 _env = _load_env()
+
+# 概念指数口径开关: corrected 为唯一生产口径, raw 只用于回滚与对照
+_CONCEPT_INDEX_TABLES = {
+    "raw": "concept_daily_full",
+    "corrected": "concept_daily_corrected",
+    "corrected_v2": "concept_daily_corrected_v2",
+    "corrected_v3": "concept_daily_corrected_v3",
+}
+
+
+def concept_index_mode() -> str:
+    """读取概念指数口径; 默认生产口径为 corrected_v3."""
+    mode = (os.environ.get("CONCEPT_INDEX_MODE")
+            or _env.get("CONCEPT_INDEX_MODE")
+            or "corrected_v3").strip().lower()
+    return mode if mode in _CONCEPT_INDEX_TABLES else "corrected_v3"
+
+
+def concept_index_table(mode: Optional[str] = None) -> str:
+    """返回概念指数表名, 供各消费链路统一取数."""
+    m = (mode or concept_index_mode()).strip().lower()
+    return _CONCEPT_INDEX_TABLES.get(m, _CONCEPT_INDEX_TABLES["corrected"])
+
+
+# 成员集合口径: v1 为 weight>=0.25 的有效成员, raw 仅回滚对照
+_MEMBER_SET_VIEWS = {
+    "v1": "concept_member_set_v1",
+    "raw": "concept_member_set_raw",
+}
+
+
+def member_set_mode() -> str:
+    """成员集合口径固定 v1 (统一 E(t)); raw 仅供离线脚本显式传参对照.
+
+    不再读取 MEMBER_SET_MODE 环境变量, 避免误切成原始标签口径;
+    需要对照时由评估脚本显式传 mode, 生产链路只有一套口径。
+    """
+    return "v1"
+
+
+def member_set_table(mode: Optional[str] = None) -> str:
+    """返回成员集合视图名, 供状态层与派生指标统一取数."""
+    m = (mode or member_set_mode()).strip().lower()
+    return _MEMBER_SET_VIEWS.get(m, _MEMBER_SET_VIEWS["v1"])
+
+
+# member_set_v1 的口径生效日: M3 周节点从该日开始, 更早日期为回溯补齐(前视),
+# 只用于历史展示, 不进入评估/回测窗口。
+MEMBER_SET_EFFECTIVE_DATE = "2026-07-31"
+# 评估窗口起点: 生效日之后的首个交易日。
+MEMBER_SET_EVAL_START = "2026-08-03"
+
+
+def member_set_eval_start() -> str:
+    """评估窗口统一起点, 所有评估脚本必须引用本函数, 不得各自硬编码."""
+    return (os.environ.get("MEMBER_SET_EVAL_START")
+            or _env.get("MEMBER_SET_EVAL_START")
+            or MEMBER_SET_EVAL_START).strip()
+
+
 _DB_CONFIG = {
     "host":     _env.get("WUCAI_SQL_HOST", "localhost"),
     "user":     _env.get("WUCAI_SQL_USERNAME", "postgres"),
@@ -92,21 +152,25 @@ def list_items(dim: RotationDimension, level: int = 2) -> List[Dict]:
         """
         return execute_query(sql)
 
-    # concept: concept_meta LEFT JOIN concept_stock_tag 最新交易日计数
-    sql = """
-        SELECT cm.concept_code, cm.concept_name, cm.source_prefix,
-               COALESCE(cst.cnt, 0) AS member_count
-        FROM concept_meta cm
-        LEFT JOIN (
-            SELECT concept_code, COUNT(*) AS cnt
-            FROM concept_stock_tag
-            WHERE trade_date = (SELECT MAX(trade_date) FROM concept_stock_tag)
-            GROUP BY concept_code
-        ) cst ON cst.concept_code = cm.concept_code
-        WHERE cm.is_active = TRUE AND cm.is_curated = TRUE
-        ORDER BY cm.concept_code
-    """
-    return execute_query(sql)
+    # concept: 统一成员口径 E(t) 最新快照计数
+    from services.rotation.member_canon import load_members, snapshot_dates
+    snaps = snapshot_dates()
+    latest = snaps[-1] if snaps else None
+    counts = {}
+    if latest:
+        members = load_members(latest)
+        if not members.empty:
+            counts = members.groupby("concept_code")["stock_code"].nunique().to_dict()
+    rows = execute_query(
+        """
+        SELECT concept_code, concept_name, source_prefix
+        FROM concept_meta
+        WHERE is_active = TRUE AND is_curated = TRUE
+        ORDER BY concept_code
+        """
+    )
+    return [{**r, "member_count": int(counts.get(str(r["concept_code"]), 0))}
+            for r in rows]
 
 
 def get_member_codes(dim: RotationDimension, key: str, level: int = 2) -> List[str]:
@@ -118,15 +182,14 @@ def get_member_codes(dim: RotationDimension, key: str, level: int = 2) -> List[s
             (key,))
         return [r["stock_code"] for r in rows]
 
-    rows = execute_query(
-        """
-        SELECT stock_code FROM concept_stock_tag
-        WHERE concept_code = %s
-          AND trade_date = (SELECT MAX(trade_date) FROM concept_stock_tag WHERE concept_code = %s)
-        ORDER BY stock_code
-        """,
-        (key, key))
-    return [r["stock_code"] for r in rows]
+    from services.rotation.member_canon import load_members, snapshot_dates
+    snaps = snapshot_dates()
+    if not snaps:
+        return []
+    members = load_members(snaps[-1])
+    if members.empty:
+        return []
+    return sorted(members[members["concept_code"] == key]["stock_code"].tolist())
 
 
 def load_item_index(dim: RotationDimension, key: str,
@@ -160,7 +223,7 @@ def load_item_index(dim: RotationDimension, key: str,
             df[col] = pd.to_numeric(df[col], errors="coerce")
         return df
 
-    # concept: concept_daily_full, 额外取 concept_name, stock_count -> member_count
+    # concept: 生产概念指数表, 额外取 concept_name, stock_count -> member_count
     conditions = ["concept_code = %s"]
     params: list = [key]
     if end_date:
@@ -169,7 +232,7 @@ def load_item_index(dim: RotationDimension, key: str,
     sql = f"""
         SELECT trade_date, concept_name, open_idx, high_idx, low_idx, close_idx,
                total_volume, total_amount, change_pct, stock_count
-        FROM concept_daily_full
+        FROM {concept_index_table()}
         WHERE {' AND '.join(conditions)}
         ORDER BY trade_date ASC
     """
@@ -222,7 +285,7 @@ def load_all_items(dim: RotationDimension, level: int = 2,
         sql = f"""
             SELECT concept_code, concept_name, trade_date, open_idx, high_idx, low_idx, close_idx,
                    total_volume, total_amount, change_pct, stock_count
-            FROM concept_daily_full
+            FROM {concept_index_table()}
             {where_clause}
             ORDER BY concept_code, trade_date ASC
         """
@@ -487,12 +550,28 @@ def rank_with_phase(dim: RotationDimension,
     if not panel:
         return pd.DataFrame()
 
+    # 概念: 只保留目标日仍有指数行的条目, 避免指数因有效成员不足停更后
+    # 被前向填充成"每天都有"的僵尸概念 (例: 托育服务 08-06 后已无指数)。
+    if dim.key == "concept" and end_date:
+        target = pd.Timestamp(end_date)
+        panel = {key: df for key, df in panel.items() if target in df.index}
+    if not panel:
+        return pd.DataFrame()
+
+    # 成分股数量过滤: 以窗口内最新交易日的成分股数(日线表 stock_count)为准。
+    # 小样本条目由单股波动主导, 不具备平均化特性, 不参与基准合成、Z-score 与排名。
+    panel = {key: df for key, df in panel.items()
+             if int(df["member_count"].iloc[-1]) >= dim.min_member_count}
+    if not panel:
+        return pd.DataFrame()
+
     bench = build_market_benchmark(panel)
     if bench.empty:
         return pd.DataFrame()
 
-    items_meta = {it[f"{dim.key}_name" if dim.key == "sector" else "concept_code"]: it
-                  for it in list_items(dim, level=level)}
+    # 仅 concept 需要概念名称/来源元数据 (成分股数改为按日线表当日口径)
+    items_meta = ({it["concept_code"]: it for it in list_items(dim, level=level)}
+                  if dim.has_concept_meta else {})
 
     mom_z = f"MOM_{dim.mom_window}_z"
     rs_z = f"RS_{dim.rs_window}_z"
@@ -520,11 +599,12 @@ def rank_with_phase(dim: RotationDimension,
             row_data.update({
                 "concept_name":  meta.get("concept_name", df_window["concept_name"].iloc[-1] if "concept_name" in df_window.columns else key),
                 "source_prefix": meta.get("source_prefix", ""),
-                "member_count":  meta.get("member_count", 0),
+                # 成分股数取计算日当天口径, 保证历史重建时与当时的过滤条件一致
+                "member_count":  int(df_window["member_count"].iloc[-1]),
             })
         else:
-            # sector: 仅 member_count
-            row_data["member_count"] = items_meta.get(key, {}).get("member_count", 0)
+            # sector: 成分股数取计算日当天口径
+            row_data["member_count"] = int(df_window["member_count"].iloc[-1])
 
         rows[key] = row_data
 

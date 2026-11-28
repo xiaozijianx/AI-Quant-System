@@ -13,9 +13,11 @@ import numpy as np
 import pandas as pd
 
 from .dimension import RotationDimension, SECTOR, CONCEPT
+from .table_router import rotation_table
 from .rotation_core import (
     PHASE_CLASS,
     PHASE_DESC,
+    concept_index_table,
     execute_query,
     get_connection,
     list_items,
@@ -96,6 +98,12 @@ class RotationStore:
 
     # ---- SQL 片段 ----
 
+    def _result_table(self) -> str:
+        """读取表名: 概念走 v3 路由, 板块保持原表."""
+        if self.dim.key == "concept":
+            return rotation_table()
+        return self.dim.result_table
+
     def _select_columns(self) -> str:
         """结果表的查询列清单."""
         if self.dim.key == "sector":
@@ -105,7 +113,10 @@ class RotationStore:
         return ("trade_date, concept_code, concept_name, source_prefix,\n"
                 "               rank, composite_rank, score, composite_score, phase,\n"
                 f"               {self.mom_z}, {self.rs_z}, vol_ratio_z, roc_20, ma20_slope, ma20_accel,\n"
-                "               macd_hist, hist_delta, member_count")
+                "               macd_hist, hist_delta, member_count,\n"
+                "               strength_score, strength_pct, rrg_ratio, rrg_momentum,\n"
+                "               trend_state, trend_state_pct, trend_filter, trend_score,\n"
+                "               unified_score, unified_rank, legacy_composite_score, snapshot_version")
 
     def _level_condition(self, level: int = 2) -> tuple:
         """sector 维度的 level 过滤条件 (concept 无)."""
@@ -116,13 +127,26 @@ class RotationStore:
     # ---- 写入 ----
 
     def save_day(self, df: pd.DataFrame, trade_date: str, level: int = 2) -> int:
-        """将单日排名 DataFrame 写入数据库, 幂等写入."""
+        """将单日排名 DataFrame 写入数据库 (先删当日旧结果, 再写入).
+
+        先删后写保证成分股过滤后不残留上次计算的小成分股条目。
+        """
         if df.empty:
             return 0
 
         conn = get_connection()
         cursor = conn.cursor()
         try:
+            if self.dim.key == "sector":
+                cursor.execute(
+                    "DELETE FROM trade_sector_rotation_daily WHERE trade_date = %s AND sector_level = %s",
+                    (trade_date, level),
+                )
+            else:
+                cursor.execute(
+                    f"DELETE FROM {rotation_table()} WHERE trade_date = %s",
+                    (trade_date,),
+                )
             rows = 0
             for key, row in df.iterrows():
                 if self.dim.key == "sector":
@@ -240,7 +264,8 @@ class RotationStore:
                 hist_delta      = EXCLUDED.hist_delta,
                 member_count    = EXCLUDED.member_count,
                 updated_at      = NOW()
-        """.replace("mom_z", self.mom_z).replace("rs_z", self.rs_z)
+        """.replace("mom_z", self.mom_z).replace("rs_z", self.rs_z) \
+             .replace("trade_concept_rotation_daily", rotation_table())
 
     # ---- 读取 ----
 
@@ -258,7 +283,7 @@ class RotationStore:
         rows = execute_query(
             f"""
             SELECT DISTINCT trade_date
-            FROM {self.dim.result_table}
+            FROM {self._result_table()}
             {where_clause}
             ORDER BY trade_date DESC
             LIMIT %s
@@ -273,21 +298,27 @@ class RotationStore:
         return dates[0] if dates else None
 
     def load_matrix(self, days: int = 20, top_n: int = 15,
-                    level: int = 2, end_date: Optional[str] = None) -> pd.DataFrame:
-        """读取最近 N 个交易日、每日 Top N 的排名矩阵."""
+                    level: int = 2, end_date: Optional[str] = None,
+                    by_unified: bool = False) -> pd.DataFrame:
+        """读取最近 N 个交易日、每日 Top N 的排名矩阵.
+
+        by_unified=True 时概念维度按 unified_rank 取 Top N 并排序 (M3 统一口径);
+        旧页面保持 composite_rank 口径。
+        """
         dates = self.get_available_dates(days=days, end_date=end_date, level=level)
         if not dates:
             return pd.DataFrame()
 
         cond, params = self._level_condition(level)
         where_extra = f"AND {cond}" if cond else ""
+        rank_col = "unified_rank" if by_unified else "composite_rank"
         # 参数顺序与 SQL 占位符顺序一致: trade_date IN %s -> [cond] -> top_n
         rows = execute_query(
             f"""
             SELECT {self._select_columns()}
-            FROM {self.dim.result_table}
-            WHERE trade_date IN %s {where_extra} AND composite_rank <= %s
-            ORDER BY trade_date DESC, composite_rank ASC
+            FROM {self._result_table()}
+            WHERE trade_date IN %s {where_extra} AND {rank_col} <= %s
+            ORDER BY trade_date DESC, {rank_col} ASC
             """,
             tuple([tuple(dates)] + params + [top_n]),
         )
@@ -304,7 +335,7 @@ class RotationStore:
             rows = execute_query(
                 f"""
                 SELECT {self._select_columns()}
-                FROM {self.dim.result_table}
+                FROM {self._result_table()}
                 WHERE sector_name = %s AND trade_date = %s AND sector_level = %s
                 """,
                 (key, trade_date, level),
@@ -313,7 +344,7 @@ class RotationStore:
             rows = execute_query(
                 f"""
                 SELECT {self._select_columns()}
-                FROM {self.dim.result_table}
+                FROM {self._result_table()}
                 WHERE concept_code = %s AND trade_date = %s
                 """,
                 (key, trade_date),
@@ -331,12 +362,14 @@ class RotationStore:
         cond, params = self._level_condition(level)
         where_extra = f"AND {cond}" if cond else ""
         key_col = "sector_name" if self.dim.key == "sector" else "concept_code"
+        extra_cols = (", strength_score, unified_score, unified_rank, trend_state"
+                      if self.dim.key != "sector" else "")
         rows = execute_query(
             f"""
-            SELECT trade_date, rank, composite_rank, score, composite_score, phase,
+            SELECT trade_date, rank, composite_rank, score, composite_score, phase{extra_cols},
                    {self.mom_z}, {self.rs_z}, vol_ratio_z, roc_20, ma20_slope, ma20_accel,
                    macd_hist, hist_delta, member_count
-            FROM {self.dim.result_table}
+            FROM {self._result_table()}
             WHERE {key_col} = %s {where_extra}
             ORDER BY trade_date DESC
             LIMIT %s
@@ -366,9 +399,9 @@ class RotationStore:
             )
         else:
             rows = execute_query(
-                """
+                f"""
                 SELECT trade_date, close_idx, total_amount, change_pct
-                FROM concept_daily_full
+                FROM {concept_index_table()}
                 WHERE concept_code = %s
                   AND trade_date >= CURRENT_DATE - INTERVAL '%s years'
                 ORDER BY trade_date ASC

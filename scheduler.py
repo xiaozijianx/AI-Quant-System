@@ -103,6 +103,325 @@ def job_data_refresh():
     log.info("[JOB] 数据增量 - 完成 (returncode=%s)", ret.returncode)
 
 
+def job_pa_scan():
+    """15:25（可配）: 价格行为批量扫描 —— 收盘后按股票池跑一遍两阶段分析并落盘."""
+    log.info("[JOB] PA 批量扫描 - 触发")
+    try:
+        from services.pa_analysis import scan as pa_scan
+    except Exception as e:  # noqa: BLE001
+        log.exception("[JOB] PA 批量扫描 - 模块加载失败: %s", e)
+        return
+    try:
+        cfg = pa_scan.load_config()
+        if not cfg.get("enabled"):
+            log.info("[JOB] PA 批量扫描 - 配置为禁用, 跳过")
+            return
+        payload = pa_scan.run_scan_sync(auto=True)
+        stats = payload.get("stats") or {}
+        log.info(
+            "[JOB] PA 批量扫描 - 完成 scan=%s ok=%s/%s 信号=%s 闸门=%s 输入token=%s 耗时=%ss",
+            payload.get("scan_id"), stats.get("ok"), stats.get("total"),
+            stats.get("trades"), stats.get("gated"),
+            stats.get("input_tokens"), stats.get("elapsed"),
+        )
+    except Exception as e:  # noqa: BLE001
+        log.exception("[JOB] PA 批量扫描 - 失败: %s", e)
+
+
+def _pa_scan_schedule():
+    """读取 PA 扫描配置，返回 (hour, minute) 或 None（未启用/时间非法）。"""
+    try:
+        from services.pa_analysis import scan as pa_scan
+
+        cfg = pa_scan.load_config()
+    except Exception as e:  # noqa: BLE001
+        log.warning("[REG] PA 批量扫描 - 读取配置失败: %s", e)
+        return None
+    if not cfg.get("enabled"):
+        return None
+    raw = str(cfg.get("time") or "").strip()
+    try:
+        hh, mm = (int(x) for x in raw.split(":", 1))
+    except Exception:  # noqa: BLE001
+        log.warning("[REG] PA 批量扫描 - 时间格式非法: %r（应为 HH:MM）", raw)
+        return None
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        log.warning("[REG] PA 批量扫描 - 时间越界: %r", raw)
+        return None
+    return hh, mm
+
+
+def _run_member_quality():
+    """每日补齐 M3 成员节点; 已完成周节点缺失视为失败."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_eval.member_quality import (
+        M3_VERSION, build_member_quality_snapshots)
+    rows = execute_query("SELECT MAX(trade_date) AS d FROM trade_stock_daily")
+    end = str(rows[0]["d"])[:10] if rows and rows[0]["d"] else None
+    if not end:
+        raise RuntimeError("无行情数据, 无法构建成员快照")
+    before = execute_query(
+        "SELECT MAX(trade_date) AS d FROM concept_member_quality WHERE version = %s",
+        (M3_VERSION,))[0]["d"]
+    before_s = str(before)[:10] if before else ""
+    res = build_member_quality_snapshots(
+        end=end, only_missing=True, refresh_last=True)
+    after = execute_query(
+        "SELECT MAX(trade_date) AS d FROM concept_member_quality WHERE version = %s",
+        (M3_VERSION,))[0]["d"]
+    after_s = str(after)[:10] if after else ""
+    if not res.get("ok") or not after_s or res.get("stale"):
+        raise RuntimeError(
+            f"成员快照未更新: end={end} after={after_s} "
+            f"expected={res.get('expected_node')}")
+    return {"ok": True, "end": end, "before": before_s,
+            "after": after_s, "expected": res.get("expected_node"),
+            "nodes": len(res.get("nodes") or []),
+            "existing_skipped": res.get("existing_skipped")}
+
+
+def job_rotation_close():
+    """15:10: 收盘刷新链 -- 成员快照 / 状态(state_v2) / 事件(evt_v6) / 启动确认 / ML 信号 / 三分 / P5 退潮 / 阶段转移."""
+    log.info("[JOB] 轮动收盘刷新 - 触发")
+    if not is_job_enabled("data_refresh"):
+        log.info("[JOB] 轮动收盘刷新 - 数据任务已禁用, 跳过")
+        return
+
+    try:
+        detail = _run_member_quality()
+        log.info("[JOB] 轮动收盘刷新 - member_quality 完成: %s", detail)
+    except Exception as e:
+        log.exception("[JOB] 轮动收盘刷新 - 成员快照失败, 中止后续计算: %s", e)
+        return
+
+    try:
+        from services.collection import dragon_micro, dragon_snapshot
+        tasks = {
+            "attempt": dragon_micro.daily,
+            "intraday": dragon_micro.daily_intraday,
+            "seal": dragon_micro.daily_seal_amount,
+            "lhb": dragon_snapshot.daily_lhb,
+            "margin": dragon_snapshot.daily_margin,
+            "block": dragon_snapshot.daily_block_trade,
+            "northbound": dragon_snapshot.daily_northbound,
+        }
+        detail = {}
+        for name, fn in tasks.items():
+            try:
+                detail[name] = fn()
+            except Exception as e:
+                detail[name] = f"ERR {str(e)[:120]}"
+        log.info("[JOB] 轮动收盘刷新 - dragon_micro 完成: %s", detail)
+    except Exception as e:
+        log.exception("[JOB] 轮动收盘刷新 - dragon_micro 失败(继续主链): %s", e)
+
+    steps = [
+        ("micro_features", lambda: _run_micro_features()),
+        ("chain", lambda: _run_chain()),
+        ("hmm_state", lambda: _run_hmm_state()),
+        ("hmm_stage", lambda: _run_hmm_stage()),
+        ("event_label", lambda: _run_event_labels()),
+        ("ignition", lambda: _run_ignition()),
+        ("event_bridge", lambda: _run_event_bridge()),
+        ("row_evidence", lambda: _run_row_evidence()),
+        ("three_axis", lambda: _run_three_axis()),
+        ("state_card", lambda: _run_state_card()),
+        ("burst_quality", lambda: _run_burst_quality()),
+        ("q5c_shadow", lambda: _run_q5c_shadow()),
+        ("q5c_primary", lambda: _run_q5c_primary()),
+    ]
+    for name, fn in steps:
+        try:
+            detail = fn()
+            log.info("[JOB] 轮动收盘刷新 - %s 完成: %s", name, detail)
+        except Exception as e:
+            log.exception("[JOB] 轮动收盘刷新 - %s 失败: %s", name, e)
+
+
+def job_dragon_gap_fill():
+    """17:30: 龙虎数据缺口回补, 只补缺失日期, 限速执行."""
+    log.info("[JOB] 龙虎数据缺口回补 - 触发")
+    if not is_job_enabled("data_refresh"):
+        log.info("[JOB] 龙虎数据缺口回补 - 数据任务已禁用, 跳过")
+        return
+    try:
+        from services.collection import dragon_snapshot
+        detail = dragon_snapshot.retry_gaps(20)
+        log.info("[JOB] 龙虎数据缺口回补 - 完成: %s", detail)
+    except Exception as e:
+        log.exception("[JOB] 龙虎数据缺口回补 - 失败: %s", e)
+
+
+def _run_chain():
+    """收盘主链: 修正指数 -> 轮动 -> 状态; 最近 5 个交易日, 带 60 日预热."""
+    from services.rotation.chain_rebuild import rebuild
+    from services.rotation.rotation_core import execute_query
+    rows = execute_query(
+        "SELECT DISTINCT trade_date FROM trade_stock_daily "
+        "ORDER BY trade_date DESC LIMIT 5")
+    dates = sorted(str(r["trade_date"])[:10] for r in rows)
+    if not dates:
+        return {"ok": False, "message": "原始日线为空, 无法重建"}
+    res = rebuild(start=dates[0], end=dates[-1], warmup=60)
+    return {"ok": res.get("ok", False), "start": dates[0], "end": dates[-1],
+            "steps": list((res.get("steps") or {}).keys())}
+
+
+def _run_micro_features():
+    """构建最新交易日微观结构特征; 依赖龙虎每日采集, 失败不阻塞主链."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_eval.micro_features import build_daily
+    rows = execute_query("SELECT MAX(trade_date) AS d FROM trade_stock_daily")
+    end = str(rows[0]["d"])[:10] if rows and rows[0].get("d") else None
+    if not end:
+        return {"ok": False, "message": "原始日线为空"}
+    return build_daily(end)
+
+
+def _run_burst_quality():
+    """Q5b 爆发质量; 必须在状态卡写入 Q5b 档位之后执行."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_hub.burst_quality import build_daily
+    rows = execute_query(
+        "SELECT MAX(trade_date) AS d FROM rotation_state_card_daily")
+    end = str(rows[0]["d"])[:10] if rows and rows[0].get("d") else None
+    if not end:
+        return {"ok": False, "message": "状态卡为空"}
+    return build_daily(end)
+
+
+def _run_q5c_shadow():
+    """P3 M3: Q5c 影子模型; 依赖状态卡写入 Q5b 档位与微观特征."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_ml.q5c_model import predict_day
+    rows = execute_query(
+        "SELECT MAX(trade_date) AS d FROM rotation_state_card_daily")
+    end = str(rows[0]["d"])[:10] if rows and rows[0].get("d") else None
+    if not end:
+        return {"ok": False, "message": "状态卡为空"}
+    return predict_day(end)
+
+
+def _run_q5c_primary():
+    """P3 M3 切换: 把当日 ML 影子预测提升为 Q5c 主口径."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_ml.q5c_model import sync_primary
+    rows = execute_query(
+        "SELECT MAX(trade_date) AS d FROM rotation_state_card_daily")
+    end = str(rows[0]["d"])[:10] if rows and rows[0].get("d") else None
+    if not end:
+        return {"ok": False, "message": "状态卡为空"}
+    return sync_primary(end)
+
+
+def _run_state_card():
+    """刷新最新交易日的状态卡与信号长表 (依赖前面的 ML/P5/三分/点火)."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_hub.state_card import (
+        build_prior_series, compute_day, save_day)
+    from services.rotation_ml.state_model import predict_range
+    rows = execute_query(
+        "SELECT DISTINCT trade_date FROM trade_stock_daily "
+        "ORDER BY trade_date DESC LIMIT 1")
+    if not rows:
+        return {"ok": False, "message": "原始日线为空"}
+    end = str(rows[0]["trade_date"])[:10]
+    # 逐日先验包含 Q4c/Q5c 校准; build_prior 会让这两行变成 unavailable
+    prior = build_prior_series("2026-01-26", end).get(end)
+    if not prior:
+        return {"ok": False, "message": "状态先验缺失"}
+    m1 = predict_range(end, end, 1)
+    m3 = predict_range(end, end, 3)
+    card_rows = compute_day(end, prior, m1, m3)
+    written = save_day(card_rows, end)
+    return {"ok": bool(card_rows), "rows": written, "date": end,
+            "model1": m1.get("gate"), "model3": m3.get("gate")}
+
+
+def _run_hmm_state():
+    """每日增量 HMM 11 档: 因果前向滤波, 写当日并 settle 昨日."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_state.hmm_state import predict_day
+    rows = execute_query("SELECT MAX(trade_date) AS d FROM trade_stock_daily")
+    end = str(rows[0]["d"])[:10] if rows and rows[0].get("d") else None
+    if not end:
+        return "skipped: 无行情数据"
+    res = predict_day(end)
+    if not res.get("ok"):
+        return f"skipped: {res.get('message')}"
+    return (f"rows={res.get('rows')} written={res.get('written')} "
+            f"dates={res.get('dates')}")
+
+
+def _run_hmm_stage():
+    """HMM 11 档投影进 stage_v2(hmm11) 并刷新转移/停留统计."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_state import hmm_state, stage_hmm, stage_stats
+    rows = execute_query("SELECT MAX(trade_date) AS d FROM trade_stock_daily")
+    end = str(rows[0]["d"])[:10] if rows and rows[0].get("d") else None
+    if not end:
+        return "skipped: 无行情数据"
+    prev = execute_query(
+        "SELECT MAX(trade_date)::text AS d FROM trade_stock_daily "
+        "WHERE trade_date < %s", (end,))[0]["d"][:10]
+    stg = stage_hmm.run(prev, end)
+    st = stage_stats.run(hmm_state.SAMPLE_START, end)
+    return f"stage={stg.get('rows')} trans={st.get('rows_transition')}"
+
+
+def _run_event_labels():
+    """每日全量重算 evt_v7; 事件 episode 与冷却需要长窗口."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_state.events_v2 import EVT_V7, persist_events
+    rows = execute_query("SELECT MAX(trade_date) AS d FROM trade_stock_daily")
+    end = str(rows[0]["d"])[:10] if rows and rows[0].get("d") else None
+    if not end:
+        return "skipped: 无行情数据"
+    res = persist_events("2025-01-13", end, version=EVT_V7)
+    return f"rows={res.get('rows')} end={res.get('end')}"
+
+
+def _run_ignition():
+    from services.rotation_hub.ignition import build_ignition_observation
+    res = build_ignition_observation()
+    return f"written={res.get('written')} date={res.get('date')}"
+
+
+def _run_event_bridge():
+    """把 evt_v6 事件与点火写成 Q7/Q8 的事件信号; 必须在点火之后."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_hub.event_bridge import build_day
+    rows = execute_query("SELECT MAX(trade_date) AS d FROM trade_stock_daily")
+    end = str(rows[0]["d"])[:10] if rows and rows[0].get("d") else None
+    if not end:
+        return {"ok": False, "message": "原始日线为空"}
+    return build_day(end)
+
+
+def _run_row_evidence():
+    """P1 事实层影子证据: Q1 结构冲突 / Q4a 微观脆弱 / Q6 事件质量."""
+    from services.rotation.rotation_core import execute_query
+    from services.rotation_hub.row_evidence import build_day
+    rows = execute_query("SELECT MAX(trade_date) AS d FROM trade_stock_daily")
+    end = str(rows[0]["d"])[:10] if rows and rows[0].get("d") else None
+    if not end:
+        return {"ok": False, "message": "原始日线为空"}
+    return build_day(end)
+
+
+def _run_three_axis():
+    from services.rotation_eval.three_axis import compute_day, save_rows
+    from services.rotation.rotation_core import execute_query
+    from services.rotation.table_router import state_table
+    rows = execute_query(f"SELECT MAX(trade_date) AS d FROM {state_table()}")
+    if not rows or not rows[0].get("d"):
+        return "skipped: no state date"
+    d = str(rows[0]["d"])[:10]
+    data = compute_day(d)
+    written = save_rows(data, d, d)
+    return f"written={written} date={d}"
+
+
 def job_start_engine():
     log.info("[JOB] 启动主循环 - 触发")
     if not is_job_enabled("live_engine"):
@@ -405,9 +724,9 @@ def main():
     )
     parser.add_argument(
         "--job",
-        choices=["data", "morning", "engine", "all"],
+        choices=["data", "morning", "engine", "pa-scan", "all"],
         default="all",
-        help="只注册某一组 job: data | morning | engine | all（默认）",
+        help="只注册某一组 job: data | morning | engine | pa-scan | all（默认）",
     )
     args = parser.parse_args()
 
@@ -422,11 +741,19 @@ def main():
         log.info("=" * 60)
         if args.job in ("data", "all"):
             job_data_refresh()
+        if args.job in ("data", "all"):
+            job_rotation_close()
         if args.job in ("morning", "all"):
             job_morning_brief()
         if args.job in ("engine", "all"):
             job_start_engine()
             job_stop_engine()
+        # PA 批量扫描会真实调用模型（一只票约 16 万输入 token），
+        # 所以只在显式 --job pa-scan 时才模拟执行，避免 --job all 误触发一整池分析。
+        if args.job == "pa-scan":
+            job_pa_scan()
+        else:
+            log.info("[SIMULATE] PA 批量扫描需显式 --job pa-scan 才执行，本次跳过")
         return
 
     sched = BlockingScheduler(timezone="Asia/Shanghai")
@@ -440,6 +767,22 @@ def main():
                                 timezone="Asia/Shanghai"),
         )
         log.info("[REG] 08:30 CASE_A_BOARD_DATA_PREP_DIR -> run_daily.py")
+        sched.add_job(
+            job_rotation_close,
+            id="rotation_close",
+            name="15:10 轮动收盘刷新",
+            trigger=CronTrigger(hour=15, minute=10, day_of_week="mon-fri",
+                                timezone="Asia/Shanghai"),
+        )
+        log.info("[REG] 15:10 v2 状态 / evt_v3 事件 / 启动确认观察 / ML 信号")
+        sched.add_job(
+            job_dragon_gap_fill,
+            id="dragon_gap_fill",
+            name="17:30 龙虎缺口回补",
+            trigger=CronTrigger(hour=17, minute=30, day_of_week="mon-fri",
+                                timezone="Asia/Shanghai"),
+        )
+        log.info("[REG] 17:30 龙虎数据缺口回补")
 
     if args.job in ("morning", "all"):
         sched.add_job(
@@ -467,6 +810,21 @@ def main():
                                 timezone="Asia/Shanghai"),
         )
         log.info("[REG] 09:30 / 14:55 引擎启停")
+
+    if args.job in ("pa-scan", "data", "all"):
+        schedule = _pa_scan_schedule()
+        if schedule:
+            hh, mm = schedule
+            sched.add_job(
+                job_pa_scan,
+                id="pa_scan",
+                name=f"{hh:02d}:{mm:02d} 价格行为批量扫描",
+                trigger=CronTrigger(hour=hh, minute=mm, day_of_week="mon-fri",
+                                    timezone="Asia/Shanghai"),
+            )
+            log.info("[REG] %02d:%02d 价格行为批量扫描（agent_config/pa_scan.json）", hh, mm)
+        else:
+            log.info("[REG] 价格行为批量扫描未启用（agent_config/pa_scan.json 的 enabled=false），跳过")
 
     # Stage 8.7 (Z11): 加载并注册 yaml cron spec — 对标 Cline file-based cron spec
     # agent_config/cron/ 目录不存在时返回空列表，不影响硬编码 job

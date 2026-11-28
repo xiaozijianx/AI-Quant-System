@@ -30,7 +30,7 @@ from lib.paths import ENV_FILE
 from services.rotation.rotation_core import execute_query
 from services.rotation.table_router import state_table
 from services.rotation.chain_rebuild import rebuild
-from services.rotation_state.versions import is_hmm
+from services.rotation_state.versions import STATE_MAIN
 
 load_dotenv(ENV_FILE)
 
@@ -161,8 +161,6 @@ def _catchup_derived(dates: list) -> dict:
     顺序与日更一致: 点火 -> ML -> 三分 -> P5 -> 阶段 -> 状态卡 -> 观察。
     成员快照不在这里构建: E(t) 取不晚于当日的最近周节点。
     """
-    from services.rotation_eval.ebb_p5 import (
-        HORIZONS, MODEL_PREFIX, predict_horizon)
     from services.rotation_eval.micro_features import build as build_micro_features
     from services.rotation_eval.micro_features import previous_trade_date
     from services.rotation_eval.observation import OBS_START, record_day
@@ -176,10 +174,7 @@ def _catchup_derived(dates: list) -> dict:
     from services.rotation_hub.state_card import compute_day as card_day
     from services.rotation_hub.state_card import save_day as card_save
     from services.rotation_hub.structure import build as build_structure
-    from services.rotation_ml.b1_shadow import predict_q2 as b1_predict_q2
-    from services.rotation_ml.b1_shadow import predict_q5c_day as b1_predict_q5c
-    from services.rotation_ml.predict import predict
-    from services.rotation_ml.stage_transition import predict_latest
+    from services.rotation_ml.q5c_model import predict_day as predict_q5c
     from services.rotation_ml.state_model import predict_range
 
     out = {"ok": True, "dates": dates, "failed": [], "rows": {}}
@@ -202,20 +197,13 @@ def _catchup_derived(dates: list) -> dict:
             build_event_bridge(d)
             # P1 事实证据: Q1 结构冲突 / Q4a 微观脆弱 / Q6 事件质量
             build_row_evidence(d)
-            res = predict(d)
-            if not res.get("ok"):
-                raise RuntimeError(f"ML 信号: {res.get('message')}")
+            # Q5c 爆发分先写入长表, 状态卡下方会读它做佐证/校准
+            q5c = predict_q5c(d)
+            if not q5c.get("ok"):
+                raise RuntimeError(f"Q5c: {q5c.get('message')}")
             axis_rows = axis_day(d)
             if axis_rows:
                 axis_save(axis_rows, d, d)
-            for h in HORIZONS:
-                version = f"{MODEL_PREFIX}_{h}"
-                res = predict_horizon(version, h, trade_date=d)
-                if not res.get("ok"):
-                    raise RuntimeError(f"P5 {h}日: {res.get('message')}")
-            res = predict_latest(d)
-            if not res.get("ok"):
-                raise RuntimeError(f"阶段转移: {res.get('message')}")
             prior = priors.get(d)
             if not prior:
                 raise RuntimeError("状态先验缺失")
@@ -224,9 +212,6 @@ def _catchup_derived(dates: list) -> dict:
             if not m1.get("ok") or not m3.get("ok"):
                 raise RuntimeError(
                     f"状态模型: {m1.get('message') or m3.get('message')}")
-            # B1 预测先于状态卡: 补齐漏跑日的 12 类/结构头与爆发分
-            b1_predict_q2(d, d)
-            b1_predict_q5c(d)
             card_rows = card_day(d, prior, m1, m3)
             if card_rows:
                 out["rows"][d] = card_save(card_rows, d)
@@ -250,21 +235,6 @@ def run_steps(start: str, end: str, event_start: str,
               steps: set, catchup_dates: list | None = None) -> dict:
     out: dict = {"start": start, "end": end, "event_start": event_start,
                  "steps": {}}
-
-    # 六档遗留链路: 11 档主口径下不再每日计算, 只保留"单独 --steps 重算"的回滚能力。
-    #   state_v2: 人工规则六档阶段(define_v2)      —— 只喂 B1 的结构轴
-    #   p5      : ebb 十日模型(ebb_p5)             —— 六档退潮概率
-    #   stage   : stage_ebb/ferment 转移模型       —— 六档阶段迁移先验
-    #   b1      : B1 复合状态 + q2/q5c 的 B1 模型  —— 2026-11-18 之前的线上主口径
-    LEGACY_STEPS = ("state_v2", "p5", "stage", "b1")
-    if is_hmm():
-        for _legacy in LEGACY_STEPS:
-            if _legacy in steps:
-                out["steps"][_legacy] = {
-                    "ok": True, "skipped": True,
-                    "reason": "11 档主口径不计算六档遗留链路; 回滚前用 --steps 单独补跑",
-                }
-        steps = {s for s in steps if s not in LEGACY_STEPS}
 
     def _do(name: str, fn):
         print(f"[START] {name}", flush=True)
@@ -297,19 +267,13 @@ def run_steps(start: str, end: str, event_start: str,
     if "chain" in steps:
         _do("chain", lambda: rebuild(start=start, end=end, warmup=60))
 
-    if "state_v2" in steps:
-        # 生产状态卡/事件/预测读 v4, 必须与 15:10 调度一致地重建
-        from services.rotation_state.define_v2 import persist_state
-        _do("state_v2", lambda: persist_state("2026-01-26", end))
-
     if "hmm" in steps:
         # HMM 11 档: 补缺口/日常因果推断 -> stage_v2 投影 -> 转移统计 -> 状态卡影子列
         # -> Q2 的 11 档 ML 预测(主口径列 p_next1_hmm/p_next3_hmm)
         from services.rotation_state import hmm_state, stage_hmm, stage_stats
         from services.rotation_hub.state_card import sync_hmm_card, sync_q2_hmm
         from services.rotation_ml.state_model import predict_range
-        # is_hmm 已在模块顶部导入; 这里再导入一次会让整个函数把它当局部变量,
-        # 导致前面 423 行的 is_hmm() 抛 UnboundLocalError。
+        # 单一口径: 每次推理都写 11 档主口径列, 不存在"影子模式"
 
         def _hmm():
             gap = hmm_state.catch_up(end)
@@ -332,18 +296,16 @@ def run_steps(start: str, end: str, event_start: str,
                 cr = sync_hmm_card(d)
                 card["updated"] += int(cr.get("updated") or 0)
             q2 = {"updated": 0}
-            if is_hmm():
-                # 模型推理要覆盖写到卡上的每日, 且窗口需向前多取几日供路径特征
-                m1 = predict_range(hmm_state.SAMPLE_START, end, 1)
-                m3 = predict_range(hmm_state.SAMPLE_START, end, 3)
-                if m1.get("ok") and m3.get("ok"):
-                    q2 = {"updated": 0}
-                    for d in dates:
-                        r = sync_q2_hmm(d, m1, m3)
-                        q2["updated"] += int(r.get("updated") or 0)
-                else:
-                    q2 = {"updated": 0,
-                          "message": m1.get("message") or m3.get("message")}
+            # 模型推理要覆盖写到卡上的每日, 且窗口需向前多取几日供路径特征
+            m1 = predict_range(hmm_state.SAMPLE_START, end, 1)
+            m3 = predict_range(hmm_state.SAMPLE_START, end, 3)
+            if m1.get("ok") and m3.get("ok"):
+                for d in dates:
+                    r = sync_q2_hmm(d, m1, m3)
+                    q2["updated"] += int(r.get("updated") or 0)
+            else:
+                q2 = {"updated": 0,
+                      "message": m1.get("message") or m3.get("message")}
             return {"dates": dates, "written": written,
                     "stage": stg.get("rows"),
                     "trans": st.get("rows_transition"),
@@ -354,21 +316,10 @@ def run_steps(start: str, end: str, event_start: str,
         _do("hmm", _hmm)
 
     if "events" in steps:
-        # 11 档主口径只写 evt_v7; evt_v6 是六档遗留版本, 只有在切回 state_b1 时才需要
-        # (回滚前可单独跑一次 events 步骤补历史), 每日双写会让这一步多花约 2 分钟。
-        from services.rotation_state.events_v2 import (
-            EVT_V6, EVT_V7, persist_events)
-
-        def _events():
-            if is_hmm():
-                out = {"v7": persist_events("2025-01-13", end, version=EVT_V7)}
-                return {"v6": None, "v7": out["v7"].get("rows"),
-                        "note": "11 档下只写 evt_v7; evt_v6 为六档遗留, 回滚时单独补跑"}
-            out = {"v6": persist_events("2026-01-26", end, version=EVT_V6)}
-            out["v7"] = persist_events("2025-01-13", end, version=EVT_V7)
-            return {"v6": out["v6"].get("rows"), "v7": out["v7"].get("rows")}
-
-        _do("events", _events)
+        # 事件口径唯一: evt_v7（evt_v6 为六档时代的靶子定义，已随旧口径删除）
+        from services.rotation_state.events_v2 import EVT_V7, persist_events
+        _do("events", lambda: {"v7": persist_events(
+            "2025-01-13", end, version=EVT_V7)["v7"].get("rows")})
 
     if "ignition" in steps:
         from services.rotation_hub.ignition import build_ignition_observation
@@ -388,28 +339,6 @@ def run_steps(start: str, end: str, event_start: str,
         from services.rotation_hub.market_xsec import persist as persist_xsec
         _do("market_xsec", lambda: persist_xsec(end, end))
 
-    if "ml" in steps:
-        if is_hmm():
-            # 11 档下没有独立的"启动模型": Q3b 由 Q2 的次日/3日状态分布投影而来
-            # (q3b_n3_start), 老的 start 模型是用六档标签训练的, 选中它只会往库里写
-            # 六档语义的分数。这里显式跳过并说明, 而不是让 predict() 报"无可用启动模型"
-            # 把整条采集链判失败。
-            out.setdefault("steps", {})["ml"] = {
-                "ok": True, "skipped": True,
-                "reason": "11 档口径无独立启动模型(启动概率由 Q3b=Q2 分布投影), 六档 start 模型已停用",
-            }
-        else:
-            from services.rotation_ml.predict import predict
-            from services.rotation_ml.evaluate import evaluate
-            def _ml():
-                res = predict()
-                if not res.get("ok"):
-                    return {"ok": False, "message": res.get("message")}
-                ev = evaluate(res["model_version"])
-                return {"rows": res.get("rows"), "model": res.get("model_version"),
-                        "eval": ev.get("ok")}
-            _do("ml", _ml)
-
     if "three_axis" in steps:
         from services.rotation_eval.three_axis import compute_day, save_rows
         def _axis():
@@ -418,25 +347,6 @@ def run_steps(start: str, end: str, event_start: str,
             return {"ok": bool(rows), "rows": written, "date": end,
                     "message": None if rows else "当日无轮动数据"}
         _do("three_axis", _axis)
-
-    if "p5" in steps:
-        from services.rotation_eval.ebb_p5 import (
-            HORIZONS, MODEL_PREFIX, evaluate_horizon, predict_horizon)
-        def _p5():
-            parts = {}
-            for h in HORIZONS:
-                version = f"{MODEL_PREFIX}_{h}"
-                parts[str(h)] = {
-                    "predict": predict_horizon(version, h, trade_date=end),
-                    "eval": evaluate_horizon(version, h),
-                }
-            ok = all(v["predict"].get("ok") for v in parts.values())
-            return {"ok": ok, "horizons": parts}
-        _do("p5", _p5)
-
-    if "stage" in steps:
-        from services.rotation_ml.stage_transition import predict_latest
-        _do("stage", lambda: predict_latest(end))
 
     if "state_card" in steps:
         from services.rotation_hub.state_card import (
@@ -460,45 +370,6 @@ def run_steps(start: str, end: str, event_start: str,
         from services.rotation_hub.burst_quality import build_daily as build_burst_quality
         _do("burst_quality", lambda: build_burst_quality(end))
 
-    if "hmm_shadow" in steps and is_hmm():
-        # P5 影子并行: 主口径是 B1/六档时, 用子进程按 hmm11 再算一遍,
-        # 只写 *_hmm 列与 rotation_signal_daily_hmm11, 不动主口径任何值。
-        # 2026-11-26 P6 切到 hmm11 之后这一段就是重复劳动, 直接跳过。
-        out["steps"]["hmm_shadow"] = {
-            "ok": True, "skipped": True,
-            "reason": "主口径已是 hmm11, 状态卡与长表直接产出 11 档数值, 无需影子重算",
-        }
-    elif "hmm_shadow" in steps:
-        def _hmm_shadow():
-            import json
-            import subprocess
-            env = dict(os.environ, ROTATION_STATE="hmm11", ROTATION_SHADOW="1")
-            tmp_dir = os.path.join(str(ROOT), "data", "tmp")
-            os.makedirs(tmp_dir, exist_ok=True)
-            out_path = os.path.join(tmp_dir, "hmm_shadow_result.json")
-            if os.path.exists(out_path):
-                os.remove(out_path)
-            proc = subprocess.run(
-                [sys.executable,
-                 os.path.join(str(ROOT), "scripts", "backfill_hmm_shadow.py"),
-                 "--start", end, "--end", end, "--out", out_path],
-                cwd=str(ROOT), env=env, capture_output=True, text=True)
-            ok = proc.returncode == 0
-            detail = {}
-            if os.path.exists(out_path):
-                try:
-                    with open(out_path, encoding="utf-8") as fh:
-                        detail = json.load(fh)
-                except Exception:  # noqa: BLE001
-                    detail = {}
-            err = (proc.stderr or "").strip().splitlines()
-            return {"ok": ok and bool(detail.get("ok")),
-                    "returncode": proc.returncode,
-                    "rows": detail.get("signals"), "card": detail.get("card"),
-                    "q2": detail.get("q2"),
-                    "tail": err[-1] if err and not ok else ""}
-        _do("hmm_shadow", _hmm_shadow)
-
     if "q5c_shadow" in steps:
         # P3 M3: Q5c 影子模型, 只写 shadow 信号, 不进主口径
         from services.rotation_ml.q5c_model import predict_day as predict_q5c
@@ -508,28 +379,6 @@ def run_steps(start: str, end: str, event_start: str,
         # P3 M3 切换: 把当日 ML 影子预测提升为 Q5c 主口径并同步状态卡
         from services.rotation_ml.q5c_model import sync_primary
         _do("q5c_primary", lambda: sync_primary(end))
-
-    if "b1" in steps:
-        # B1 复合状态(2026-11-18 主口径): 必须排在状态卡之后,
-        # 因为 Q5c B1 模型依赖状态卡写入的 Q5b 档位。
-        # 全区间重建保证 3 日平滑与天数正确, 最后把 B1 字段同步回当日状态卡。
-        from services.rotation_hub.state_card import sync_b1_card
-        from services.rotation_ml.b1_shadow import predict_q2, predict_q5c_day
-        from services.rotation_state.define_b1 import persist_b1
-
-        def _b1():
-            st = persist_b1("2026-01-26", end)
-            q2 = predict_q2(end, end)
-            q5 = predict_q5c_day(end)
-            sync = sync_b1_card(end)
-            return {
-                "ok": bool(st.get("ok")) and bool(q2.get("ok"))
-                      and bool(q5.get("ok")),
-                "state": {k: st.get(k) for k in
-                          ("ok", "rows", "dates", "pending_rows")},
-                "q2": q2, "q5c": q5, "sync": sync,
-            }
-        _do("b1", _b1)
 
     if "catchup" in steps:
         pending = [d for d in (catchup_dates or []) if d != end]
@@ -580,7 +429,7 @@ def main():
     parser.add_argument("--catchup-days", type=int, default=30,
                         help="漏跑后自动补齐的最大交易日数")
     parser.add_argument("--event-days", type=int, default=30, help="事件重算交易日数")
-    parser.add_argument("--steps", default="members,micro_features,chain,state_v2,hmm,events,ignition,event_bridge,row_evidence,market_xsec,ml,three_axis,p5,stage,state_card,hmm_shadow,q5c_shadow,q5c_primary,b1,catchup,observation,acceptance",
+    parser.add_argument("--steps", default="members,micro_features,chain,hmm,events,ignition,event_bridge,row_evidence,market_xsec,three_axis,state_card,q5c_shadow,q5c_primary,catchup,observation,acceptance",
                         help="逗号分隔, 可选 members/micro_features/chain/state_v2/hmm/events/ignition/event_bridge/row_evidence/market_xsec/ml/three_axis/p5/stage/state_card/q5c_shadow/q5c_primary/b1/catchup/observation")
     args = parser.parse_args()
 

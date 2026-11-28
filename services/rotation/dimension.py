@@ -34,6 +34,7 @@ class RotationDimension:
     min_strength_len: int         # 强度计算最小长度: 65 / 22
     min_deriv_len: int            # 导数计算最小长度: 60 / 35
     min_days: int                 # 批量加载最小天数: 70 / 22
+    min_member_count: int         # 成分股数量下限: 少于该值不参与排名 (板块 5 / 概念 10)
 
     # ---- phase 判定 ----
     # 注意: sector=0.005 与 concept=0.5 量纲不同(历史口径差异, 原样保留, 禁止统一)。
@@ -74,6 +75,7 @@ SECTOR = RotationDimension(
     rs_window=60, rs_z_col="rs60_z",
     vol_short=5, vol_long=60,
     min_strength_len=65, min_deriv_len=60, min_days=70,
+    min_member_count=5,
     roc_threshold=0.005,   # 历史口径原样保留(实际 0.005%, 注释曾写 0.5%, 疑似笔误待用户决策)
     score_equal_weight=True,
     align_index=False,
@@ -98,6 +100,8 @@ CONCEPT = RotationDimension(
     rs_window=20, rs_z_col="rs20_z",
     vol_short=5, vol_long=20,
     min_strength_len=22, min_deriv_len=35, min_days=22,
+    # 与 M3 有效成员下限对齐: 指数已按 E(t)>=10 构建, 排名不再放行 5-9 成员概念
+    min_member_count=10,
     roc_threshold=0.5,     # 真实 0.5%
     score_equal_weight=False,
     vol_weight=0.5,

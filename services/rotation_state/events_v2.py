@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
-from .define_v2 import _features, _load, _stage_series
+from .event_features import _features, _load, _stage_series
 
 COOLDOWN = 5
 EVT_V6 = "evt_v6"
