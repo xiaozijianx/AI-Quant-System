@@ -39,7 +39,7 @@ import pandas as pd
 from services.rotation.rotation_core import execute_query, get_connection
 from services.rotation_state.versions import STATE_VERSION
 
-VALIDATION_VERSION = 4
+VALIDATION_VERSION = 5
 WINDOW_DAYS = 120         # 复算窗口: 最近 N 个交易日
 WINDOWS = (60, 120, 160)  # 稳健性: 同一套判据在三个窗口各算一次, 至少 2 个同号才算稳
 STAGE_HORIZON = 10        # 结构机会的标签: 未来 N 日内是否上行迁移(档位 rank 变大)
@@ -47,7 +47,14 @@ MAX_WINDOW = max(WINDOWS)
 FORMAL_DAYS = 20          # “正式段”: 最近 N 个交易日（仅作展示, 不进 gate）
 DD_THRESHOLD = -0.08      # 风险锚点: 未来 5 日路径最大回撤 ≤ -8%
 AUC_MIN = 0.55            # 风险轴门槛（同时要求区间下界 ≥ 0.5）
-CORR_MAX = 0.6            # 共动门槛
+CORR_MAX = 0.6            # 共动门槛(全样本池化)
+# 池化相关只反映"整段样本上的冗余"; 三轴在同一天一起涨一起跌是正常现象
+# (强档既强也有回撤风险), 因此只看池化值会漏掉同涨同跌。补充两条日内口径:
+# - 每日截面 |rho| 的中位数不得超过 CORR_MAX
+# - |rho| >= CORR_MAX 的交易日占比不得超过 DAILY_CORR_SHARE_MAX
+# 依据: 2026-01~11 全历史 S×R 每日 |rho| p50 0.285 / p90 0.732 / 24.6% 日 >=0.6,
+# S×O p90 0.437, O×R p90 0.410; 池化 0.179/0.090/0.171。阈值取"中位数不破线 + 三成日内警戒"。
+DAILY_CORR_SHARE_MAX = 0.30
 BOOT_REPS = 1000          # 日簇 bootstrap 次数
 BOOT_SEED = 20261128
 MIN_DECILE_N = 100        # 机会轴顶/底十分位的最小样本
@@ -62,7 +69,7 @@ PARAMS = {
     "formal_days": FORMAL_DAYS,
     "dd_threshold": DD_THRESHOLD,
     "auc_min": AUC_MIN,
-    "corr_max": CORR_MAX,
+    "corr_max": CORR_MAX, "daily_corr_share_max": DAILY_CORR_SHARE_MAX,
     "boot_reps": BOOT_REPS,
     "windows": list(WINDOWS),
     "stage_horizon": STAGE_HORIZON,
@@ -511,9 +518,48 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
         "opportunity_pct_vs_risk_pct": {
             "corr": _spearman(df["opportunity_pct"], df["risk_pct"]), "n": n},
     }
+    # 每日截面相关: 用同一批行按交易日分组, 避免"池化把日内同涨同跌平均掉"
+    daily = {}
+    for key, a, b in (("strength_pct_vs_risk_pct", "strength_pct", "risk_pct"),
+                      ("strength_pct_vs_opportunity_pct", "strength_pct", "opportunity_pct"),
+                      ("opportunity_pct_vs_risk_pct", "opportunity_pct", "risk_pct")):
+        vals = []
+        for _, g in df.groupby("d"):
+            rho = _spearman(g[a], g[b])
+            if rho is not None:
+                vals.append(abs(float(rho)))
+        if not vals:
+            daily[key] = {"days": 0}
+            continue
+        arr = np.asarray(vals, dtype=float)
+        days_ge = int((arr >= CORR_MAX).sum())
+        daily[key] = {
+            "days": int(len(arr)),
+            "median": round(float(np.median(arr)), 4),
+            "p90": round(float(np.percentile(arr, 90)), 4),
+            "max": round(float(arr.max()), 4),
+            "days_ge_corr_max": days_ge,
+            "share_ge_corr_max": round(days_ge / len(arr), 4),
+        }
+        corr[key]["daily"] = daily[key]
+
     corrs = [abs(v["corr"]) for v in corr.values() if v["corr"] is not None]
     corr_max = max(corrs) if corrs else None
-    correlation_pass = bool(corrs) and bool(corr_max is not None and corr_max < CORR_MAX)
+    dailies = [v for v in daily.values() if v.get("days")]
+    daily_ok = all(v["median"] < CORR_MAX and v["share_ge_corr_max"] <= DAILY_CORR_SHARE_MAX
+                   for v in dailies) if dailies else False
+    correlation_pass = (bool(corrs) and bool(corr_max is not None and corr_max < CORR_MAX)
+                        and daily_ok)
+    corr_basis = {
+        "rule": ("池化 |rho| < %.2f, 且每对每日 |rho| 中位数 < %.2f, 且 |rho|>=%.2f 的交易日"
+                 "占比 <= %.0f%%" % (CORR_MAX, CORR_MAX, CORR_MAX, DAILY_CORR_SHARE_MAX * 100)),
+        "history": {"window": "2026-01-26~2026-11-27", "pairs": {
+            "strength_vs_risk": {"p50": 0.285, "p90": 0.732, "share_ge_0_6": 0.246},
+            "strength_vs_opportunity": {"p90": 0.437},
+            "opportunity_vs_risk": {"p90": 0.410}}},
+        "note": ("强档同时带有强度与回撤风险, 日内同涨同跌属正常; 池化值低于日内值说明"
+                 "这种共动在整段样本里被时间维度平均掉了, 不能只看池化。"),
+    }
 
     # ---- 入口统计（全样本）----
     up_abs = (df["ret5"] > 0).astype(int).to_numpy()
@@ -792,6 +838,8 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
         "rows": n, "days": len(dates),
         "tagged_rows": tagged, "tag_coverage": tag_coverage,
         "correlation": corr, "corr_max": None if corr_max is None else round(corr_max, 4),
+        "correlation_daily": daily, "correlation_basis": corr_basis,
+        "corr_daily_share_max": max([v.get("share_ge_corr_max", 0.0) for v in dailies], default=None),
         "correlation_pass": correlation_pass,
         "opportunity": opportunity, "risk": risk, "matrix": matrix,
         "windows": windows,

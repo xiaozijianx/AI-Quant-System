@@ -1940,7 +1940,15 @@
                                 <div class="text-[10px]"
                                      :class="threeAxisData.validation.correlation_pass ? 'text-green-700' : 'text-amber-700'"
                                      x-text="(threeAxisData.validation.correlation_pass ? '通过' : '未通过')
-                                            + '：最大 |corr| ' + fmtNum(threeAxisData.validation.corr_max, 3) + '（阈值 < 0.6）'"></div>
+                                            + '：池化最大 |corr| ' + fmtNum(threeAxisData.validation.corr_max, 3) + '（阈值 < 0.6）'"></div>
+                                <div class="text-[10px] text-gray-500"
+                                     x-text="'日内 |corr| 中位：' + fmtNum(threeAxisData.validation.correlation_daily?.strength_pct_vs_risk_pct?.median, 2)
+                                            + ' / ' + fmtNum(threeAxisData.validation.correlation_daily?.strength_pct_vs_opportunity_pct?.median, 2)
+                                            + ' / ' + fmtNum(threeAxisData.validation.correlation_daily?.opportunity_pct_vs_risk_pct?.median, 2)
+                                            + '；|corr|≥0.6 的交易日占比最高 ' + fmtNum(threeAxisData.validation.corr_daily_share_max, 1) "></div>
+                                <div class="text-[9px] text-gray-400 cursor-help"
+                                     :title="threeAxisData.validation.correlation_basis?.note || ''"
+                                     x-text="'规则：' + (threeAxisData.validation.correlation_basis?.rule || '-')"></div>
                             </div>
                             <div class="rounded border px-2 py-1">
                                 <div class="text-[10px] text-gray-500">机会轴 · 结构口径（能预测上行迁移）</div>
