@@ -224,11 +224,15 @@ def job_rotation_close():
         ("ignition", lambda: _run_ignition()),
         ("event_bridge", lambda: _run_event_bridge()),
         ("row_evidence", lambda: _run_row_evidence()),
+        ("market_xsec", lambda: _run_market_xsec()),
         ("three_axis", lambda: _run_three_axis()),
         ("state_card", lambda: _run_state_card()),
+        ("q7x", lambda: _run_q7x()),
         ("burst_quality", lambda: _run_burst_quality()),
         ("q5c_shadow", lambda: _run_q5c_shadow()),
         ("q5c_primary", lambda: _run_q5c_primary()),
+        ("observation", lambda: _run_observation()),
+        ("acceptance", lambda: _run_acceptance()),
     ]
     for name, fn in steps:
         try:
@@ -276,6 +280,52 @@ def _run_micro_features():
     if not end:
         return {"ok": False, "message": "原始日线为空"}
     return build_daily(end)
+
+
+def _latest_card_end() -> str | None:
+    from services.rotation.rotation_core import execute_query
+    rows = execute_query("SELECT MAX(trade_date) AS d FROM rotation_state_card_daily")
+    return str(rows[0]["d"])[:10] if rows and rows[0].get("d") else None
+
+
+def _run_market_xsec():
+    """Q0 市场环境(截面); 幂等, 按当日快照重算."""
+    end = _latest_card_end()
+    if not end:
+        return {"ok": False, "message": "状态卡为空"}
+    from services.rotation_hub.market_xsec import persist
+    return persist(end, end)
+
+
+def _run_q7x():
+    """Q7 截面增量影子分; 必须在状态卡写入之后跑(依赖卡片概率列)."""
+    end = _latest_card_end()
+    if not end:
+        return {"ok": False, "message": "状态卡为空"}
+    from services.rotation_state.q7x import score_day
+    return score_day(end)
+
+
+def _run_observation():
+    """预测观察期记录(逐日滚动 log-loss / top1)."""
+    end = _latest_card_end()
+    if not end:
+        return {"ok": False, "message": "状态卡为空"}
+    from services.rotation_eval.observation import record_day
+    return record_day(end)
+
+
+def _run_acceptance():
+    """P5 验收快照 + 三轴验收 history; 两者都是"每个交易日一个结论"."""
+    end = _latest_card_end()
+    if not end:
+        return {"ok": False, "message": "状态卡为空"}
+    from services.rotation_eval import acceptance, axis_validation
+    acc = acceptance.build_and_save(end)
+    val = axis_validation.load(end, refresh=True)
+    return {"ok": bool(acc.get("ok")) and bool(val.get("ok")),
+            "acceptance": acc.get("ok"), "axis_gate": val.get("gate"),
+            "version": val.get("version")}
 
 
 def _run_burst_quality():

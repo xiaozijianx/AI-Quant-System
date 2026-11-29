@@ -2729,5 +2729,33 @@ def load_state_card(date: str, top_n: int = 20) -> Dict[str, Any]:
         })
     note = ("11 档状态(HMM)是唯一口径: 状态/天数取 stage_v2, 概率取状态卡 jsonb; "
             "模型列为 n1/n3 状态预测")
+    # Q7 截面分 vs 档位结构分: 同档位的"档位迁移概率"是常数, 截面模型在档位内还能排序。
+    # 差值 >= +0.15 记"截面强于档位", <= -0.15 记"截面弱于档位", 让分歧一眼可见。
+    try:
+        from services.rotation_eval.three_axis import _hmm_up10 as _up10_src
+        _up10_map = {str(k): round(float(v), 4) for k, v in _up10_src().items()}
+    except Exception:
+        _up10_map = {}
+    for it in items:
+        base = _up10_map.get(str(it.get("current_stage") or ""))
+        it["up10_stage"] = base
+        x = it.get("up10_xsec")
+        it["up10_gap"] = (round(float(x) - base, 4)
+                          if (base is not None and x is not None) else None)
+    # 档内分位按"当日全部概念"算, 不能只在这 20 行里比(接口默认只回前 20 条)
+    try:
+        from services.rotation_hub.gap import rank_within_stage
+        day_rows = execute_query(
+            "SELECT concept_code, current_state_hmm AS current_stage, p_up10_xsec AS up10_xsec "
+            "FROM rotation_state_card_daily WHERE trade_date = %s "
+            "AND p_up10_xsec IS NOT NULL", (date,))
+        rank_within_stage(day_rows)
+        _peer = {r["concept_code"]: r for r in day_rows}
+        for it in items:
+            peer = _peer.get(it.get("concept_code"))
+            it["up10_rank_in_stage"] = peer.get("up10_rank_in_stage") if peer else None
+            it["up10_flag"] = peer.get("up10_flag") if peer else None
+    except Exception:
+        pass
     return {"ok": True, "date": date, "rows": len(items), "items": items,
             "note": note}

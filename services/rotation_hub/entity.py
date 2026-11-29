@@ -416,6 +416,40 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                     detail["up10_xsec_in_sample"] = (
                         _q7x_in_sample(actual_date)
                         if c.get("p_up10_xsec") is not None else None)
+                    try:
+                        from services.rotation_eval.three_axis import _hmm_up10 as _up10_src
+                        _base = {str(k): round(float(v), 4)
+                                 for k, v in _up10_src().items()}.get(str(stage_now or ""))
+                    except Exception:
+                        _base = None
+                    detail["up10_stage"] = _base
+                    detail["up10_gap"] = (
+                        round(float(c.get("p_up10_xsec")) - _base, 4)
+                        if (_base is not None and c.get("p_up10_xsec") is not None)
+                        else None)
+                    # 档内分位: 档位结构分是常数, 截面分的唯一增量就是"档内排序"
+                    detail["up10_rank_in_stage"] = None
+                    detail["up10_flag"] = None
+                    if c.get("p_up10_xsec") is not None and stage_now:
+                        try:
+                            # 注意: 不能用 execute_query 的本地名, 否则整个函数都会把它当局部变量
+                            from services.rotation.rotation_core import execute_query as _peer_query
+                            peers = _peer_query(
+                                "SELECT p_up10_xsec FROM rotation_state_card_daily "
+                                "WHERE trade_date = %s AND current_state_hmm = %s "
+                                "AND p_up10_xsec IS NOT NULL ORDER BY p_up10_xsec",
+                                (actual_date, str(stage_now)))
+                            vals = [float(r["p_up10_xsec"]) for r in peers]
+                            if len(vals) > 1:
+                                import bisect
+                                mine = float(c.get("p_up10_xsec"))
+                                idx = bisect.bisect_right(vals, mine) - 1
+                                rank = max(0.0, min(1.0, idx / (len(vals) - 1)))
+                                detail["up10_rank_in_stage"] = round(rank, 4)
+                                detail["up10_flag"] = ("stronger" if rank >= 0.8 else
+                                                       "weaker" if rank <= 0.2 else None)
+                        except Exception:
+                            pass
                     detail["flip_risk"] = (round(1 - float(stay), 4)
                                            if stay is not None else None)
                     detail["next1_switch"] = _switch_target(d1, hmm_state)

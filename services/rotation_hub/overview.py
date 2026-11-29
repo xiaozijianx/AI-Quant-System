@@ -96,7 +96,8 @@ _TABLE_FIELDS = (
     "next3_top_v2_label", "next3_top_v2_prob", "next3_dist",
     "climax_next3", "watch_pct", "events", "events_n", "events_text",
     # 2026-11-29 Q7 截面影子: 同档位内未来 10 日上行迁移概率(描述层)
-    "up10_xsec", "up10_xsec_in_sample",
+    "up10_xsec", "up10_xsec_in_sample", "up10_stage", "up10_gap",
+    "up10_rank_in_stage", "up10_flag",
 )
 _SECTION3_FIELDS = (
     # 实体变化/预测已并入主表, 第三段只保留当日启动计数、近 5 日事件流与版本对照
@@ -397,6 +398,9 @@ def _market_table(rotation: List[Dict[str, Any]],
     ds_by_code = {row["concept_code"]: d for row, d in zip(ds_input, ds_panel)}
     # 样本内标记(2026-11-29): 训练区间内的 q7x 值是"知道这段历史"回算的
     from services.rotation_state.q7x import in_sample as _q7x_in_sample
+    # 档位结构里"未来 10 日上行迁移"的转移概率(同一档位是常数), 与截面分对照
+    from services.rotation_eval.three_axis import _hmm_up10 as _up10_src
+    _up10_map = {str(k): round(float(v), 4) for k, v in _up10_src().items()}
     out: List[Dict[str, Any]] = []
     for s in state_rows:
         code = str(s["entity_key"])
@@ -555,6 +559,11 @@ def _market_table(rotation: List[Dict[str, Any]],
             "up10_xsec_in_sample": (_q7x_in_sample(str(s.get("trade_date"))[:10])
                                     if (HMM_MAIN and c.get("p_up10_xsec") is not None)
                                     else None),
+            "up10_stage": (_up10_map.get(str(s.get("stage") or ""))
+                           if HMM_MAIN else None),
+            "up10_gap": ((round(float(c.get("p_up10_xsec")) - _up10_map[str(s.get("stage"))], 4))
+                         if (HMM_MAIN and c.get("p_up10_xsec") is not None
+                             and str(s.get("stage") or "") in _up10_map) else None),
             "risk_flags": s.get("risk_flags") or [],
             "risk_labels": item.get("risk_labels") or [],
             # 三分: S 即统一分分位, O 为机会分位, R 为规则风险分位;
@@ -590,6 +599,12 @@ def _market_table(rotation: List[Dict[str, Any]],
                 idx = bisect.bisect_right(vals, float(score))
                 r["stage_score_pct"] = round(idx / n * 100, 1)
             r["stage_score_n"] = n
+    # 结构分(档位常数) vs 截面分: 只用同档位内的截面排序标分歧, 见 gap.py 的理由
+    try:
+        from services.rotation_hub.gap import rank_within_stage
+        rank_within_stage(out, stage_key="stage")
+    except Exception:
+        pass
     return out
 
 def _market_state(market: Dict[str, Any]) -> Dict[str, Any]:

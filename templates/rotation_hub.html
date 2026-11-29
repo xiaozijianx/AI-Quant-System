@@ -2138,9 +2138,15 @@
                                     <td class="hub-num" x-text="fmtPct(r.strength_pct, 0)"></td>
                 <td class="hub-num text-gray-600 whitespace-nowrap">
                     <span x-text="r.up10_xsec == null ? '-' : fmtPct(r.up10_xsec, 0)"></span>
-                    <span class="text-[9px] text-amber-600 ml-0.5"
-                          x-show="r.up10_xsec_in_sample"
+                    <span x-show="r.up10_xsec_in_sample"
+                          class="text-[9px] text-amber-600 ml-0.5"
                           title="样本内: 该日落在模型训练区间(<=2026-05-31), 值是回算值, 复盘不可当真实信号">样内</span>
+                    <span x-show="r.up10_flag === 'stronger'"
+                          class="text-[10px] text-amber-600 ml-0.5 cursor-help"
+                          :title="'同档位(' + stageName(r.current_stage) + ')内截面分前 20%: 档位迁移 ' + fmtPct(r.up10_stage, 0) + ' / 截面 ' + fmtPct(r.up10_xsec, 0) + ': 档位一样, 这只更可能往上走'">↑</span>
+                    <span x-show="r.up10_flag === 'weaker'"
+                          class="text-[10px] text-gray-400 ml-0.5 cursor-help"
+                          :title="'同档位(' + stageName(r.current_stage) + ')内截面分后 20%: 档位迁移 ' + fmtPct(r.up10_stage, 0) + ' / 截面 ' + fmtPct(r.up10_xsec, 0) + ': 档位一样, 这只在档内偏弱'">↓</span>
                 </td>
                                     <td class="text-[10px] text-gray-500"
                                         x-text="'状态 ' + (r.state_status || '-') + ' / 明日 ' + (r.next1_status || '-') + ' / 3日 ' + (r.next3_status || '-')"></td>
@@ -3138,6 +3144,9 @@
                     <div class="hub-kv"><span class="k">3 日爆发</span><span class="v" x-text="fmtPct(detail?.detail?.p_burst_3d, 0) + '（Q5c 11 档模型，AUC 0.885 / 顶 10% 命中 51%）'"></span></div>
                     <div class="hub-kv"><span class="k">迁移(截面, 影子)</span><span class="v" x-text="(detail?.detail?.up10_xsec == null ? '-' : fmtPct(detail.detail.up10_xsec, 0))
                         + (detail?.detail?.up10_xsec_in_sample ? ' · 样本内(回算值, 仅参考)' : ' · 样本外')"></span></div>
+                    <div class="hub-kv"><span class="k">迁移(档位结构)</span><span class="v"
+                         x-text="(detail?.detail?.up10_stage == null ? '-' : fmtPct(detail.detail.up10_stage, 0))
+                                 + (detail?.detail?.up10_rank_in_stage == null ? '' : ' · 档内分位 ' + (detail.detail.up10_rank_in_stage * 100).toFixed(0) + '%' + (detail.detail.up10_flag === 'stronger' ? '（档内偏强）' : detail.detail.up10_flag === 'weaker' ? '（档内偏弱）' : ''))"></span></div>
                     <div class="hub-kv"><span class="k">状态迁移</span><span class="v" x-text="detail?.detail?.prev_stage_label ? (detail.detail.prev_stage_label + ' → ' + (detail.detail.stage_label || '-')) : '-'"></span></div>
                 </div>
                 <div class="text-[10px] text-gray-500 mt-1"
