@@ -81,10 +81,10 @@ def _gaps(days: List[str], end: str) -> Dict[str, Any]:
         "hmm状态": ("SELECT DISTINCT trade_date::text AS d "
                  "FROM trade_rotation_state_hmm WHERE entity_type='concept' "
                  "AND trade_date BETWEEN %s AND %s", span),
-        "v2阶段": ("SELECT DISTINCT trade_date::text AS d "
-                 "FROM trade_rotation_state_stage_v2 WHERE entity_type='concept' "
-                 "AND state_version='state_v2' AND trade_date BETWEEN %s AND %s",
-                 span),
+        "11档状态": ("SELECT DISTINCT trade_date::text AS d "
+                  "FROM trade_rotation_state_stage_v2 WHERE entity_type='concept' "
+                  "AND state_version=%s AND trade_date BETWEEN %s AND %s",
+                  (STATE_VERSION, start, end)),
         "卡片Q1Q2": ("SELECT DISTINCT trade_date::text AS d FROM "
                    "rotation_state_card_daily WHERE p_next1_hmm IS NOT NULL "
                    "AND trade_date BETWEEN %s AND %s", span),
@@ -115,6 +115,11 @@ def _gaps(days: List[str], end: str) -> Dict[str, Any]:
                 "('mid_limit','advance','climax','high_stall','high_flat','high_spike')",
                 (STATE_VERSION, start, end))
             miss = [d for d in miss if d in elig]
+        if name == "evt_v7" and miss:
+            # 事件表只在"当日真的触发了事件"时写行, 零事件日就是没有行, 不能算缺口。
+            # 改成看"标签最长跑到哪一天": 只要跑到窗口末尾之前的某一天, 中间的空日都属正常。
+            last = max(have) if have else ""
+            miss = [d for d in miss if d > last]
         out[name] = {"有": len(days) - len(miss), "共": len(days),
                      "缺": miss}
     return out
