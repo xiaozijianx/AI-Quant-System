@@ -128,10 +128,15 @@ class TestLegacyIdentifiersGone(unittest.TestCase):
 class TestAxisValidationMath(unittest.TestCase):
     def test_params(self):
         from services.rotation_eval import axis_validation as av
-        self.assertEqual(av.VALIDATION_VERSION, 5)
+        self.assertEqual(av.VALIDATION_VERSION, 6)
         self.assertEqual(tuple(av.WINDOWS), (60, 120, 160))
         self.assertAlmostEqual(av.DAILY_CORR_SHARE_MAX, 0.30)
         self.assertAlmostEqual(av.DD_THRESHOLD, -0.08)
+        # 机会轴是档位函数, 与强度轴的共动是设计使然 -> 该对不进共动判据
+        self.assertIn("strength_pct_vs_opportunity_pct", av.CORR_EXEMPT_PAIRS)
+        # gate 三项: 共动 / 机会·结构 / 风险; 矩阵与收益口径只展示
+        self.assertEqual(tuple(av.GATE_ITEMS), ("correlation", "opportunity_structure", "risk"))
+        self.assertAlmostEqual(av.STRUCT_AUC_MIN, 0.60)
 
     def test_auc_perfect_separation(self):
         import numpy as np

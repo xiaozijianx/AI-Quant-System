@@ -39,7 +39,7 @@ import pandas as pd
 from services.rotation.rotation_core import execute_query, get_connection
 from services.rotation_state.versions import STATE_VERSION
 
-VALIDATION_VERSION = 5
+VALIDATION_VERSION = 6
 WINDOW_DAYS = 120         # 复算窗口: 最近 N 个交易日
 WINDOWS = (60, 120, 160)  # 稳健性: 同一套判据在三个窗口各算一次, 至少 2 个同号才算稳
 STAGE_HORIZON = 10        # 结构机会的标签: 未来 N 日内是否上行迁移(档位 rank 变大)
@@ -55,6 +55,15 @@ CORR_MAX = 0.6            # 共动门槛(全样本池化)
 # 依据: 2026-01~11 全历史 S×R 每日 |rho| p50 0.285 / p90 0.732 / 24.6% 日 >=0.6,
 # S×O p90 0.437, O×R p90 0.410; 池化 0.179/0.090/0.171。阈值取"中位数不破线 + 三成日内警戒"。
 DAILY_CORR_SHARE_MAX = 0.30
+# 机会轴是档位的单调映射(同档位内取值完全相同, 见 stage_derived), 与强度轴共享
+# 同一份档位信息 -> "强度 x 机会" 的共动是设计使然: 数值照常展示, 不作冗余判据。
+CORR_EXEMPT_PAIRS = ("strength_pct_vs_opportunity_pct",)
+# 机会轴改按"结构口径"验收: 对"未来 10 日是否上行迁移"的 AUC(Q7 定稿口径)。
+STRUCT_AUC_MIN = 0.60
+# gate 三项: 共动(不含豁免对) / 机会·结构 / 风险。
+# 收益口径(顶底超额差)与矩阵(同档位增量)只做展示: 前者衡量"能不能赚钱"而不是
+# 描述能力; 后者在机会轴档位函数化之后数学上不可识别(同档位内取值完全相同)。
+GATE_ITEMS = ("correlation", "opportunity_structure", "risk")
 BOOT_REPS = 1000          # 日簇 bootstrap 次数
 BOOT_SEED = 20261128
 MIN_DECILE_N = 100        # 机会轴顶/底十分位的最小样本
@@ -70,6 +79,8 @@ PARAMS = {
     "dd_threshold": DD_THRESHOLD,
     "auc_min": AUC_MIN,
     "corr_max": CORR_MAX, "daily_corr_share_max": DAILY_CORR_SHARE_MAX,
+    "corr_exempt_pairs": list(CORR_EXEMPT_PAIRS),
+    "struct_auc_min": STRUCT_AUC_MIN, "gate_items": list(GATE_ITEMS),
     "boot_reps": BOOT_REPS,
     "windows": list(WINDOWS),
     "stage_horizon": STAGE_HORIZON,
@@ -385,8 +396,8 @@ def _save(val: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
                      r.get("auc"), rci[0], rci[1],
                      m.get("focus"), m.get("strength_top"), ss_diff,
                      mci[0], mci[1],
-                     bool(val.get("window_robust", {}).get("opportunity")
-                          and val.get("window_robust", {}).get("matrix")),
+                     # 窗口稳健只对机会轴(结构口径)判定; 收益口径与矩阵不参与 gate
+                     bool(val.get("window_robust", {}).get("structure")),
                      val["rows"], val["days"], val["version"],
                      json.dumps(val, ensure_ascii=False)))
             conn.commit()
@@ -484,7 +495,7 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
     # ---- 结构机会口径（参考, 不进 gate）----
     structure: Dict[str, Any] = {
         "auc": None, "n": 0, "base": None, "horizon": STAGE_HORIZON,
-        "note": f"结构口径(参考): 机会分对'未来 {STAGE_HORIZON} 日是否上行迁移'的 AUC",
+        "note": f"结构口径: 机会分对'未来 {STAGE_HORIZON} 日是否上行迁移'的 AUC",
     }
     if not st_all.empty:
         try:
@@ -499,8 +510,37 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
                     "n": int(len(sx)),
                     "base": round(float(sx["up"].mean()), 4),
                 })
+                # 三窗稳健性: 结构口径在 60/120/160 日至少 2 窗 >= 底线
+                # 用 sx 自身覆盖的交易日(标签段比主窗口多), 不能用 dates 长度判断
+                sd = sorted(sx["d"].unique())
+                windows = []
+                for w in WINDOWS:
+                    # 标签段比主窗口短: 不足 w 日时用全部可标注样本, 并在 days 里如实记录
+                    take = min(int(w), len(sd))
+                    if take <= 0:
+                        continue
+                    sub = sx[sx["d"] >= sd[-take]]
+                    auc_w = None if len(sub) < 500 else _auc(
+                        sub["opportunity_pct"].to_numpy(dtype=float),
+                        sub["up"].to_numpy(dtype=int))
+                    windows.append({
+                        "days": int(take), "n": int(len(sub)),
+                        "auc": None if auc_w is None else round(auc_w, 4),
+                        "pass": bool(auc_w is not None and auc_w >= STRUCT_AUC_MIN),
+                    })
+                structure["windows"] = windows
+                structure["robust"] = bool(
+                    sum(1 for x in windows if x["pass"]) >= 2)
         except Exception:  # noqa: BLE001
             pass
+    structure.update({
+        "auc_min": STRUCT_AUC_MIN,
+        "pass": bool(structure.get("auc") is not None
+                     and structure["auc"] >= STRUCT_AUC_MIN
+                     and structure.get("robust", False)),
+        "note": (f"gate 判据: 机会分对'未来 {STAGE_HORIZON} 日是否上行迁移'的 AUC >= "
+                 f"{STRUCT_AUC_MIN:.2f}(Q7 定稿口径), 且 60/120/160 日至少 2 窗达标"),
+    })
 
     df = dfw[dfw["d"] >= dates[0]].copy()
 
@@ -543,16 +583,21 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
         }
         corr[key]["daily"] = daily[key]
 
-    corrs = [abs(v["corr"]) for v in corr.values() if v["corr"] is not None]
+    gate_pairs = [k for k in corr if k not in CORR_EXEMPT_PAIRS]
+    corrs = [abs(corr[k]["corr"]) for k in gate_pairs if corr[k]["corr"] is not None]
     corr_max = max(corrs) if corrs else None
-    dailies = [v for v in daily.values() if v.get("days")]
+    dailies = [daily[k] for k in gate_pairs if daily.get(k, {}).get("days")]
     daily_ok = all(v["median"] < CORR_MAX and v["share_ge_corr_max"] <= DAILY_CORR_SHARE_MAX
                    for v in dailies) if dailies else False
     correlation_pass = (bool(corrs) and bool(corr_max is not None and corr_max < CORR_MAX)
                         and daily_ok)
     corr_basis = {
         "rule": ("池化 |rho| < %.2f, 且每对每日 |rho| 中位数 < %.2f, 且 |rho|>=%.2f 的交易日"
-                 "占比 <= %.0f%%" % (CORR_MAX, CORR_MAX, CORR_MAX, DAILY_CORR_SHARE_MAX * 100)),
+                 "占比 <= %.0f%%; 豁免对: %s"
+                 % (CORR_MAX, CORR_MAX, CORR_MAX, DAILY_CORR_SHARE_MAX * 100,
+                    ", ".join(CORR_EXEMPT_PAIRS) or "-")),
+        "exempt": {k: "机会轴是档位函数, 与强度轴共享档位信息, 共动是设计使然(仅展示)"
+                   for k in CORR_EXEMPT_PAIRS},
         "history": {"window": "2026-01-26~2026-11-27", "pairs": {
             "strength_vs_risk": {"p50": 0.285, "p90": 0.732, "share_ge_0_6": 0.246},
             "strength_vs_opportunity": {"p90": 0.437},
@@ -648,7 +693,9 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
                        "bottom": None if bot_mean is None else round(bot_mean, 3),
                        "diff": None if opp_diff is None else round(opp_diff, 3),
                        "n_top": n_top, "n_bottom": n_bot,
-                       "metric": "excess5 (相对当日截面均值)"},
+                       "metric": "excess5 (相对当日截面均值)",
+                       "gate": False,
+                       "note": "参考项(不进 gate): 衡量'能不能赚钱', 不是描述能力"},
         "top_bottom_abs": {"top": None if abs_top is None else round(abs_top, 3),
                            "bottom": None if abs_bot is None else round(abs_bot, 3),
                            "diff": None if (abs_top is None or abs_bot is None)
@@ -665,6 +712,7 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
         "windows": {k: v["opportunity_diff"] for k, v in windows.items()},
         "windows_positive": f"{opp_w_ok}/{n_w}",
         "robust_pass": opp_robust,
+        "gate_metric": "structure",
         "ci": [None if v is None else round(v, 3) for v in opp_ci],
         "note": "通过 = 顶/底十分位 5 日超额差的 95% 区间下界 > 0, "
                 "且 3 个窗口(60/120/160 日)中至少 2 个为正",
@@ -825,6 +873,8 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
             "note": "参考项, 不进 gate: 焦点桶 vs 强度 Top10 的绝对超额差, 含档位 beta 差",
         },
         "return_pass": bool(ss_pass) if matrix_reason is None else None,
+        "participation": "n/a",
+        "by_design": bool(matrix_reason),
         "note": "主判据 = 同档位增量(控制 11 档后 高机会分 vs 低机会分); "
                 "参考 = 跨桶绝对超额(含 beta 差, 不能当机会轴的增量看)",
         "status": "unavailable" if matrix_reason else "observed",
@@ -832,12 +882,17 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
     }
     matrix["status"] = ("unavailable" if matrix_reason else
                         ("validated" if matrix["return_pass"] else "observed"))
+    if matrix_reason:
+        matrix["note"] = ("不参与 gate: " + matrix_reason +
+                          "; 机会轴是档位的单调映射, 同档位内所有人得分相同, "
+                          "同档位增量在数学上不可识别(设计如此)")
 
-    opportunity["pass"] = opportunity["status"] == "validated"
+    opportunity["return_pass"] = opportunity["status"] == "validated"
+    opportunity["pass"] = bool(structure.get("pass"))
     risk["pass"] = risk["status"] == "validated"
-    matrix["pass"] = bool(matrix["return_pass"])
+    matrix["pass"] = None  # 不参与 gate
 
-    score = sum([bool(correlation_pass), opportunity["pass"], risk["pass"], matrix["pass"]])
+    score = sum([bool(correlation_pass), opportunity["pass"], risk["pass"]])
     val: Dict[str, Any] = {
         "ok": True,
         "version": VALIDATION_VERSION,
@@ -852,11 +907,15 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
         "opportunity": opportunity, "risk": risk, "matrix": matrix,
         "windows": windows,
         "window_robust": {"opportunity": opp_robust, "matrix": ss_robust,
+                          "structure": structure.get("robust"),
                           "n": n_w, "positive": {"opportunity": f"{opp_w_ok}/{n_w}",
                                                  "matrix": f"{ss_w_ok}/{n_w}"}},
+        "structure_windows": structure.get("windows", []),
+        "gate_items": list(GATE_ITEMS),
+        "reported_only": ["opportunity_return", "matrix"],
         "pass_count": int(score),
-        "gate": bool(correlation_pass and opportunity["pass"]
-                     and risk["pass"] and matrix["pass"]),
+        "pass_total": len(GATE_ITEMS),
+        "gate": bool(correlation_pass and opportunity["pass"] and risk["pass"]),
         "scope": (f"11 档口径实时复算: rotation_score_daily(S/R/O) × "
                   f"concept_daily_corrected_v3 未来收益; 主窗口 {dates[0]}~{dates[-1]}"
                   f"（{len(dates)} 日）, 稳健性窗口 {list(WINDOWS)}; 风险近期段 {formal_from}~{dates[-1]}; "
