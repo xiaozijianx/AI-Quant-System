@@ -317,9 +317,10 @@ def run_steps(start: str, end: str, event_start: str,
 
     if "events" in steps:
         # 事件口径唯一: evt_v7（evt_v6 为六档时代的靶子定义，已随旧口径删除）
+        # persist_events 返回扁平 dict(ok/version/rows/counts), 不能再按版本名取子键
         from services.rotation_state.events_v2 import EVT_V7, persist_events
-        _do("events", lambda: {"v7": persist_events(
-            "2025-01-13", end, version=EVT_V7)["v7"].get("rows")})
+        _do("events", lambda: persist_events(
+            "2025-01-13", end, version=EVT_V7))
 
     if "ignition" in steps:
         from services.rotation_hub.ignition import build_ignition_observation
