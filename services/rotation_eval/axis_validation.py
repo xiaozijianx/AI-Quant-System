@@ -222,6 +222,43 @@ def _cluster_bootstrap(
             "matrix_diff": _ci(matrix)}
 
 
+# DDL 与 scripts/sql/rotation_axis_validation_schema.sql 保持一致：
+# 该 SQL 由 scripts/init_rotation_schema.py 在部署时执行，这里的 ensure_table()
+# 只是运行时兜底（两边都要能独立建出同一张表）。
+DDL = f"""
+CREATE TABLE IF NOT EXISTS {TABLE} (
+    trade_date date PRIMARY KEY,
+    generated_at timestamptz NOT NULL DEFAULT now(),
+    gate boolean NOT NULL,
+    correlation_pass boolean, opportunity_pass boolean,
+    risk_pass boolean, matrix_pass boolean,
+    opportunity_diff double precision, opportunity_ci_low double precision,
+    opportunity_ci_high double precision,
+    risk_auc double precision, risk_auc_ci_low double precision,
+    risk_auc_ci_high double precision,
+    matrix_focus double precision, matrix_strength_top double precision,
+    matrix_same_stage double precision,
+    matrix_ci_low double precision, matrix_ci_high double precision,
+    rows integer, days integer, version integer, payload jsonb
+)
+"""
+
+ALTERS = (
+    f"ALTER TABLE {TABLE} "
+    "ADD COLUMN IF NOT EXISTS matrix_same_stage double precision",
+)
+
+
+def ensure_table() -> None:
+    """建表 + 补列（幂等）。表已存在时 CREATE TABLE IF NOT EXISTS 不会补新列。"""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(DDL)
+            for sql in ALTERS:
+                cur.execute(sql)
+        conn.commit()
+
+
 def _save(val: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
     """把一次验收写入历史表（按 trade_date 覆盖）。
 
@@ -231,23 +268,7 @@ def _save(val: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
     用 ALTER TABLE ... ADD COLUMN IF NOT EXISTS 单独补。
     """
     try:
-        ddl = f"""
-        CREATE TABLE IF NOT EXISTS {TABLE} (
-            trade_date date PRIMARY KEY,
-            generated_at timestamptz NOT NULL DEFAULT now(),
-            gate boolean NOT NULL,
-            correlation_pass boolean, opportunity_pass boolean,
-            risk_pass boolean, matrix_pass boolean,
-            opportunity_diff double precision, opportunity_ci_low double precision,
-            opportunity_ci_high double precision,
-            risk_auc double precision, risk_auc_ci_low double precision,
-            risk_auc_ci_high double precision,
-            matrix_focus double precision, matrix_strength_top double precision,
-            matrix_same_stage double precision,
-            matrix_ci_low double precision, matrix_ci_high double precision,
-            rows integer, days integer, version integer, payload jsonb
-        )
-        """
+        ensure_table()
         o = val["opportunity"]["top_bottom"]
         oci = val["opportunity"].get("ci") or [None, None]
         r = val["risk"]["anchor_auc_mdd5_full"]
@@ -257,9 +278,6 @@ def _save(val: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
         ss_diff = (val["matrix"].get("same_stage") or {}).get("diff")
         with get_connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(ddl)
-                cur.execute(f"ALTER TABLE {TABLE} "
-                            "ADD COLUMN IF NOT EXISTS matrix_same_stage double precision")
                 cur.execute(
                     f"""
                     INSERT INTO {TABLE} (trade_date, gate, correlation_pass,
