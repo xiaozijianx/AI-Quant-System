@@ -622,7 +622,13 @@ def compute_history(dates: List[str], entity_type: str = ENTITY_CONCEPT,
 
     # 2026-11-28 状态口径唯一化：base 表不再计算/写入 stage/stage_reason/stage_days。
     # 状态一律由 stage_v2(state_version='hmm11') 承载，读取走 v_rotation_state_current 视图。
-    # 原 M2 生命周期（lifecycle.apply_lifecycle）已随六档口径一并移除。
+    # 2026-11-30：lifecycle 里与状态无关的部分（广度、截面分位、state_score、数据完整度）
+    # 由 breadth_score.enrich 承接——它们属于结构/数据侧，不随状态口径变化。
+    try:
+        from .breadth_score import enrich as _enrich_breadth
+        _enrich_breadth(rows, dates)
+    except Exception as exc:  # 广度缺失不能拖垮整条链
+        logging.getLogger(__name__).warning("breadth enrich failed: %s", exc)
 
     # 清理内部字段后, 只返回目标日期 (预热日期不落库)
     target_set = set(target_dates)

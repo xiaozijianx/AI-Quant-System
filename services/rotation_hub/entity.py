@@ -633,6 +633,10 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
             corr.append("低位点火")
         detail["start_read"] = base + ("·" + "+".join(corr) if corr else "·无佐证")
         detail["start_direction"] = main_dir
+    else:
+        # 11 档下 E1 分级不一定每天都有; 这里给一句话兜底, 免得抽屉里"启动读法"整行消失
+        detail["start_read"] = "启动信号未触发" if not stage_v else "当前档位无启动佐证"
+        detail["start_direction"] = None
     # 每条 Q3a 信号的方向: 主口径看是否滞后, 事件与点火为同向, 分位只作参考
     for s in signals:
         if s.get("question") != "Q3a":

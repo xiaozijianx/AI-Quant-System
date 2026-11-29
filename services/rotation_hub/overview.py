@@ -89,7 +89,7 @@ _TABLE_FIELDS = (
     "ignition_tier", "ignition_core_ret5", "ignition_continuation",
     "start_next3", "start_next3_status",
     "start_next3_v2",
-    "ebb_10d", "ebb_10d_status", "ebb_10d_v2",
+    "ebb_10d", "ebb_10d_status", "ebb_10d_v2", "ebb_10d_note",
     "drawdown_5d", "drawdown_5d_status", "drawdown_5d_v1",
     "burst_3d", "burst_3d_status", "burst_3d_v2",
     "next3_top_stage", "next3_top_label", "next3_top_prob",

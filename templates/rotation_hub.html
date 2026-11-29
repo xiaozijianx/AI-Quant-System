@@ -3224,7 +3224,7 @@
                     <div class="hub-kv"><span class="k">综合分（旧）</span><span class="v" x-text="fmtNum(detail?.detail?.composite_score, 2)"></span></div>
                     <div class="hub-kv"><span class="k">旧综合分</span><span class="v" x-text="fmtNum(detail?.detail?.legacy_composite_score, 2)"></span></div>
                     <div class="hub-kv"><span class="k">旧相位</span><span class="v" x-text="detail?.detail?.phase_label || detail?.detail?.phase || '-'"></span></div>
-                    <div class="hub-kv"><span class="k">状态分 / 置信度</span><span class="v" x-text="fmtNum(detail?.detail?.state_score, 1) + ' / ' + (detail?.detail?.confidence_pct == null ? '-' : fmtNum(detail.detail.confidence_pct, 0) + '% ' + (detail.detail.confidence_label || ''))"></span></div>
+                    <div class="hub-kv"><span class="k" title="只算趋势/热度/广度/拥挤度四个数据维度是否齐备；原六档的“阶段一致性”项已随阶段判定移除，所以它衡量数据完整度，不是阶段判断的可信度">状态分 / 数据完整度</span><span class="v" x-text="fmtNum(detail?.detail?.state_score, 1) + ' / ' + (detail?.detail?.confidence_pct == null ? '-' : fmtNum(detail.detail.confidence_pct, 0) + '% ' + (detail.detail.confidence_label || ''))"></span></div>
                     <div class="hub-kv"><span class="k">趋势过滤</span><span class="v" x-text="detail?.detail?.trend_filter === true ? '通过' : (detail?.detail?.trend_filter === false ? '未通过' : '-')"></span></div>
                     <div class="hub-kv"><span class="k">RS-Ratio / RS-Mom</span><span class="v" x-text="fmtNum(detail?.detail?.rrg_ratio, 1) + ' / ' + fmtNum(detail?.detail?.rrg_momentum, 1)"></span></div>
                     <div class="hub-kv"><span class="k">趋势分</span><span class="v" x-text="fmtNum(detail?.detail?.trend_score, 1)"></span></div>
