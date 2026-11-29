@@ -3142,7 +3142,8 @@
             <details class="hub-fold" open>
                 <summary><span>风险与预测</span><span class="text-[10px] text-gray-400">主口径 / 佐证并列</span></summary>
                 <div class="grid grid-cols-2 md:grid-cols-3 gap-x-4">
-                    <div class="hub-kv"><span class="k">组合判断</span><span class="v" x-text="detail?.detail?.decision_tag || '-'"></span></div>
+                    <div class="hub-kv"><span class="k">组合判断</span><span class="v"><span x-text="detail?.detail?.decision_tag || '-'"></span><span class="ml-1 text-[10px] text-gray-400" :title="detail?.detail?.tag_era_note || ''" x-text="detail?.detail?.tag_era ? ('·' + detail.detail.tag_era.key) : ''"></span></span></div>
+                    <div class="hub-kv"><span class="k">标签口径</span><span class="v text-[11px] text-gray-500" x-text="detail?.detail?.tag_era_note || '-'"></span></div>
                     <div class="hub-kv"><span class="k">机会 O / 来源</span><span class="v" x-text="(detail?.detail?.opportunity_source === 'none' ? '无事件' : (detail?.detail?.opportunity_pct == null ? '-' : fmtPct(detail.detail.opportunity_pct, 0))) + ' / ' + (detail?.detail?.opportunity_source || '-')"></span></div>
                     <div class="hub-kv"><span class="k">风险 R / 原因</span><span class="v" x-text="(detail?.detail?.risk_pct == null ? '-' : fmtPct(detail.detail.risk_pct, 0)) + ' / ' + ((detail?.detail?.risk_labels || []).join('、') || '-')"></span></div>
                     <div class="hub-kv"><span class="k">当期启动 / 读法</span><span class="v" x-text="fmtPct(detail?.detail?.p_start_now, 0) + ' / ' + (detail?.detail?.start_read || '-')"></span></div>

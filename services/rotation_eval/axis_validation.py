@@ -687,10 +687,18 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
             and risk_ci[0] is not None and risk_ci[0] >= 0.5) else "observed",
     }
 
+    # 标签代次: decision_tag 的词表随 Q8 改版换过 4 代(tag_era.TAG_ERAS), 旧代次的
+    # "机会观察"等标签现行代码已不产出。跨代次混算等于拿旧口径验收新系统, 所以
+    # tag_stats 只统计当前代次(era4)的行, 并在返回值里标明覆盖区间。
+    from services.rotation_state.tag_era import era_of
+    era_now = era_of(str(all_dates[-1])[:10])["key"]
+    era_rows = df[df["d"].map(lambda d: era_of(str(d)[:10])["key"]) == era_now]
     tag_stats: Dict[str, Any] = {}
-    for tag, g in df[df["tag"].notna()].groupby("tag"):
+    for tag, g in era_rows[era_rows["tag"].notna()].groupby("tag"):
         tag_stats[str(tag)] = {"n": int(len(g)),
                                "mean_excess": round(float(g["excess5"].mean() * 100), 3)}
+    tag_stats["_tag_era"] = era_now
+    tag_stats["_tag_era_rows"] = int(len(era_rows))
     tag_stats["_strength_top10"] = {"n": strength_n,
                                     "mean_excess": None if strength_mean is None
                                     else round(strength_mean, 3)}

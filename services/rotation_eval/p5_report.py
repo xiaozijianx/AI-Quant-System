@@ -6,8 +6,7 @@ B Q2 次日   top1 命中率 / 命中概率均值 / log-loss (hmm11 vs B1 结构
 C Q3b/Q4b   预测均值 vs 实际第 3 日走高·走低频率 (校准)
 D Q5c       预测均值 vs 实际 3 日内 burst 频率 + top10% 命中
 
-只读, 不写库. 信号表按当前口径选: 主口径跑写 `rotation_signal_daily`,
-影子跑 (`ROTATION_SHADOW=1`) 写 `rotation_signal_daily_{version}`.
+只读, 不写库. 信号表固定 `rotation_signal_daily`(单一口径, 无影子后缀表).
 """
 from __future__ import annotations
 
@@ -34,11 +33,8 @@ CN2KEY = {_L[k]: _K[k] for k in _K}
 
 
 def signal_table() -> str:
-    """当前进程该读哪张信号长表."""
-    shadow = os.getenv("ROTATION_SHADOW", "").strip().lower() in (
-        "1", "true", "yes", "on")
-    return f"rotation_signal_daily_{STATE_VERSION}" if shadow \
-        else "rotation_signal_daily"
+    """单一口径只有一张信号长表."""
+    return "rotation_signal_daily"
 
 
 def _df(sql: str, params: tuple) -> pd.DataFrame:

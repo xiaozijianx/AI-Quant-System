@@ -9,6 +9,7 @@ from typing import Any, Dict, List
 
 import pandas as pd
 
+from services.rotation_state.tag_era import era_of, note_for
 from services.rotation.rotation_core import execute_query
 from services.rotation.table_router import rotation_table
 
@@ -63,6 +64,7 @@ def load_three_axis(date: str) -> Dict[str, Any]:
             "r": None if pd.isna(r.risk_pct) else round(float(r.risk_pct), 4),
             "tag": r.tag_used,
             "tag_version": r.tag_version or "v1",
+            "tag_era": era_of(date)["key"],
             "o_source": (None if pd.isna(r.opportunity_source) else str(r.opportunity_source)),
             "s_status": r.strength_status,
             "o_status": r.opportunity_status,
@@ -79,6 +81,7 @@ def load_three_axis(date: str) -> Dict[str, Any]:
         "risk_pct": None if pd.isna(r.risk_pct) else round(float(r.risk_pct), 4),
         "decision_tag": r.tag_used,
         "tag_version": r.tag_version or "v1",
+        "tag_era": era_of(date),
         "opportunity_status": r.opportunity_status,
         "risk_status": r.risk_status,
     } for r in top.itertuples()]
@@ -90,6 +93,8 @@ def load_three_axis(date: str) -> Dict[str, Any]:
             "opportunity_covered": opp_cov,
             "opportunity_coverage": round(opp_cov / len(df), 4) if len(df) else None,
             "tags": tags,
+            "tag_era": era_of(date),
+            "tag_era_note": note_for(date),
             "status": status_map,
         },
         "items": items, "by_code": by_code,

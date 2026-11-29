@@ -40,6 +40,7 @@ FILES = [
     "rotation_observation_schema.sql",
     "rotation_acceptance_schema.sql",
     "rotation_axis_validation_schema.sql",
+    "rotation_coverage_cache_schema.sql",
     "rotation_model_schema.sql",
     "rotation_state_m2_schema.sql",
 ]
@@ -94,6 +95,13 @@ def main() -> int:
                 "SELECT count(*) FROM information_schema.tables "
                 "WHERE table_schema=%s", (schema,))
             print("  schema 内表/视图数:", cur.fetchone()[0])
+            cur.execute(
+                "SELECT to_regclass(%s)",
+                (f"{schema}.rotation_coverage_cache",))
+            cov = cur.fetchone()[0]
+            print("  rotation_coverage_cache:", cov)
+            if cov is None:
+                fail += 1
     finally:
         try:
             with conn.cursor() as cur:

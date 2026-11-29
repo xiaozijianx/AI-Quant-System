@@ -17,6 +17,7 @@ from services.rotation.rotation_core import (
     concept_index_mode,
     concept_index_table,
     execute_query,
+    get_connection,
     member_set_mode,
 )
 from services.rotation.table_router import rotation_table, state_table
@@ -72,70 +73,166 @@ def _latest_safe(sql: str, params: tuple = ()) -> Dict[str, Any]:
         return {}
 
 
-def _build_health() -> Dict[str, Any]:
-    rotation = _latest(
+SOURCE_QUERIES = {
+    "rotation": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        f"COUNT(DISTINCT trade_date) AS days FROM {rotation_table()}"
-    )
-    limit_up = _latest(
-        "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        "COUNT(DISTINCT trade_date) AS days "
-        "FROM dragon_limit_up_daily WHERE is_strict_limit_up = TRUE"
-    )
-    state = _latest(
+        f"COUNT(DISTINCT trade_date) AS days FROM {rotation_table()}", (), False),
+    "limit_up": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
         "COUNT(DISTINCT trade_date) AS days "
-        f"FROM {state_table()} WHERE entity_type = 'concept' AND calc_source = 'strict'"
-    )
-    concept_daily = _latest(
+        "FROM dragon_limit_up_daily WHERE is_strict_limit_up = TRUE", (), False),
+    "state": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        f"COUNT(DISTINCT trade_date) AS days FROM {concept_index_table()}"
-    )
-    tags = _latest(
+        "COUNT(DISTINCT trade_date) AS days "
+        f"FROM {state_table()} WHERE entity_type = 'concept' AND calc_source = 'strict'",
+        (), False),
+    "concept_daily": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        "COUNT(DISTINCT trade_date) AS days FROM concept_stock_tag"
-    )
-    members = _latest(
+        f"COUNT(DISTINCT trade_date) AS days FROM {concept_index_table()}", (), False),
+    "tags": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        f"COUNT(DISTINCT trade_date) AS days FROM {MEMBER_VIEW}"
-    )
-    topic = _latest(
+        "COUNT(DISTINCT trade_date) AS days FROM concept_stock_tag", (), False),
+    "members": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        "COUNT(DISTINCT trade_date) AS days FROM dragon_daily_hotspot"
-    )
-    state_v2 = _latest_safe(
+        f"COUNT(DISTINCT trade_date) AS days FROM {MEMBER_VIEW}", (), False),
+    "topic": (
+        "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
+        "COUNT(DISTINCT trade_date) AS days FROM dragon_daily_hotspot", (), False),
+    "state_v2": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
         "COUNT(DISTINCT trade_date) AS days FROM trade_rotation_state_stage_v2 "
-        "WHERE state_version = %s", (STATE_VERSION,)
-    )
-    event_label = _latest_safe(
+        "WHERE state_version = %s", (STATE_VERSION,), True),
+    "event_label": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
         "COUNT(DISTINCT trade_date) AS days FROM rotation_event_label "
-        "WHERE event_version = %s AND param_set = 'default'", (EVENT_VERSION,)
-    )
-    ignition_obs = _latest_safe(
+        "WHERE event_version = %s AND param_set = 'default'", (EVENT_VERSION,), True),
+    "ignition_obs": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        "COUNT(DISTINCT trade_date) AS days FROM rotation_ignition_observation"
-    )
-    ebb_pred = _latest_safe(
+        "COUNT(DISTINCT trade_date) AS days FROM rotation_ignition_observation", (), True),
+    "ebb_pred": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        "COUNT(DISTINCT trade_date) AS days FROM rotation_prediction_daily"
-    )
-    # 原始行情是派生链的起点: 用它判断"采了新数据但没重建派生"的断层
-    raw_daily = _latest_safe(
+        "COUNT(DISTINCT trade_date) AS days FROM rotation_prediction_daily", (), True),
+    "micro": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        "COUNT(DISTINCT trade_date) AS days FROM trade_stock_daily"
-    )
-    # Q5b 质量链路: 微观特征 -> burst 质量, 两者都必须跟到最新交易日
-    micro = _latest_safe(
-        "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        "COUNT(DISTINCT trade_date) AS days FROM rotation_feature_micro_daily"
-    )
-    quality = _latest_safe(
+        "COUNT(DISTINCT trade_date) AS days FROM rotation_feature_micro_daily", (), True),
+    "quality": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
         "COUNT(DISTINCT trade_date) AS days FROM rotation_signal_daily "
-        "WHERE signal_key = 'q5b_burst_quality' AND status = 'shadow'"
-    )
+        "WHERE signal_key = 'q5b_burst_quality' AND status = 'shadow'", (), True),
+}
+
+
+# 原始行情是 TimescaleDB 超表(2015 起、2892 个交易日), 对它做
+# MIN/MAX/COUNT(DISTINCT) 全表扫描一次要约 7s(实测 MAX 2.0s + MIN 1.6s +
+# COUNT(DISTINCT) 7.2s)。把它缓存到小表: 每个新交易日只算一次, 之后只查
+# MAX(2.0s) 判断是否有新数据。
+COVERAGE_TABLE = "rotation_coverage_cache"
+_RAW_DAILY = "trade_stock_daily"
+_COVERAGE_DDL = f"""
+CREATE TABLE IF NOT EXISTS {COVERAGE_TABLE} (
+    table_name   text PRIMARY KEY,
+    earliest     date,
+    latest       date,
+    days         integer,
+    computed_at  timestamptz NOT NULL DEFAULT now()
+)
+"""
+
+
+def _ensure_coverage() -> None:
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(_COVERAGE_DDL)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _raw_daily_range() -> Dict[str, Any]:
+    """原始行情覆盖区间(带缓存): 同一天只做一次全表统计."""
+    _ensure_coverage()
+    latest = _latest_safe(
+        "SELECT MAX(trade_date) AS latest FROM trade_stock_daily")
+    latest_date = latest.get("latest")
+    if not latest_date:
+        return {}
+    cached = _latest_safe(
+        f"SELECT earliest, latest, days FROM {COVERAGE_TABLE} WHERE table_name = %s",
+        (_RAW_DAILY,))
+    if cached and str(cached.get("latest")) == str(latest_date):
+        return {"earliest": cached.get("earliest"), "latest": latest_date,
+                "days": cached.get("days")}
+    row = _latest_safe(
+        "SELECT MIN(trade_date) AS earliest, COUNT(DISTINCT trade_date) AS days "
+        "FROM trade_stock_daily")
+    if not row:
+        return {"earliest": None, "latest": latest_date, "days": None}
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"INSERT INTO {COVERAGE_TABLE} (table_name, earliest, latest, days) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (table_name) DO UPDATE SET "
+                "earliest = EXCLUDED.earliest, latest = EXCLUDED.latest, "
+                "days = EXCLUDED.days, computed_at = now()",
+                (_RAW_DAILY, row.get("earliest"), latest_date, row.get("days")))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"earliest": row.get("earliest"), "latest": latest_date,
+            "days": row.get("days")}
+
+
+def _fetch_ranges() -> Dict[str, Dict[str, Any]]:
+    """并发取各源的覆盖区间.
+
+    原来 14 条 MIN/MAX/COUNT(DISTINCT) 串行执行约 9s(单条 0.6~0.9s, 主要是
+    COUNT(DISTINCT)); 连接池上限 8, 并发后首屏 ~2s。查询本身不变, 只改调度。
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    out: Dict[str, Dict[str, Any]] = {}
+
+    def _run(item):
+        name, (sql, params, safe) = item
+        try:
+            return name, (_latest_safe(sql, params) if safe else _latest(sql, params))
+        except Exception:  # noqa: BLE001
+            return name, {}
+
+    def _run_one(item):
+        if item[0] == "raw_daily":
+            try:
+                return "raw_daily", _raw_daily_range()
+            except Exception:  # noqa: BLE001
+                return "raw_daily", {}
+        return _run(item)
+
+    workers = max(1, min(8, len(SOURCE_QUERIES)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="health") as ex:
+        jobs = list(SOURCE_QUERIES.items()) + [("raw_daily", ("", (), True))]
+        for name, val in ex.map(_run_one, jobs):
+            out[name] = val
+    return out
+
+
+def _build_health() -> Dict[str, Any]:
+    R = _fetch_ranges()
+    rotation = R["rotation"]
+    limit_up = R["limit_up"]
+    state = R["state"]
+    concept_daily = R["concept_daily"]
+    tags = R["tags"]
+    members = R["members"]
+    topic = R["topic"]
+    state_v2 = R["state_v2"]
+    event_label = R["event_label"]
+    ignition_obs = R["ignition_obs"]
+    ebb_pred = R["ebb_pred"]
+    raw_daily = R["raw_daily"]
+    micro = R["micro"]
+    quality = R["quality"]
 
     rotation_latest = str(rotation.get("latest")) if rotation.get("latest") else None
     state_latest = str(state.get("latest")) if state.get("latest") else None

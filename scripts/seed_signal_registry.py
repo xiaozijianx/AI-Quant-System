@@ -37,21 +37,7 @@ SIGNALS = [
       "audit": "116 日: 强 6.9% / 偏强 6.9% / 分化 48.3% / 弱 37.9%; 平均 3.6 天一段; 7 月 18 弱、10 月 13 弱、9 月 8 弱 12 分化、8 月 18 分化",
       "known_issue": "涨停溢价有 1 日滞后; 覆盖从 2026-05-22 起; 量能封顶会让缩量反弹(8/11 月)判分化; 最新一天溢价缺失用平滑票; 2026-11-11 升为主口径, rule 降为佐证"}),
 
-    ("q1_state_v2", "Q1", "rule", "current_stage", 0, "enum", "shadow", False,
-     "trade_rotation_state_stage_v2", "stage", {"state_version": "state_v2"},
-     "state_v2",
-     {"note": "七类状态 + 未判断兜底; 速度/加速度/广度/换手多维证据, 2 日确认",
-      "audit": "覆盖 100%, 7.2 日切换一次, 七类证据清晰, 预警事件覆盖 50.7%",
-      "role": "佐证: B1 的结构轴来源, 2026-11-18 起主状态降为对照",
-      "known_issue": "冰点与未判断边界抖动占全部切换 19.1%, 属低位无方向样本"}),
     # Q1 主口径(2026-11-18): 结构 x 趋势档 x 方向 的 12 类复合状态
-    ("q1_state_b1", "Q1", "rule", "current_state", 0, "enum", "validated", True,
-     "rotation_state_card_daily", "current_state_b1",
-     {"state_version": "state_b1"}, "define_b1",
-     {"note": "结构 = state_v2 确认阶段(含 2 日确认); 趋势档 = 统一分 3 日平滑后 70/40; 方向 = trend_state",
-      "audit": "63,332 行/195 日: 结构一致率 100%, 待确认 38.2%, 12 类分布与 smooth3 完全一致",
-      "role": "主口径: 把结构、趋势档与方向合成一个状态, 解决同一概念在不同页面状态不一致",
-      "known_issue": "趋势档阈值 70/40 为固定口径, 需按季度复核; 待确认标签只作提示, 不覆盖当前状态"}),
     ("q1_rule_stage", "Q1", "rule", "current_stage", 0, "enum", "heuristic", False,
      "trade_rotation_state_base", "stage", None, "M2",
      {"m2": "有条件通过", "stage_separation": 0.4086,
@@ -85,13 +71,6 @@ SIGNALS = [
       "plain": "报会变(当前阶段概率<50%) 10,652 条, 其中 67.3% 真变; 真变后去向 72.0% 对上; 概率<30% 时报变 77.8% 真变",
       "known_issue": "gate=False 因 top1 仅高于持续性 2.4pp(holdout 段), 未达 5pp 门槛; 全样本 +5.4pp; 分布预测应以 log_loss 为准"}),
     # Q2 主口径(2026-11-18): B1 复合状态 12 类头的结构折回 6 类分布
-    ("q2_b1_structure_n3", "Q2", "ml", "stage_distribution", 3, "probability",
-     "validated", True, "rotation_state_card_daily", "p_structure_b1",
-     {"model": "state_b1_20261118_n3"}, "b1_shadow",
-     {"role": "主口径", "data_mode": "b1",
-      "audit": "2026-09-07~11-16 OOS: 结构 top1 70.19% 对 v2 69.97%, log_loss 0.8198 对 0.8644, ECE 0.0132 对 0.0732; top1 一致率 94.18%",
-      "plain": "同样报未来 3 日六类结构, B1 的概率更校准, 且与当前状态使用同一套复合定义",
-      "known_issue": "训练截止 2026-09-01, 需按月滚动重训复核; 模型覆盖从 2026-09-07 起, 更早日期不伪造概率"}),
     ("q2_ml_stage_n1", "Q2", "ml", "stage_distribution", 1, "probability", "validated", False,
      "rotation_state_card_daily", "p_next1_*", {"model": "state_v2_20261113_1d"}, "R5.4",
      {"role": "佐证", "data_mode": "v2",
@@ -171,14 +150,6 @@ SIGNALS = [
       "audit": "Top10% 5 日启动率 40.5% vs Bottom10% 22.6%; E1 命中率 2.1% vs 0.05%"}),
 
     # Q3b 主口径(2026-11-18): B1 12 类折回结构的 P(发酵)+P(推进)
-    ("q3b_b1_start", "Q3b", "ml", "start_probability", 3, "probability",
-     "validated", True, "rotation_signal_daily", "value",
-     {"signal_key": "q3b_b1_start"}, "b1_shadow",
-     {"formula": "P(ferment)+P(advance) from B1 12 类结构折回",
-      "role": "主口径", "direction": "同向",
-      "audit": "2026-09-07~11-16 OOS: AUC 0.8278 对 v2 0.8308, Top10 39.92% 对 38.51%, lift 4.68 对 4.51",
-      "plain": "挑出的最高 10% 里约 39.9% 在 3 日内启动, 全市场基线约 8.6%",
-      "note": "已在发酵/推进/高潮的结构不计入新启动"}),
     # Q3b 11 档口径: 与 q3b_n3_start 同一个量(同一份 n3 分布求和), 目标集合随当前档变化。
     # 不再另开 signal_key——两个键装同一个数字，早晚会漂移。
     ("q3b_n3_start", "Q3b", "ml", "start_probability", 3, "probability", "shadow", False,
@@ -243,13 +214,6 @@ SIGNALS = [
       "note": "仅风险>=0.80 时给出; 高位看退潮, 低位看杀跌"}),
 
     # Q4b 主口径(2026-11-18): B1 结构头的 3 日退潮概率
-    ("q4b_b1_ebb", "Q4b", "ml", "stage_ebb", 3, "probability", "validated", True,
-     "rotation_signal_daily", "value", {"signal_key": "q4b_b1_ebb"}, "b1_shadow",
-     {"formula": "P(ebb) from B1 结构头",
-      "role": "主口径", "direction": "同向",
-      "audit": "2026-09-07~11-16 OOS: AUC 0.8072 对 v2 0.8052, Top10 17.77% 对 17.97%",
-      "plain": "挑出的最高 10% 里约 17.8% 在 3 日内进入退潮, 全市场基线约 4.2%",
-      "note": "已在退潮的结构不计入新退潮"}),
     # Q4b 11 档口径: 与 q4b_n3_ebb 同一个量(同一份 n3 分布求和), 目标集合随当前档变化。
     # 不另开 signal_key, 理由同 Q3b。
     ("q4b_n3_ebb", "Q4b", "ml", "stage_ebb", 3, "probability", "shadow", False,
@@ -372,14 +336,6 @@ SIGNALS = [
       "note": "V1 保留为证据和回滚; M3 会按时间切分重估五档概率",
       "known_issue": "五档概率来自 70 日 in-sample, 需 M3 或滚动校准复核; Top20 仍可能有同档并列, 页面用原始结构分 tie-breaker"}),
     # Q5c 主口径(2026-11-18): B1 结构 + 当日档位 + 微结构模型
-    ("q5c_b1_burst_3d", "Q5c", "ml", "future_burst", 3, "probability",
-     "experimental", True, "rotation_signal_daily", "value",
-     {"signal_key": "q5c_b1_burst_3d"}, "b1_shadow",
-     {"model_version": "q5c_b1_20261118",
-      "role": "主口径", "direction": "同向",
-      "audit": "2026-09-07~11-16 OOS: AUC 0.7812 对 v3 0.7854, Top10 36.73% 对 35.77%, Top10 重合 69.76%, rank IC 0.8875",
-      "plain": "按 B1 复合状态、Q5b 档位和封板/龙虎结构学习未来 3 日爆发概率, 与页面状态同源",
-      "known_issue": "依赖 B1 状态与 Q5b 档位, 缺失日不可用; 训练截止 2026-09-01, 需按月滚动重训"}),
     # Q5c 11 档口径(2026-11-26): 同样的标签(Q5b 档位未来 3 日爆发), 但特征是 11 档阶段
     # + 位置类特征。与 6 档版是两个不同模型, 值不可互换, 所以单独占一个 key。
     ("q5c_hmm_ml_burst_3d", "Q5c", "ml", "future_burst", 3, "probability",
@@ -501,21 +457,12 @@ SIGNALS = [
 ]
 
 
-# 单一口径: 六档/B1 时代的问题域已下线, 这些键不再入库(数据库里也已清掉)。
-# 保留定义只为让 diff 显示"删了什么", 插入时统一跳过。
-LEGACY_KEYS = {
-    "q1_state_v2", "q1_state_b1", "q2_b1_structure_n3", "q3b_b1_start",
-    "q4b_b1_ebb", "q5c_b1_burst_3d",
-}
-
-
 def main() -> None:
     ensure_table()
     rows = []
     for (key, q, algo, target, horizon, scale, status, primary,
          table, field, filt, stage, evidence) in SIGNALS:
-        if status == "stale" or key in LEGACY_KEYS:
-            # 单一口径: 旧口径遗留信号不再入库(历史行由下方 DELETE 清掉)
+        if status == "stale":
             continue
         rows.append((key, q, algo, target, horizon, scale, status, primary,
                      table or None, field or None,
@@ -557,15 +504,9 @@ def main() -> None:
                     ("q7_event_opportunity", "primary", "v1", None),
                     ("q7_rule_opportunity", "corroborate", "v1", None),
                     # 2026-11-18 B1 全切: 新口径升主, v2/v3 保留为对照与回滚
-                    ("q1_state_b1", "primary", "v1", None),
-                    ("q1_state_v2", "corroborate", "v1", "shadow"),
-                    ("q2_b1_structure_n3", "primary", "v1", None),
                     ("q2_ml_stage_n3", "corroborate", "v3", "shadow"),
-                    ("q3b_b1_start", "primary", "v1", None),
                     ("q3b_n3_start", "corroborate", "v1", "shadow"),
-                    ("q4b_b1_ebb", "primary", "v1", None),
                     ("q4b_n3_ebb", "corroborate", "v1", "shadow"),
-                    ("q5c_b1_burst_3d", "primary", "v1", "experimental"),
                     ("q5c_ml_burst_3d", "corroborate", "v3", "shadow"),
                     ("q5c_hmm_ml_burst_3d", "corroborate", "v1", "shadow"),
                     ("q5c_burst_3d", "corroborate", "v1", None),
@@ -599,7 +540,7 @@ def main() -> None:
                 f"UPDATE {REGISTRY_TABLE} SET is_primary = TRUE, role = 'primary', "
                 "version = 'v1', status = 'validated' WHERE signal_key = %s",
                 (q2_main_key,))
-            # hmm 的 3 日视野与两条转移先验恒为佐证; 六阶段旧口径在 hmm 下退为对照
+            # hmm 的 3 日视野与两条转移先验恒为佐证
             for key, status in (("q2_hmm_ml_n3", "validated"),
                                 ("q2_hmm_prior_n1", "validated"),
                                 ("q2_hmm_prior_n3", "validated"),
@@ -609,9 +550,9 @@ def main() -> None:
                 cur.execute(
                     f"UPDATE {REGISTRY_TABLE} SET role = 'corroborate', "
                     "status = %s WHERE signal_key = %s", (status, key))
-            # Q1 主口径: 默认 B1 复合状态; ROTATION_STATE=hmm11 时切到 11 档状态本身。
+            # Q1 主口径: 11 档状态本身(单一口径)。
             q1_main_key = "q1_state_hmm11"
-            for key in ("q1_state_b1", "q1_state_hmm11"):
+            for key in (q1_main_key,):
                 if key == q1_main_key:
                     continue
                 cur.execute(
@@ -768,16 +709,10 @@ def main() -> None:
                     "WHERE signal_key = %s", (status, key))
 
             for old_key, new_key in (
-                    ("q1_state_b1", "q1_state_hmm11"),
-                    ("q1_state_v2", "q1_state_hmm11"),
                     ("q1_rule_stage", "q1_state_hmm11"),
-                    ("q2_b1_structure_n3", "q2_hmm_ml_n3"),
                     ("q2_ml_stage_n1", "q2_hmm_ml_n1"),
                     ("q2_ml_stage_n3", "q2_hmm_ml_n3"),
                     ("q2_prior_stage_3d", "q2_hmm_prior_n3"),
-                    ("q3b_b1_start", "q3b_n3_start"),
-                    ("q4b_b1_ebb", "q4b_n3_ebb"),
-                    ("q5c_b1_burst_3d", "q5c_hmm_ml_burst_3d"),
                     ("q5c_ml_burst_3d", "q5c_hmm_ml_burst_3d"),
                     ("q6_event_evt_v5", "q6_event_evt_v7"),
                     ("q6_event_evt_v6", "q6_event_evt_v7"),

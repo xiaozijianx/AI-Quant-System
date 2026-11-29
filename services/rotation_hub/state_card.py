@@ -42,6 +42,7 @@ from services.rotation_state.state_roles import opp_watch_sources as _opp_watch_
 from services.rotation_state.stage_hmm import STAGE_KEYS as HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS_BY_IDX
 from services.rotation_state.versions import HMM_VERSION, MAIN as STATE_VERSION
+from services.rotation_state.tag_era import era_of as _tag_era_of
 # Q1 的事件佐证在 11 档下要用"事件靶子表"把事件翻译成档位(6 档时是写死的发酵/退潮)
 from services.rotation_eval.eval_scope import event_target  # noqa: E402
 
@@ -56,17 +57,8 @@ SIGNAL_TABLE = "rotation_signal_daily"
 # `stage_hmm.STAGE_LABELS` 是按 int 编号(0..10)索引的, 页面要用英文键查, 先翻译一次。
 # 早期版本直接 import 过来当 {英文键: 中文} 用, 导致 11 档标签全部回落成英文键。
 HMM_LABELS = {HMM_KEYS[k]: _HMM_LABELS_BY_IDX[k] for k in HMM_KEYS}
-# 长表信号的写入目标:
-# - **主口径进程**(不带 ROTATION_SHADOW)一律写主表, 这样页面/评估的既有读取端
-#   不需要知道当前是哪个口径(全仓有 30+ 处读 `rotation_signal_daily`);
-# - **影子进程**(带 ROTATION_SHADOW=1, 例如 hmm 影子回填、切换后保留的 v2 对照)
-#   写同名后缀表, 避免与主口径同键互相覆盖。
-# 切换口径时**不需要**改读取端, 只需要把主进程的 ROTATION_STATE 换过去;
-# 早期实现按 state_version 决定写哪张表, 那是影子期的临时做法, 切换后会
-# 出现"写影子表、读主表"的错配(P6 审计发现)。
-SHADOW_RUN = os.getenv("ROTATION_SHADOW", "").strip().lower() in ("1", "true", "yes", "on")
-SIGNAL_WRITE_TABLE = ((f"{SIGNAL_TABLE}_{STATE_VERSION}" if SHADOW_RUN
-                       else SIGNAL_TABLE))
+# 长表信号只写主表（单一口径，不再有影子后缀表）。
+SIGNAL_WRITE_TABLE = SIGNAL_TABLE
 # 6 个定宽历史列（p_next1_*/p_next3_*）的档名。
 # 11 档分布就是唯一口径; 旧定宽列(六档)已在 P3 从表结构删除。
 # 决策与页面一律读 p_next1_hmm / p_next3_hmm 的 jsonb。
@@ -2410,36 +2402,11 @@ def backfill_hmm_card(start: str = "", end: str = "") -> Dict[str, Any]:
             "start": days[0] if days else None, "end": end}
 
 
-# 旧口径信号键: 写入端已随 P2 删除, 这里只做兜底过滤, 防止残留调用再写回长表.
-# P3 会把当日历史行与注册表记录一起清掉, 之后本集合可整体移除.
-LEGACY_SIGNAL_KEYS = frozenset({
-    "q1_rule_stage", "q2_rule_mode_stage", "q2_b1_structure_n3", "q2_ml_stage_n1",
-    "q2_ml_stage_n3", "q2_prior_stage_3d", "q3b_b1_start", "q3b_ml_5d",
-    "q3b_stage_model_3d", "q4b_b1_ebb", "q4b_ebb_10d", "q4c_ebb_20d",
-    "q4c_event_drawdown", "q4c_ml_5d", "q4c_prior_drawdown_20d",
-    "q5c_b1_burst_3d", "q5c_ml_burst_3d", "q6_event_evt_v5",
-    "q7_event_watch", "q8_rule_decision",
-})
-
-
 def _save_signals(rows: List[Dict[str, Any]], date: str) -> int:
     """把长表信号写入 SIGNAL_WRITE_TABLE, 按日覆盖."""
-    if SIGNAL_WRITE_TABLE != SIGNAL_TABLE:
-        # 影子口径独立落表: 同键不与主口径互相覆盖, 主表读取方零改动
-        conn0 = get_connection()
-        try:
-            with conn0.cursor() as cur0:
-                cur0.execute(
-                    f"CREATE TABLE IF NOT EXISTS {SIGNAL_WRITE_TABLE} "
-                    f"(LIKE {SIGNAL_TABLE} INCLUDING ALL)")
-            conn0.commit()
-        finally:
-            conn0.close()
     items = []
     for r in rows:
         for s in (r.get("_signals") or []):
-            if s.get("signal_key") in LEGACY_SIGNAL_KEYS:
-                continue
             items.append((
                 date, "concept", r["concept_code"], s["signal_key"],
                 s.get("value"), s.get("value_text"),
@@ -2457,13 +2424,6 @@ def _save_signals(rows: List[Dict[str, Any]], date: str) -> int:
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            if HMM_MAIN:
-                # 清掉当日可能由更早运行或其他生产者写下的旧口径行,
-                # 否则"今天不写"只保证以后没有, 当天仍留着上一版数值。
-                cur.execute(
-                    f"DELETE FROM {SIGNAL_WRITE_TABLE} WHERE trade_date = %s "
-                    "AND signal_key = ANY(%s)",
-                    (date, sorted(LEGACY_SIGNAL_KEYS)))
             cur.execute(
                 f"DELETE FROM {SIGNAL_WRITE_TABLE} WHERE trade_date = %s "
                 "AND signal_key = ANY(%s)", (date, keys))
@@ -2537,7 +2497,7 @@ def load_overview_lists(date: str, limit: int = 8) -> Dict[str, Any]:
                 "current_stage": stage,
                 "stage_label": _label(stage),
                 "stage_days": r.get("stage_days"),
-                "stage_pending": None,
+                "tag_era": _tag_era_of(r.get("trade_date") or date),
                 "p_start_now": None if r.get("p_start_now") is None else float(r["p_start_now"]),
                 "p_start_next3": None if r.get("p_start_next3") is None else float(r["p_start_next3"]),
                 "p_start_now_primary": (None if r.get("p_start_now_primary") is None

@@ -49,6 +49,7 @@ SQL_FILES = [
     ("观察期", "rotation_observation_schema.sql"),
     ("P5 验收日报", "rotation_acceptance_schema.sql"),
     ("三分验收轨迹", "rotation_axis_validation_schema.sql"),
+    ("覆盖区间缓存", "rotation_coverage_cache_schema.sql"),
     ("模型注册/预测/评估", "rotation_model_schema.sql"),
     ("M2 研究表", "rotation_state_m2_schema.sql"),
 ]
@@ -74,6 +75,7 @@ EXPECTED = [
     ("rotation_observation_daily", "观察期"),
     ("rotation_acceptance_daily", "P5 验收日报"),
     ("rotation_axis_validation_daily", "三分验收轨迹"),
+    ("rotation_coverage_cache", "覆盖区间缓存"),
     ("rotation_model_registry", "模型注册表"),
     ("trade_rotation_state_hmm", "HMM 拟合结果"),
     ("trade_rotation_state_transition", "状态转移矩阵"),

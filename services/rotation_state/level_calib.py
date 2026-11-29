@@ -87,15 +87,7 @@ def _spec(key: str) -> Dict[str, Any]:
 
 
 def _signal_table() -> str:
-    """写读哪张信号表：主口径写主表，影子进程才写后缀表。
-
-    切换主口径后（2026-11-27）默认落 ``rotation_signal_daily``；
-    旧实现按版本名拼后缀表，会让日更时的校准读不到当天的 raw 行。
-    """
-    shadow = os.getenv("ROTATION_SHADOW", "").strip().lower() in (
-        "1", "true", "yes", "on")
-    if shadow:
-        return "rotation_signal_daily_%s" % STATE_VERSION
+    """单一口径只有一张信号长表。"""
     return "rotation_signal_daily"
 
 

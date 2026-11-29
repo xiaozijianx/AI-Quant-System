@@ -2,7 +2,7 @@
 """R5.4 启动/疑似启动组合评估.
 
 不新增专用模型, 复用:
-- 状态模型 3 日 p_next3_ferment + p_next3_advance;
+- 状态模型 3 日走高档概率之和(p_next3_hmm jsonb);
 - E1 事件、T1/T2 观察、启动模型信号;
 - 状态卡已写入的 p_start_now / p_start_next3 / start_state。
 

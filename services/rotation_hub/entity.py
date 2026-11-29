@@ -13,6 +13,7 @@ from services.rotation.rotation_core import execute_query
 from services.rotation.rotation_store import CONCEPT_STORE
 from services.rotation.table_router import rotation_table, state_table
 from services.rotation_state.model import STAGE_LABELS
+from services.rotation_state.tag_era import era_of, note_for
 from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
 from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
 from services.rotation_state.store import get_detail, load_entity_history
@@ -281,6 +282,9 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
             "decision_tag": sc.get("decision_tag_v2") or sc.get("decision_tag"),
             "decision_tag_v2": sc.get("decision_tag_v2"),
             "tag_version": sc.get("tag_version") or "v1",
+            # 标签口径代次(不回填历史, 只标注): 2026-10 前的标签词表与今天不同
+            "tag_era": era_of(actual_date),
+            "tag_era_note": note_for(actual_date),
         })
     # 三分表偶发当日 risk_pct 未写入: 回落 Q4a 风险信号, 避免行答案 Q4a 变成不可用
     if detail.get("risk_pct") is None:

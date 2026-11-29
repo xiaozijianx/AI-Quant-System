@@ -8,8 +8,6 @@
 所以统一收敛为"角色 → 档集合"，由本模块集中声明。11 档的集合是业务判断，
 先给保守初值，再用数据（样本外两切分 + 增量）重标定，不要散落在各处。
 
-另外 ``project_to_six`` 只服务于状态卡的 6 个定宽历史列（p_next1_*/p_next3_*），
-是向后兼容用的**投影**，不是决策口径——决策一律读 p_next1_hmm/p_next3_hmm。
 """
 
 from __future__ import annotations
@@ -17,25 +15,10 @@ from __future__ import annotations
 from typing import Dict, Iterable, Mapping, Tuple
 
 
-SIX = "state_v2"
 HMM = "hmm11"
 
 #: 角色 → 档集合。键必须与对应口径的实际档名一致。
 ROLES: Dict[str, Dict[str, Tuple[str, ...]]] = {
-    SIX: {
-        # 启动段：发酵 + 主升（Q3b 的既有口径，逐字保留）
-        "start": ("ferment", "advance"),
-        # 已在启动段（不算新启动）：发酵 / 主升 / 高潮
-        "started": ("ferment", "advance", "climax"),
-        # 高潮（Q5c 与 _climax 用）
-        "climax": ("climax",),
-        # 退潮（Q4b 用）
-        "ebb": ("ebb",),
-        # 高位家族（_climax 的阶段加成）
-        "hot": ("advance", "climax"),
-        # 弱势家族
-        "weak": ("ice", "ebb", "diverge"),
-    },
     HMM: {
         # 启动段：低位启动 / 中位涨停 / 主升
         # （低位异动是"异动"不是"启动"，故不含；待 P4-2b 用数据复核）
@@ -48,25 +31,6 @@ ROLES: Dict[str, Dict[str, Tuple[str, ...]]] = {
         "weak": ("ice", "mid_shrink", "mid_diverge"),
     },
 }
-
-#: 11 档 → 6 档的**定宽列投影**（纯划分，不重算概率）。
-#: 仅用于 state_card 的 p_next1_*/p_next3_* 六个历史列，保证 v2/B1 老读数不崩。
-PROJECTION_11_TO_6: Dict[str, str] = {
-    "ice": "ice",
-    "low_shift": "ferment",
-    "low_start": "ferment",
-    "mid_shrink": "ebb",
-    "mid_diverge": "diverge",
-    "mid_limit": "advance",
-    "advance": "advance",
-    "climax": "climax",
-    "high_stall": "diverge",
-    "high_flat": "climax",
-    "high_spike": "climax",
-}
-
-SIX_KEYS: Tuple[str, ...] = ("advance", "climax", "diverge", "ebb", "ferment", "ice")
-
 
 def _table(version: str = None) -> Dict[str, Tuple[str, ...]]:
     if version is None:
@@ -126,9 +90,8 @@ HMM_EBB_SRC: Tuple[str, ...] = (
     "mid_limit", "advance", "climax", "high_stall", "high_flat", "high_spike",
 )
 # Q7/Q8 的"机会"门控源: 哪些事件算"接下来会更强"的证据。
-# 六档沿用 2026-11-15 定下的 E1 + 点火; 11 档下 E1 对未来 3 日 burst 的增量
-# 两切分不同号(IS -4.9pp / OOS +3.7pp), 状态迁移 AUC 只有 0.495, 已退出门控。
-OPP_GATE_SIX: Tuple[str, ...] = ("E1", "T1T2")
+# 六档时代的 E1 + 点火门控已废: 11 档下 E1 对未来 3 日 burst 的增量两切分不同号
+# (IS -4.9pp / OOS +3.7pp), 状态迁移 AUC 只有 0.495。
 # 11 档: B0/T1T2 是"强势机会"(burst 0.43~0.45), E5 是"机会观察"(0.224)。
 # E2 虽然两切分同号(+7.2/+1.3)但弱且在 2026-10~11 窗口内为负(-2.5pp),
 # 只保留在 Q7 机会权重里给分, 不进 Q8 的门控, 免得把"机会观察"稀释成基线。
@@ -140,18 +103,12 @@ OPP_WATCH_HMM: Tuple[str, ...] = ("B3", "B1b", "E2")
 
 def opp_watch_sources(version: str = None) -> Tuple[str, ...]:
     """Q7 观察类事件源(不进机会主口径, 只做可见的佐证)。"""
-    v = version or "hmm11"
-    return OPP_WATCH_HMM if v == "hmm11" else ("E4", "B2")
+    return OPP_WATCH_HMM
 
 
 def opp_gate_sources(version: str = None) -> Tuple[str, ...]:
-    """Q7/Q8 机会门控源; version 缺省时按当前口径。"""
-    v = version or "hmm11"
-    return OPP_GATE_HMM if v == "hmm11" else OPP_GATE_SIX
-
-
-def _is_hmm_role() -> bool:
-    return True
+    """Q7/Q8 机会门控源(单一口径)。"""
+    return OPP_GATE_HMM
 
 
 def rank_of(stage: str):
@@ -227,18 +184,3 @@ def ebb_prob(dist: Mapping[str, float], stage: str):
     return _sum_keys(dist, targets), targets
 
 
-def project_to_six(dist: Mapping[str, float],
-                   keys: Iterable[str] = SIX_KEYS) -> Dict[str, float]:
-    """把 11 档分布投影到 6 档定宽列；已经吻合的键原样保留。"""
-    out = {k: 0.0 for k in keys}
-    if not dist:
-        return out
-    for k, v in dist.items():
-        try:
-            val = float(v)
-        except (TypeError, ValueError):
-            continue
-        target = PROJECTION_11_TO_6.get(k, k)
-        if target in out:
-            out[target] += val
-    return out

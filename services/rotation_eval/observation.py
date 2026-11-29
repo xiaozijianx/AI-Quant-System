@@ -128,7 +128,7 @@ def _evaluate_hmm(st: Dict[str, Any]) -> Dict[str, Any]:
     """11 档观察期评估: 概率矩阵取状态卡的 p_next1_hmm / p_next3_hmm(jsonb),
     真实去向取 stage_v2(state_version=hmm11) 的次日/3 日档位。
 
-    六档分支读的是卡片 12 个定宽列(p_next1_advance…), 11 档下这些列只是
+    六档分支读的是卡片 12 个定宽列(p_next1_*), 11 档下这些列只是
     project_to_six 的投影, 拿它算 11 档命中率会把"投影恰好相同"记成正确,
     所以这里必须走 jsonb 原件。
     """

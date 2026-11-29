@@ -1,6 +1,6 @@
 -- R5.1 每个概念每天的状态卡: 输出优先, 核心字段不允许空白
 -- 2026-11-28 单一口径: 状态只有 HMM 11 档一套。
---   六档定宽概率(p_next1_*/p_next3_*)、current_stage_six、B1 复合状态列全部移除,
+--   六档定宽概率列、旧六档状态列、B1 复合状态列全部移除,
 --   状态与转移概率只保留 *_hmm 列(jsonb 存 11 档分布, 不写 11 个定宽列)。
 CREATE TABLE IF NOT EXISTS rotation_state_card_daily (
     trade_date        date        NOT NULL,

@@ -11,8 +11,9 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -118,8 +119,97 @@ _DB_CONFIG = {
 }
 
 
-def get_connection():
+# ---------------------------------------------------------------
+# 连接池
+# 为什么需要: overview 一次要发 30+ 条小查询, 每条 `psycopg2.connect`
+# 在本机约 42ms(实测 37 次连接 1.56s), 页面 15s 里有相当一部分是建连。
+# 连接仍然"看起来"用一次就关: 调用方照旧 `conn.close()`, 实际是归还池子。
+# 关闭方式: ROTATION_DB_POOL_MAX=0。
+# ---------------------------------------------------------------
+_POOL_MAX = int((_env.get("ROTATION_DB_POOL_MAX") or "8").strip() or "8")
+_POOL: List[Any] = []
+_POOL_LOCK = threading.Lock()
+
+
+def _acquire():
+    if _POOL_MAX <= 0:
+        return psycopg2.connect(**_DB_CONFIG)
+    with _POOL_LOCK:
+        while _POOL:
+            conn = _POOL.pop()
+            if not getattr(conn, "closed", 1):
+                return conn
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
     return psycopg2.connect(**_DB_CONFIG)
+
+
+def _release(conn) -> None:
+    # 归还前必须结束事务: 否则下一位使用者会继承未提交的状态/锁
+    try:
+        if getattr(conn, "closed", 1):
+            raise psycopg2.InterfaceError("closed")
+        conn.rollback()
+    except Exception:  # noqa: BLE001
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    if _POOL_MAX <= 0:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    with _POOL_LOCK:
+        if len(_POOL) < _POOL_MAX:
+            _POOL.append(conn)
+            return
+    try:
+        conn.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class _PooledConnection:
+    """psycopg2 连接的薄包装: 属性全转发, close() 改为归还池子。"""
+
+    __slots__ = ("_conn", "_returned")
+
+    def __init__(self, conn):
+        object.__setattr__(self, "_conn", conn)
+        object.__setattr__(self, "_returned", False)
+
+    def __getattr__(self, name):
+        return getattr(object.__getattribute__(self, "_conn"), name)
+
+    def __setattr__(self, name, value):
+        setattr(object.__getattribute__(self, "_conn"), name, value)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.commit()
+        else:
+            self.rollback()
+        self.close()
+        return False
+
+    def close(self):
+        if object.__getattribute__(self, "_returned"):
+            return
+        object.__setattr__(self, "_returned", True)
+        _release(object.__getattribute__(self, "_conn"))
+
+
+def get_connection():
+    """取连接(优先复用池内连接); 用法与 psycopg2.connect 相同, close() 即归还。"""
+    return _PooledConnection(_acquire())
 
 
 def execute_query(sql, params=None):
