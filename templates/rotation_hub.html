@@ -1930,7 +1930,7 @@
                          x-text="threeAxisData.validation_note || ''"></div>
                     <template x-if="threeAxisData.validation && threeAxisData.validation.ok">
                         <div class="space-y-2">
-                        <div class="grid grid-cols-1 md:grid-cols-4 gap-2">
+                        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-2">
                             <div class="rounded border px-2 py-1">
                                 <div class="text-[10px] text-gray-500">共动（Spearman）</div>
                                 <div class="text-[11px]"
@@ -1943,23 +1943,32 @@
                                             + '：最大 |corr| ' + fmtNum(threeAxisData.validation.corr_max, 3) + '（阈值 < 0.6）'"></div>
                             </div>
                             <div class="rounded border px-2 py-1">
-                                <div class="text-[10px] text-gray-500">机会轴（未来 5 日超额）</div>
+                                <div class="text-[10px] text-gray-500">机会轴 · 结构口径（能预测上行迁移）</div>
                                 <div class="text-[11px]"
-                                     x-text="'AUC(超额) ' + fmtNum(threeAxisData.validation.opportunity?.anchor_auc_excess5?.auc, 3)
-                                            + ' · AUC(绝对) ' + fmtNum(threeAxisData.validation.opportunity?.anchor_auc_up5?.auc, 3)
-                                            + ' · 顶/底 ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom?.diff, 2) + 'pp'"></div>
+                                     x-text="'AUC ' + fmtNum(threeAxisData.validation.opportunity?.structure?.auc, 3)
+                                            + '（n=' + fmtNum(threeAxisData.validation.opportunity?.structure?.n, 0)
+                                            + '，基率 ' + fmtNum(threeAxisData.validation.opportunity?.structure?.base, 3) + '）'"></div>
+                                <div class="text-[10px] text-gray-500" x-show="threeAxisData.validation.opportunity?.stage_derived">
+                                    机会分在 11 档内完全相同 → 只能作档位标签，不能同档位排序
+                                </div>
                                 <div class="text-[10px] text-gray-500"
-                                     x-text="'95% CI ' + fmtNum(threeAxisData.validation.opportunity?.ci?.[0], 3)
-                                            + ' ~ ' + fmtNum(threeAxisData.validation.opportunity?.ci?.[1], 3)"
+                                     x-text="'历史存储值 vs 当前定义 corr ' + fmtNum(threeAxisData.validation.opportunity?.stored_vs_current?.corr, 3)"
+                                     x-show="threeAxisData.validation.opportunity?.stored_vs_current?.corr != null"></div>
+                            </div>
+                            <div class="rounded border px-2 py-1">
+                                <div class="text-[10px] text-gray-500">机会轴 · 收益口径（5 日超额）</div>
+                                <div class="text-[11px]"
+                                     x-text="'顶/底十分位差 ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom?.diff, 2) + 'pp'"></div>
+                                <div class="text-[10px] text-gray-500"
+                                     x-text="'95% CI ' + fmtNum(threeAxisData.validation.opportunity?.ci?.[0], 2)
+                                            + ' ~ ' + fmtNum(threeAxisData.validation.opportunity?.ci?.[1], 2) + 'pp'"
                                      x-show="threeAxisData.validation.opportunity?.ci"></div>
                                 <div class="text-[10px] text-gray-500"
-                                     x-text="'绝对口径 顶/底 ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom_abs?.top, 2)
-                                            + ' / ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom_abs?.bottom, 2)
-                                            + 'pp（差 ' + fmtNum(threeAxisData.validation.opportunity?.top_bottom_abs?.diff, 2) + 'pp）'"></div>
+                                     x-text="'窗口 60/120/160 日 diff ' + (function(w){ if(!w) return '-'; return [60,120,160].map(function(k){ return fmtNum(w[k] && w[k].opportunity_diff, 2); }).join(' / '); })(threeAxisData.validation.windows) + 'pp（≥2 窗为正才算稳）'"></div>
                                 <div class="text-[10px]"
                                      :class="threeAxisData.validation.opportunity?.pass ? 'text-green-700' : 'text-amber-700'"
                                      x-text="threeAxisData.validation.opportunity?.status === 'validated'
-                                            ? '通过：CI 下界 > 0' : '未通过：CI 下界未站上 0'"></div>
+                                            ? '通过：CI 下界 > 0' : '未通过：收益口径无正向 edge（结构口径仍有效）'"></div>
                             </div>
                             <div class="rounded border px-2 py-1">
                                 <div class="text-[10px] text-gray-500">风险轴（5 日路径回撤≤-8%）</div>
@@ -1977,21 +1986,23 @@
                             </div>
                             <div class="rounded border px-2 py-1">
                                 <div class="text-[10px] text-gray-500">矩阵（同档位增量 · 主判据）</div>
-                                <div class="text-[11px]"
-                                     x-text="'控制 11 档后 高机会分 vs 低：' + fmtNum(threeAxisData.validation.matrix?.same_stage?.diff, 2) + 'pp'"></div>
-                                <div class="text-[10px] text-gray-500"
-                                     x-text="'95% CI ' + fmtNum(threeAxisData.validation.matrix?.same_stage?.ci?.[0], 2)
-                                            + ' ~ ' + fmtNum(threeAxisData.validation.matrix?.same_stage?.ci?.[1], 2) + 'pp'
-                                            + ' · 档位为正 ' + (threeAxisData.validation.matrix?.same_stage?.stages_positive || '-')
-                                            + ' · n=' + fmtNum(threeAxisData.validation.matrix?.same_stage?.hi_rows, 0)"
-                                     x-show="threeAxisData.validation.matrix?.same_stage?.ci"></div>
+                                <template x-if="threeAxisData.validation.matrix?.status !== 'unavailable'">
+                                    <div>
+                                        <div class="text-[11px]"
+                                             x-text="'控制 11 档后 高机会分 vs 低：' + fmtNum(threeAxisData.validation.matrix?.same_stage?.diff, 2) + 'pp'"></div>
+                                        <div class="text-[10px] text-gray-500"
+                                             x-text="'95% CI ' + fmtNum(threeAxisData.validation.matrix?.same_stage?.ci?.[0], 2)
+                                                    + ' ~ ' + fmtNum(threeAxisData.validation.matrix?.same_stage?.ci?.[1], 2) + 'pp'
+                                                    + ' · 档位为正 ' + (threeAxisData.validation.matrix?.same_stage?.stages_positive || '-')
+                                                    + ' · 窗口 ' + (threeAxisData.validation.matrix?.same_stage?.windows_positive || '-')"></div>
+                                    </div>
+                                </template>
+                                <div class="text-[10px] text-amber-700"
+                                     x-show="threeAxisData.validation.matrix?.status === 'unavailable'"
+                                     x-text="threeAxisData.validation.matrix?.reason || '不可识别'"></div>
                                 <div class="text-[10px] text-gray-400"
                                      x-text="'参考·跨桶 ' + fmtNum(threeAxisData.validation.matrix?.cross_bucket?.focus, 2) + 'pp vs 强度 Top10 '
                                             + fmtNum(threeAxisData.validation.matrix?.cross_bucket?.strength_top, 2) + 'pp（含 beta 差，不进 gate）'"></div>
-                                <div class="text-[10px]"
-                                     :class="threeAxisData.validation.matrix?.pass ? 'text-green-700' : 'text-amber-700'"
-                                     x-text="(threeAxisData.validation.matrix?.pass ? '通过' : '未通过')
-                                            + '：' + (threeAxisData.validation.matrix?.reason || (threeAxisData.validation.matrix?.pass ? '同档位增量 CI 下界 > 0' : '同档位增量不足'))"></div>
                             </div>
                         </div>
                         <div class="text-[10px] text-gray-400"
@@ -2004,7 +2015,7 @@
                                     <thead><tr class="text-gray-500">
                                         <th class="text-left py-1 pr-2">日期</th><th class="text-right pr-2">gate</th>
                                         <th class="text-right pr-2">共动</th><th class="text-right pr-2">机会差</th>
-                                        <th class="text-right pr-2">风险 AUC</th><th class="text-right pr-2">矩阵增量(同档)</th>
+                                        <th class="text-right pr-2">风险 AUC</th><th class="text-right pr-2">矩阵增量(同档)</th><th class="text-right pr-2">窗口稳健</th>
                                     </tr></thead>
                                     <tbody>
                                         <template x-for="h in threeAxisData.validation_history.slice(-10)" :key="h.d">
@@ -2014,7 +2025,7 @@
                                                 <td class="text-right pr-2" x-text="h.correlation_pass ? '✓' : '✗'"></td>
                                                 <td class="text-right pr-2" x-text="fmtNum(h.opportunity_diff, 2)"></td>
                                                 <td class="text-right pr-2" x-text="fmtNum(h.risk_auc, 3)"></td>
-                                                <td class="text-right pr-2" x-text="fmtNum(h.matrix_same_stage, 2)"></td>
+                                                <td class="text-right pr-2" x-text="fmtNum(h.matrix_same_stage, 2)"></td><td class="text-right pr-2" x-text="h.window_robust === true ? '✓' : (h.window_robust === false ? '✗' : '-')"></td>
                                             </tr>
                                         </template>
                                     </tbody>

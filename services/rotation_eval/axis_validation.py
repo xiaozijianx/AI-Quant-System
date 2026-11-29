@@ -39,8 +39,11 @@ import pandas as pd
 from services.rotation.rotation_core import execute_query, get_connection
 from services.rotation_state.versions import STATE_VERSION
 
-VALIDATION_VERSION = 3
+VALIDATION_VERSION = 4
 WINDOW_DAYS = 120         # 复算窗口: 最近 N 个交易日
+WINDOWS = (60, 120, 160)  # 稳健性: 同一套判据在三个窗口各算一次, 至少 2 个同号才算稳
+STAGE_HORIZON = 10        # 结构机会的标签: 未来 N 日内是否上行迁移(档位 rank 变大)
+MAX_WINDOW = max(WINDOWS)
 FORMAL_DAYS = 20          # “正式段”: 最近 N 个交易日（仅作展示, 不进 gate）
 DD_THRESHOLD = -0.08      # 风险锚点: 未来 5 日路径最大回撤 ≤ -8%
 AUC_MIN = 0.55            # 风险轴门槛（同时要求区间下界 ≥ 0.5）
@@ -61,6 +64,8 @@ PARAMS = {
     "auc_min": AUC_MIN,
     "corr_max": CORR_MAX,
     "boot_reps": BOOT_REPS,
+    "windows": list(WINDOWS),
+    "stage_horizon": STAGE_HORIZON,
 }
 
 
@@ -80,7 +85,7 @@ def _load_axes(dates: List[str]) -> pd.DataFrame:
     return pd.DataFrame(execute_query(
         """
         SELECT trade_date::text AS d, concept_code, strength_pct,
-               opportunity_pct, risk_pct, decision_tag
+               opportunity_pct AS opp_stored, risk_pct, decision_tag
         FROM rotation_score_daily
         WHERE trade_date BETWEEN %s AND %s
         """, (dates[0], dates[-1])))
@@ -173,6 +178,59 @@ def _quantile_diff(score: np.ndarray, excess: np.ndarray,
     return float((top.mean() - bot.mean()) * 100), int(len(top)), int(len(bot))
 
 
+def _load_stages(dates: List[str]) -> pd.DataFrame:
+    """11 档档位序列（结构机会的标签要用它算"未来 N 日是否上行迁移"）。"""
+    if not dates:
+        return pd.DataFrame()
+    return pd.DataFrame(execute_query(
+        """
+        SELECT trade_date::text AS d, entity_key AS concept_code, stage
+        FROM trade_rotation_state_stage_v2
+        WHERE state_version = %s AND entity_type = 'concept'
+          AND trade_date BETWEEN %s AND %s
+        """, (STATE_VERSION, dates[0], dates[-1])))
+
+
+def _forward_up_label(st: pd.DataFrame, horizon: int = STAGE_HORIZON) -> pd.DataFrame:
+    """未来 N 日是否上行迁移（档位 rank 变大）。返回 d/concept_code/up。
+
+    "上行迁移"是 Q7 的原生问题, 与"未来 5 日涨不涨"是两件事: 结构机会只回答前者。
+    """
+    from services.rotation_state.state_roles import HMM_LADDER
+
+    rank = {s: i for i, s in enumerate(HMM_LADDER)}
+    st = st.copy()
+    st["rk"] = st["stage"].map(rank)
+    st = st.sort_values(["concept_code", "d"])
+    st["rk_fwd"] = st.groupby("concept_code")["rk"].shift(-horizon)
+    st["up"] = (st["rk_fwd"] > st["rk"]).astype(float)
+    return st[["d", "concept_code", "up"]]
+
+
+def _same_stage_point(j: pd.DataFrame) -> Optional[float]:
+    """同档位增量（点估计）: 每档 机会分≥HI vs <HI 的 5 日超额差, 按 hi 行数加权。"""
+    from services.rotation_eval.three_axis import HMM_OPP_HI
+
+    j = j[j["stage11"].notna() & j["excess5"].notna()
+          & j["opportunity_pct"].notna()]
+    if j.empty:
+        return None
+    j = j.assign(hi=j["opportunity_pct"] >= HMM_OPP_HI)
+    g = j.groupby(["stage11", "hi"])["excess5"].agg(["sum", "size"])
+    acc = wt = 0.0
+    for s in g.index.get_level_values(0).unique():
+        try:
+            hs, hn = float(g.loc[(s, True), "sum"]), float(g.loc[(s, True), "size"])
+            ls, ln = float(g.loc[(s, False), "sum"]), float(g.loc[(s, False), "size"])
+        except KeyError:
+            continue
+        if hn <= 0 or ln <= 0:
+            continue
+        acc += (hs / hn - ls / ln) * hn
+        wt += hn
+    return (acc / wt * 100) if wt else None
+
+
 def _cluster_bootstrap(
     day_ids: np.ndarray,
     arrays: Dict[str, np.ndarray],
@@ -239,6 +297,7 @@ CREATE TABLE IF NOT EXISTS {TABLE} (
     matrix_focus double precision, matrix_strength_top double precision,
     matrix_same_stage double precision,
     matrix_ci_low double precision, matrix_ci_high double precision,
+    window_robust boolean,
     rows integer, days integer, version integer, payload jsonb
 )
 """
@@ -246,6 +305,8 @@ CREATE TABLE IF NOT EXISTS {TABLE} (
 ALTERS = (
     f"ALTER TABLE {TABLE} "
     "ADD COLUMN IF NOT EXISTS matrix_same_stage double precision",
+    f"ALTER TABLE {TABLE} "
+    "ADD COLUMN IF NOT EXISTS window_robust boolean",
 )
 
 
@@ -285,10 +346,10 @@ def _save(val: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
                         opportunity_diff, opportunity_ci_low, opportunity_ci_high,
                         risk_auc, risk_auc_ci_low, risk_auc_ci_high,
                         matrix_focus, matrix_strength_top, matrix_same_stage,
-                        matrix_ci_low, matrix_ci_high,
+                        matrix_ci_low, matrix_ci_high, window_robust,
                         rows, days, version, payload)
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
-                            %s,%s,%s,%s,%s)
+                            %s,%s,%s,%s,%s,%s)
                     ON CONFLICT (trade_date) DO UPDATE SET
                         generated_at = now(),
                         gate = EXCLUDED.gate,
@@ -307,6 +368,7 @@ def _save(val: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
                         matrix_same_stage = EXCLUDED.matrix_same_stage,
                         matrix_ci_low = EXCLUDED.matrix_ci_low,
                         matrix_ci_high = EXCLUDED.matrix_ci_high,
+                        window_robust = EXCLUDED.window_robust,
                         rows = EXCLUDED.rows, days = EXCLUDED.days,
                         version = EXCLUDED.version, payload = EXCLUDED.payload
                     """,
@@ -316,6 +378,8 @@ def _save(val: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
                      r.get("auc"), rci[0], rci[1],
                      m.get("focus"), m.get("strength_top"), ss_diff,
                      mci[0], mci[1],
+                     bool(val.get("window_robust", {}).get("opportunity")
+                          and val.get("window_robust", {}).get("matrix")),
                      val["rows"], val["days"], val["version"],
                      json.dumps(val, ensure_ascii=False)))
             conn.commit()
@@ -331,7 +395,7 @@ def history(days: int = 30) -> List[Dict[str, Any]]:
             SELECT trade_date::text AS d, gate, correlation_pass,
                    opportunity_pass, risk_pass, matrix_pass,
                    opportunity_diff, risk_auc, matrix_focus, matrix_strength_top,
-                   matrix_same_stage
+                   matrix_same_stage, window_robust
             FROM {TABLE}
             ORDER BY trade_date DESC LIMIT %s
             """, (days,))
@@ -350,29 +414,88 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
     if not end:
         return {"ok": False, "message": "无三轴数据"}
 
-    dates = _dates(end, days)
-    if len(dates) < 20:
-        return {"ok": False, "message": f"三轴数据不足({len(dates)} 日)"}
+    all_dates = _dates(end, max(MAX_WINDOW, days))
+    if len(all_dates) < 20:
+        return {"ok": False, "message": f"三轴数据不足({len(all_dates)} 日)"}
+    dates = all_dates[-min(days, len(all_dates)):]
 
-    ax = _load_axes(dates)
-    rt = _load_returns(dates)
+    ax = _load_axes(all_dates)
+    rt = _load_returns(all_dates)
     if ax.empty or rt.empty:
         return {"ok": False, "message": "三轴或行情数据为空"}
 
-    df = ax.merge(rt, on=["d", "concept_code"], how="left")
-    df["strength_pct"] = pd.to_numeric(df["strength_pct"], errors="coerce")
-    df["opportunity_pct"] = pd.to_numeric(df["opportunity_pct"], errors="coerce")
-    df["risk_pct"] = pd.to_numeric(df["risk_pct"], errors="coerce")
-    df["ret5"] = pd.to_numeric(df["ret5"], errors="coerce")
-    df["mdd5"] = pd.to_numeric(df["mdd5"], errors="coerce")
-    df = df[df["ret5"].notna()].copy()
-    if df.empty:
+    dfw = ax.merge(rt, on=["d", "concept_code"], how="left")
+    dfw["strength_pct"] = pd.to_numeric(dfw["strength_pct"], errors="coerce")
+    dfw["opp_stored"] = pd.to_numeric(dfw["opp_stored"], errors="coerce")
+    dfw["risk_pct"] = pd.to_numeric(dfw["risk_pct"], errors="coerce")
+    dfw["ret5"] = pd.to_numeric(dfw["ret5"], errors="coerce")
+    dfw["mdd5"] = pd.to_numeric(dfw["mdd5"], errors="coerce")
+    dfw = dfw[dfw["ret5"].notna()].copy()
+    if dfw.empty:
         return {"ok": False, "message": "无可对齐的未来收益样本"}
 
     # 超额收益: 相对当日截面均值（机会轴与矩阵统一用它, 不混用绝对收益）
-    df["excess5"] = df["ret5"] - df.groupby("d")["ret5"].transform("mean")
-    df["tag"] = df["decision_tag"].where(df["decision_tag"].astype(str).str.len() > 0)
-    df = df.reset_index(drop=True)
+    dfw["excess5"] = dfw["ret5"] - dfw.groupby("d")["ret5"].transform("mean")
+    dfw["tag"] = dfw["decision_tag"].where(dfw["decision_tag"].astype(str).str.len() > 0)
+    dfw = dfw.reset_index(drop=True)
+
+    # ---- 结构机会口径（参考, 不进 gate）----
+    # Q7 的原生问题是"未来 N 日会不会上行迁移", 收益口径问的是"未来 5 日涨不涨";
+    # 两个数分开摆, 避免把"结构上行概率高"误读成"能赚钱"。
+    st_all = _load_stages(all_dates)
+    if not st_all.empty:
+        dfw = dfw.merge(st_all.rename(columns={"stage": "stage11"}),
+                        on=["d", "concept_code"], how="left")
+    else:
+        dfw["stage11"] = None
+
+    # 机会轴必须**按当前定义实时复算**: rotation_score_daily.opportunity_pct 在
+    # 2026-11 之前写的是旧定义(截面排名, 均值 0.06~0.08), 与当前概率定义相关性≈0;
+    # 直接拿历史列做验收等于在验一个已经退役的口径。风险/强度两轴经抽样核对
+    # 与当前定义逐日相关系数 1.0, 继续读历史列。
+    drift: Optional[float] = None
+    try:
+        from services.rotation_eval.three_axis import _hmm_up10
+        up10 = _hmm_up10()
+        dfw["opportunity_pct"] = pd.to_numeric(
+            dfw["stage11"].map(up10), errors="coerce")
+        mm = dfw["opportunity_pct"].notna() & dfw["opp_stored"].notna()
+        if int(mm.sum()) > 100:
+            drift = round(float(dfw.loc[mm, ["opportunity_pct", "opp_stored"]]
+                                .corr().iloc[0, 1]), 4)
+    except Exception:  # noqa: BLE001
+        dfw["opportunity_pct"] = dfw["opp_stored"]
+
+    # 机会轴是否只是档位的单调映射（是 → 同档位内所有人得分相同, "同档位增量"不可识别）
+    opp_identifiable = True
+    opp_distinct = 0
+    if "stage11" in dfw.columns and dfw["stage11"].notna().any():
+        nun = dfw.groupby("stage11")["opportunity_pct"].nunique(dropna=True)
+        opp_distinct = int(dfw["opportunity_pct"].nunique(dropna=True))
+        opp_identifiable = bool(len(nun) and int(nun.max()) > 1)
+
+    # ---- 结构机会口径（参考, 不进 gate）----
+    structure: Dict[str, Any] = {
+        "auc": None, "n": 0, "base": None, "horizon": STAGE_HORIZON,
+        "note": f"结构口径(参考): 机会分对'未来 {STAGE_HORIZON} 日是否上行迁移'的 AUC",
+    }
+    if not st_all.empty:
+        try:
+            lab = _forward_up_label(st_all)
+            sx = dfw.merge(lab, on=["d", "concept_code"], how="left")
+            sx = sx[sx["up"].notna() & sx["opportunity_pct"].notna()]
+            if len(sx) >= 500:
+                auc_st = _auc(sx["opportunity_pct"].to_numpy(dtype=float),
+                              sx["up"].to_numpy(dtype=int))
+                structure.update({
+                    "auc": None if auc_st is None else round(auc_st, 4),
+                    "n": int(len(sx)),
+                    "base": round(float(sx["up"].mean()), 4),
+                })
+        except Exception:  # noqa: BLE001
+            pass
+
+    df = dfw[dfw["d"] >= dates[0]].copy()
 
     n = int(len(df))
     tagged = int(df["tag"].notna().sum())
@@ -446,6 +569,28 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
         "focus_flag": focus_flag,
     })
 
+    # ---- 窗口稳健性: 同一套判据在 60/120/160 日各算一次（点估计, 不重复 bootstrap）----
+    windows: Dict[str, Any] = {}
+    for w in WINDOWS:
+        if len(all_dates) < w:
+            continue
+        sw = dfw[dfw["d"] >= all_dates[-w]]
+        od, _, _ = _quantile_diff(sw["opportunity_pct"].to_numpy(dtype=float),
+                                  sw["excess5"].to_numpy(dtype=float))
+        ssd = None
+        if "stage11" in sw.columns:
+            ssd = _same_stage_point(sw)
+        windows[str(w)] = {
+            "opportunity_diff": None if od is None else round(od, 3),
+            "same_stage": None if ssd is None else round(ssd, 3),
+            "rows": int(len(sw)),
+        }
+    n_w = len(windows)
+    opp_w_ok = sum(1 for v in windows.values() if (v["opportunity_diff"] or 0) > 0)
+    ss_w_ok = sum(1 for v in windows.values() if (v["same_stage"] or 0) > 0)
+    opp_robust = n_w >= 2 and opp_w_ok >= 2
+    ss_robust = n_w >= 2 and ss_w_ok >= 2
+
     opp_ci = ci["opportunity_diff"]
     opportunity = {
         "anchor_auc_up5": {"auc": None if auc_o_abs is None else round(auc_o_abs, 4),
@@ -463,10 +608,23 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
                            "diff": None if (abs_top is None or abs_bot is None)
                            else round(abs_top - abs_bot, 3),
                            "metric": "ret5 (绝对收益, 与超额口径并列展示以免混淆)"},
+        "structure": structure,
+        "stage_derived": (not opp_identifiable),
+        "distinct_values": opp_distinct,
+        "stored_vs_current": {
+            "corr": drift,
+            "note": "rotation_score_daily.opportunity_pct 旧定义(2026-11 前为截面排名)与当前概率定义的相关性; "
+                    "验收一律用当前定义实时复算, 历史列只作漂移参照",
+        },
+        "windows": {k: v["opportunity_diff"] for k, v in windows.items()},
+        "windows_positive": f"{opp_w_ok}/{n_w}",
+        "robust_pass": opp_robust,
         "ci": [None if v is None else round(v, 3) for v in opp_ci],
-        "note": "通过 = 顶/底十分位 5 日超额差的 95% 区间下界 > 0",
+        "note": "通过 = 顶/底十分位 5 日超额差的 95% 区间下界 > 0, "
+                "且 3 个窗口(60/120/160 日)中至少 2 个为正",
         "status": "unavailable" if not opp_diff else (
-            "validated" if (opp_ci[0] is not None and opp_ci[0] > 0) else "observed"),
+            "validated" if (opp_ci[0] is not None and opp_ci[0] > 0 and opp_robust)
+            else "observed"),
     }
     risk_ci = ci["risk_auc"]
     risk = {
@@ -499,16 +657,17 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
                           "stages_positive": "0/0", "days": 0,
                           "note": f"同档位内 机会分≥{HMM_OPP_HI:.2f} vs <{HMM_OPP_HI:.2f} 的 5 日超额差, "
                                   "按 hi 行数加权; 主判据, 通过 = 区间下界 > 0"}
+    ss_error: Optional[str] = None
     try:
-        st = pd.DataFrame(execute_query(
-            """
-            SELECT trade_date::text AS d, entity_key AS concept_code, stage
-            FROM trade_rotation_state_stage_v2
-            WHERE state_version = %s AND trade_date BETWEEN %s AND %s
-            """, (STATE_VERSION, dates[0], dates[-1])))
-        if not st.empty:
-            j = df.merge(st.rename(columns={"stage": "stage11"}),
-                         on=["d", "concept_code"], how="left")
+        if not opp_identifiable:
+            raise RuntimeError(
+                "机会轴在当前定义下是档位的单调映射（同档位内取值完全相同）, "
+                "同档位增量不可识别")
+        # 档位已在 compute 早期并进 df（stage11），这里直接复用, 避免二次查询与列冲突
+        j = df.copy()
+        if "stage11" not in j.columns:
+            j["stage11"] = None
+        if j["stage11"].notna().any():
             j = j[j["stage11"].notna() & j["excess5"].notna()
                   & j["opportunity_pct"].notna()].copy()
             j["hi"] = j["opportunity_pct"] >= HMM_OPP_HI
@@ -584,13 +743,19 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
                 "note": (f"同档位内 机会分≥{HMM_OPP_HI:.2f} vs <{HMM_OPP_HI:.2f} 的 5 日超额差, "
                          "整窗 pooled 后按 hi 行数加权; 主判据, 通过 = 区间下界 > 0"),
             }
-    except Exception:  # noqa: BLE001
-        pass
-    ss_pass = (ss["ci"][0] is not None and ss["ci"][0] > 0 and (ss["diff"] or 0) > 0)
+    except Exception as e:  # noqa: BLE001
+        ss_error = (str(e) if isinstance(e, RuntimeError)
+                    else f"{type(e).__name__}: {e}")
+    if ss["rows"]:
+        ss["windows"] = {k: v["same_stage"] for k, v in windows.items()}
+        ss["windows_positive"] = f"{ss_w_ok}/{n_w}"
+        ss["robust_pass"] = ss_robust
+        ss["note"] += f"; 三个窗口 {ss_w_ok}/{n_w} 为正, 至少 2 窗为正才算稳"
+    ss_pass = (ss["ci"][0] is not None and ss["ci"][0] > 0
+               and (ss["diff"] or 0) > 0 and ss_robust)
     mci = ci["matrix_diff"]
-    matrix_reason = None
-    if not ss["rows"]:
-        matrix_reason = "同档位样本不足, 无法计算增量"
+    matrix_reason = ss_error or (None if ss["rows"]
+                                 else "同档位样本不足, 无法计算增量")
     matrix = {
         "tag_stats": tag_stats,
         "primary": "same_stage",
@@ -629,13 +794,18 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
         "correlation": corr, "corr_max": None if corr_max is None else round(corr_max, 4),
         "correlation_pass": correlation_pass,
         "opportunity": opportunity, "risk": risk, "matrix": matrix,
+        "windows": windows,
+        "window_robust": {"opportunity": opp_robust, "matrix": ss_robust,
+                          "n": n_w, "positive": {"opportunity": f"{opp_w_ok}/{n_w}",
+                                                 "matrix": f"{ss_w_ok}/{n_w}"}},
         "pass_count": int(score),
         "gate": bool(correlation_pass and opportunity["pass"]
                      and risk["pass"] and matrix["pass"]),
         "scope": (f"11 档口径实时复算: rotation_score_daily(S/R/O) × "
-                  f"concept_daily_corrected_v3 未来收益; 窗口 {dates[0]}~{dates[-1]}"
-                  f"（{len(dates)} 日）; 风险近期段 {formal_from}~{dates[-1]}; "
-                  f"日簇 bootstrap {BOOT_REPS} 次; 焦点组 = {focus_tag or '-'}"),
+                  f"concept_daily_corrected_v3 未来收益; 主窗口 {dates[0]}~{dates[-1]}"
+                  f"（{len(dates)} 日）, 稳健性窗口 {list(WINDOWS)}; 风险近期段 {formal_from}~{dates[-1]}; "
+                  f"日簇 bootstrap {BOOT_REPS} 次; 焦点组 = {focus_tag or '-'}; "
+                  f"结构机会 = 机会分对'未来 {STAGE_HORIZON} 日上行迁移'的 AUC(参考)"),
         "generated_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
     val["saved"], val["save_error"] = _save(val)
