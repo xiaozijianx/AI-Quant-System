@@ -1,15 +1,11 @@
--- M2: 生命周期多维字段 + 板块成员快照 (共享基础设施)
-ALTER TABLE trade_rotation_state_daily
-    ADD COLUMN IF NOT EXISTS breadth_up_ratio numeric(10, 6),
-    ADD COLUMN IF NOT EXISTS breadth_ma20_ratio numeric(10, 6),
-    ADD COLUMN IF NOT EXISTS breadth_coverage numeric(10, 6),
-    ADD COLUMN IF NOT EXISTS turnover_pct numeric(10, 6),
-    ADD COLUMN IF NOT EXISTS leader_amount_ratio numeric(10, 6),
-    ADD COLUMN IF NOT EXISTS leader_changed boolean,
-    ADD COLUMN IF NOT EXISTS state_score numeric(10, 6),
-    ADD COLUMN IF NOT EXISTS confidence numeric(10, 6),
-    ADD COLUMN IF NOT EXISTS inputs jsonb;
-
+-- 板块成员快照（M2 研究期建的共享表，仍在被概念轮动/板块分析使用）
+--
+-- 历史：本文件原来还负责给 trade_rotation_state_daily 补 9 个生命周期字段
+--       （breadth_* / turnover_pct / leader_amount_ratio / leader_changed /
+--       state_score / confidence / inputs）。那张表已改名为
+--       trade_rotation_state_base，这 9 列现在直接写在
+--       rotation_state_schema.sql 的建表语句里，因此这里不再重复 ALTER
+--       （否则新库会因为找不到旧表名而报 UndefinedTable）。
 CREATE TABLE IF NOT EXISTS trade_sector_member_snapshot (
     trade_date   date         NOT NULL,
     sector_level integer      NOT NULL DEFAULT 2,
