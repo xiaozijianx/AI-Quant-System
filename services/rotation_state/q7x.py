@@ -217,6 +217,26 @@ def train(start: str = "2025-01-13", end: str = "2026-11-27",
     }
 
 
+_TRAIN_END_CACHE: Dict[str, Any] = {}
+
+
+def train_end() -> Optional[str]:
+    """样本内/外的分界日(模型 train_end)。读不到模型时返回 None。"""
+    if "v" in _TRAIN_END_CACHE:
+        return _TRAIN_END_CACHE["v"]
+    payload = load_model()
+    _TRAIN_END_CACHE["v"] = (payload or {}).get("train_end")
+    return _TRAIN_END_CACHE["v"]
+
+
+def in_sample(date: str) -> Optional[bool]:
+    """该日期是否落在训练区间内: True=样本内(复盘时不可当真实信号)。"""
+    te = train_end()
+    if not te:
+        return None
+    return str(date)[:10] <= str(te)[:10]
+
+
 def load_model() -> Optional[Dict[str, Any]]:
     import joblib
     if not os.path.exists(MODEL_PATH):

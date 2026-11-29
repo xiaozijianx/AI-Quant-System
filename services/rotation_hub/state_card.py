@@ -2686,6 +2686,7 @@ def load_state_card(date: str, top_n: int = 20) -> Dict[str, Any]:
     rule_map = {str(x["entity_code"]): (None if x["value"] is None
                                         else float(x["value"]))
                 for x in rule_rows}
+    from services.rotation_state.q7x import in_sample as _q7x_in_sample
     items = []
     for r in rows:
         items.append({
@@ -2712,6 +2713,8 @@ def load_state_card(date: str, top_n: int = 20) -> Dict[str, Any]:
             # Q7 截面增量影子(2026-11-29): 描述层, 不预测涨跌
             "up10_xsec": (None if r.get("p_up10_xsec") is None
                           else float(r["p_up10_xsec"])),
+            "up10_xsec_in_sample": (None if r.get("p_up10_xsec") is None
+                                    else _q7x_in_sample(date)),
             "p_ebb_20d": None if r.get("p_ebb_20d") is None else float(r["p_ebb_20d"]),
             "break_risk": None if r.get("break_risk") is None else float(r["break_risk"]),
             "risk_status": r.get("risk_status"),

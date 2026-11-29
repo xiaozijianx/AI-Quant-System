@@ -96,7 +96,7 @@ _TABLE_FIELDS = (
     "next3_top_v2_label", "next3_top_v2_prob", "next3_dist",
     "climax_next3", "watch_pct", "events", "events_n", "events_text",
     # 2026-11-29 Q7 截面影子: 同档位内未来 10 日上行迁移概率(描述层)
-    "up10_xsec",
+    "up10_xsec", "up10_xsec_in_sample",
 )
 _SECTION3_FIELDS = (
     # 实体变化/预测已并入主表, 第三段只保留当日启动计数、近 5 日事件流与版本对照
@@ -395,6 +395,8 @@ def _market_table(rotation: List[Dict[str, Any]],
         })
     ds_panel = compute_day_panel(ds_input, ignition_codes) if ds_covered else []
     ds_by_code = {row["concept_code"]: d for row, d in zip(ds_input, ds_panel)}
+    # 样本内标记(2026-11-29): 训练区间内的 q7x 值是"知道这段历史"回算的
+    from services.rotation_state.q7x import in_sample as _q7x_in_sample
     out: List[Dict[str, Any]] = []
     for s in state_rows:
         code = str(s["entity_key"])
@@ -550,6 +552,9 @@ def _market_table(rotation: List[Dict[str, Any]],
             # Q7 截面增量(影子, 2026-11-29): 同档位内"未来 10 日上行迁移"的概率。
             # 只做描述, 不预测涨跌; 高位静档该值区分度低于 0.5, 页面上按档展示。
             "up10_xsec": (f(c.get("p_up10_xsec")) if HMM_MAIN else None),
+            "up10_xsec_in_sample": (_q7x_in_sample(str(s.get("trade_date"))[:10])
+                                    if (HMM_MAIN and c.get("p_up10_xsec") is not None)
+                                    else None),
             "risk_flags": s.get("risk_flags") or [],
             "risk_labels": item.get("risk_labels") or [],
             # 三分: S 即统一分分位, O 为机会分位, R 为规则风险分位;

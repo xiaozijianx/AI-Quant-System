@@ -65,6 +65,17 @@ def _stage_counts(stage_map: Dict[str, Dict[str, Any]]) -> Dict[str, int]:
 
 
 def build_v3_shadow(date: str) -> Dict[str, Any]:
+    """v2/v3 同页对照已下线(2026-11-29 单一口径)。
+
+    原因: 对照读 `trade_rotation_state_base.stage`(六档), P3 已删该列;
+    且 v2 轮动表早已停更, 这张卡只在"两表都有数据"的老日期才算出结果,
+    在 11 档口径下也没有对照意义。保留函数名与返回结构, 前端照旧隐藏。
+    """
+    return {"ok": False, "date": date,
+            "message": "v2/v3 对照已随单一口径下线"}
+
+
+def _unused_build_v3_shadow(date: str) -> Dict[str, Any]:
     """返回 v2/v3 的覆盖、统一分相关、阶段分布与 v3 Top10 对照."""
     first_node = (snapshot_dates() or [None])[0]
     is_backfilled = bool(first_node and date < first_node)

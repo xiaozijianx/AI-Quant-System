@@ -411,7 +411,11 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                     # 换档风险 = 1 - 留档概率; 11 档切换率 32%, 0.3 以上就值得看
                     # Q7 截面增量影子(2026-11-29): 同档位内"未来 10 日上行迁移"概率,
                     # 描述层, 不预测涨跌; 高位静档区分度不足, 前端按档展示。
+                    from services.rotation_state.q7x import in_sample as _q7x_in_sample
                     detail["up10_xsec"] = f(c.get("p_up10_xsec"))
+                    detail["up10_xsec_in_sample"] = (
+                        _q7x_in_sample(actual_date)
+                        if c.get("p_up10_xsec") is not None else None)
                     detail["flip_risk"] = (round(1 - float(stay), 4)
                                            if stay is not None else None)
                     detail["next1_switch"] = _switch_target(d1, hmm_state)
