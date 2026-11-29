@@ -2108,7 +2108,7 @@
         <div class="card" x-show="evalTab === 'health'">
             <div class="card-header">
                 <div class="card-title" x-text="'状态卡（11 档主口径）'"></div>
-                <div class="card-subtitle" x-text="'每个概念每天：11 档状态 + 停留天数、3 日启动/高潮、退潮基线（佐证）、强度、模型状态'"></div>
+                <div class="card-subtitle" x-text="'每个概念每天：11 档状态 + 停留天数、3 日启动/高潮、退潮基线（佐证）、强度、迁移(截面, 影子)、模型状态'"></div>
             </div>
             <div class="flex flex-wrap items-center gap-3">
                 <button class="btn btn-sm btn-secondary" :disabled="stateCardLoading"
@@ -2122,7 +2122,7 @@
                 <div class="overflow-auto mt-2" style="max-height: 420px;">
                     <table class="hub-table">
                         <thead><tr>
-                            <th>概念</th><th>状态</th><th>天数</th><th>启动</th><th>高潮</th><th title="佐证: 当前档位的 3 日走低实测基率; 低位/中位静档没有退潮定义, 显示不适用">退潮基线(佐证)</th><th>强度</th><th>模型</th><th>摘要</th>
+                            <th>概念</th><th>状态</th><th>天数</th><th>启动</th><th>高潮</th><th title="佐证: 当前档位的 3 日走低实测基率; 低位/中位静档没有退潮定义, 显示不适用">退潮基线(佐证)</th><th>强度</th><th title="同档位内未来 10 日上行迁移概率(Q7 截面模型); OOS 档位内 AUC 0.57, 只描述迁移、不预测涨跌; 高位静档区分度低于 0.5">迁移(截面)</th><th>模型</th><th>摘要</th>
                         </tr></thead>
                         <tbody>
                             <template x-for="r in (stateCardData.items || [])" :key="r.concept_code">
@@ -2136,6 +2136,8 @@
                                     <td x-text="climaxName(r.climax_level)"></td>
                                     <td class="hub-num text-red-600" x-text="r.ebb_rule_3d == null ? '不适用' : fmtPct(r.ebb_rule_3d, 0)"></td>
                                     <td class="hub-num" x-text="fmtPct(r.strength_pct, 0)"></td>
+                <td class="hub-num text-gray-600"
+                    x-text="r.up10_xsec == null ? '-' : fmtPct(r.up10_xsec, 0)"></td>
                                     <td class="text-[10px] text-gray-500"
                                         x-text="'状态 ' + (r.state_status || '-') + ' / 明日 ' + (r.next1_status || '-') + ' / 3日 ' + (r.next3_status || '-')"></td>
                                     <td class="text-[10px] text-gray-500" x-text="r.summary_text"></td>

@@ -264,6 +264,10 @@ CARD_ADD_COLUMNS = (
     "ADD COLUMN IF NOT EXISTS p_next3_hmm_prior jsonb",
     "ALTER TABLE rotation_state_card_daily "
     "ADD COLUMN IF NOT EXISTS hmm_status varchar(16)",
+    # Q7 截面增量的影子分: 同档位内"谁更可能在未来 10 日上行迁移"
+    # (描述层, 不预测涨跌; 与档位基线并列展示)
+    "ALTER TABLE rotation_state_card_daily "
+    "ADD COLUMN IF NOT EXISTS p_up10_xsec numeric(6,4)",
 )
 
 
@@ -2705,6 +2709,9 @@ def load_state_card(date: str, top_n: int = 20) -> Dict[str, Any]:
             "p_ebb_10d_primary": (None if r.get("p_ebb_10d_primary") is None
                                   else float(r["p_ebb_10d_primary"])),
             "ebb_rule_3d": rule_map.get(str(r["concept_code"])),
+            # Q7 截面增量影子(2026-11-29): 描述层, 不预测涨跌
+            "up10_xsec": (None if r.get("p_up10_xsec") is None
+                          else float(r["p_up10_xsec"])),
             "p_ebb_20d": None if r.get("p_ebb_20d") is None else float(r["p_ebb_20d"]),
             "break_risk": None if r.get("break_risk") is None else float(r["break_risk"]),
             "risk_status": r.get("risk_status"),

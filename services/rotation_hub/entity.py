@@ -328,7 +328,8 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                p_burst_3d, burst_3d_status, p_ignite_3d, ignite_3d_status,
                p_opportunity_5d, opportunity_status, opportunity_source,
                current_state_hmm, state_prob_hmm, state_days_hmm,
-               p_next1_hmm, p_next3_hmm, p_next1_hmm_prior, p_next3_hmm_prior
+               p_next1_hmm, p_next3_hmm, p_next1_hmm_prior, p_next3_hmm_prior,
+               p_up10_xsec
         FROM rotation_state_card_daily
         WHERE trade_date = %s AND concept_code = %s
         """, (actual_date, entity_key))
@@ -408,6 +409,9 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                     detail["p_next1_dist"] = {k: f(v) for k, v in d1.items()}
                     stay = d1.get(hmm_state)
                     # 换档风险 = 1 - 留档概率; 11 档切换率 32%, 0.3 以上就值得看
+                    # Q7 截面增量影子(2026-11-29): 同档位内"未来 10 日上行迁移"概率,
+                    # 描述层, 不预测涨跌; 高位静档区分度不足, 前端按档展示。
+                    detail["up10_xsec"] = f(c.get("p_up10_xsec"))
                     detail["flip_risk"] = (round(1 - float(stay), 4)
                                            if stay is not None else None)
                     detail["next1_switch"] = _switch_target(d1, hmm_state)

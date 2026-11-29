@@ -368,6 +368,8 @@ def run_steps(start: str, end: str, event_start: str,
             return {"ok": bool(rows), "rows": written, "date": end,
                     "model1": m1.get("gate"), "model3": m3.get("gate")}
         _do("state_card", _state_card)
+        from services.rotation_state.q7x import score_day as q7x_score
+        _do("q7x", lambda: q7x_score(end))
         from services.rotation_hub.burst_quality import build_daily as build_burst_quality
         _do("burst_quality", lambda: build_burst_quality(end))
 
@@ -438,7 +440,7 @@ def main():
     parser.add_argument("--catchup-days", type=int, default=30,
                         help="漏跑后自动补齐的最大交易日数")
     parser.add_argument("--event-days", type=int, default=30, help="事件重算交易日数")
-    parser.add_argument("--steps", default="members,micro_features,chain,hmm,events,ignition,event_bridge,row_evidence,market_xsec,three_axis,state_card,q5c_shadow,q5c_primary,catchup,observation,acceptance",
+    parser.add_argument("--steps", default="members,micro_features,chain,hmm,events,ignition,event_bridge,row_evidence,market_xsec,three_axis,state_card,q7x,q5c_shadow,q5c_primary,catchup,observation,acceptance",
                         help="逗号分隔, 可选 members/micro_features/chain/state_v2/hmm/events/ignition/event_bridge/row_evidence/market_xsec/ml/three_axis/p5/stage/state_card/q5c_shadow/q5c_primary/b1/catchup/observation")
     args = parser.parse_args()
 

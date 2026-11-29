@@ -95,6 +95,8 @@ _TABLE_FIELDS = (
     "next3_top_stage", "next3_top_label", "next3_top_prob",
     "next3_top_v2_label", "next3_top_v2_prob", "next3_dist",
     "climax_next3", "watch_pct", "events", "events_n", "events_text",
+    # 2026-11-29 Q7 截面影子: 同档位内未来 10 日上行迁移概率(描述层)
+    "up10_xsec",
 )
 _SECTION3_FIELDS = (
     # 实体变化/预测已并入主表, 第三段只保留当日启动计数、近 5 日事件流与版本对照
@@ -545,6 +547,9 @@ def _market_table(rotation: List[Dict[str, Any]],
             "state_hmm_days": (i(c.get("state_days_hmm")) if HMM_MAIN else None),
             "next1_dist": (hmm_next1 or None),
             "flip_risk": hmm_flip,
+            # Q7 截面增量(影子, 2026-11-29): 同档位内"未来 10 日上行迁移"的概率。
+            # 只做描述, 不预测涨跌; 高位静档该值区分度低于 0.5, 页面上按档展示。
+            "up10_xsec": (f(c.get("p_up10_xsec")) if HMM_MAIN else None),
             "risk_flags": s.get("risk_flags") or [],
             "risk_labels": item.get("risk_labels") or [],
             # 三分: S 即统一分分位, O 为机会分位, R 为规则风险分位;
@@ -928,7 +933,7 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
                p_opportunity_5d, opportunity_status, opportunity_source,
                start_state, start_evidence, p_climax_next3,
                current_state_hmm, state_days_hmm, state_prob_hmm,
-               p_next1_hmm, p_next3_hmm, p_next3_hmm_prior
+               p_next1_hmm, p_next3_hmm, p_next3_hmm_prior, p_up10_xsec
         FROM rotation_state_card_daily WHERE trade_date = %s
         """, (trade_date,))
     # Q7 主口径(2026-11-15): 分组卡片的机会同步取状态卡事件门控值;
