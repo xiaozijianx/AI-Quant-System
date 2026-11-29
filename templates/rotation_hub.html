@@ -1976,20 +1976,22 @@
                                             ? '通过：AUC≥0.55 且 CI 下界≥0.5' : '未通过：区分度不足'"></div>
                             </div>
                             <div class="rounded border px-2 py-1">
-                                <div class="text-[10px] text-gray-500"
-                                     x-text="'矩阵（' + (threeAxisData.validation.matrix?.focus_vs_strength_top?.focus_tag || '焦点') + ' vs 强度 Top10）'"></div>
+                                <div class="text-[10px] text-gray-500">矩阵（同档位增量 · 主判据）</div>
                                 <div class="text-[11px]"
-                                     x-text="fmtNum(threeAxisData.validation.matrix?.focus_vs_strength_top?.focus, 2) + 'pp / '
-                                            + fmtNum(threeAxisData.validation.matrix?.focus_vs_strength_top?.strength_top, 2) + 'pp'
-                                            + '（n=' + fmtNum(threeAxisData.validation.matrix?.focus_vs_strength_top?.focus_n, 0) + '）'"></div>
+                                     x-text="'控制 11 档后 高机会分 vs 低：' + fmtNum(threeAxisData.validation.matrix?.same_stage?.diff, 2) + 'pp'"></div>
                                 <div class="text-[10px] text-gray-500"
-                                     x-text="'95% CI ' + fmtNum(threeAxisData.validation.matrix?.ci?.[0], 2)
-                                            + ' ~ ' + fmtNum(threeAxisData.validation.matrix?.ci?.[1], 2) + 'pp'"
-                                     x-show="threeAxisData.validation.matrix?.ci"></div>
+                                     x-text="'95% CI ' + fmtNum(threeAxisData.validation.matrix?.same_stage?.ci?.[0], 2)
+                                            + ' ~ ' + fmtNum(threeAxisData.validation.matrix?.same_stage?.ci?.[1], 2) + 'pp'
+                                            + ' · 档位为正 ' + (threeAxisData.validation.matrix?.same_stage?.stages_positive || '-')
+                                            + ' · n=' + fmtNum(threeAxisData.validation.matrix?.same_stage?.hi_rows, 0)"
+                                     x-show="threeAxisData.validation.matrix?.same_stage?.ci"></div>
+                                <div class="text-[10px] text-gray-400"
+                                     x-text="'参考·跨桶 ' + fmtNum(threeAxisData.validation.matrix?.cross_bucket?.focus, 2) + 'pp vs 强度 Top10 '
+                                            + fmtNum(threeAxisData.validation.matrix?.cross_bucket?.strength_top, 2) + 'pp（含 beta 差，不进 gate）'"></div>
                                 <div class="text-[10px]"
                                      :class="threeAxisData.validation.matrix?.pass ? 'text-green-700' : 'text-amber-700'"
-                                     x-text="(threeAxisData.validation.matrix?.status === 'validated' ? '通过' : '未通过')
-                                            + '：' + (threeAxisData.validation.matrix?.reason || (threeAxisData.validation.matrix?.pass ? '焦点优于纯强度' : '焦点未优于纯强度'))"></div>
+                                     x-text="(threeAxisData.validation.matrix?.pass ? '通过' : '未通过')
+                                            + '：' + (threeAxisData.validation.matrix?.reason || (threeAxisData.validation.matrix?.pass ? '同档位增量 CI 下界 > 0' : '同档位增量不足'))"></div>
                             </div>
                         </div>
                         <div class="text-[10px] text-gray-400"
@@ -2002,7 +2004,7 @@
                                     <thead><tr class="text-gray-500">
                                         <th class="text-left py-1 pr-2">日期</th><th class="text-right pr-2">gate</th>
                                         <th class="text-right pr-2">共动</th><th class="text-right pr-2">机会差</th>
-                                        <th class="text-right pr-2">风险 AUC</th><th class="text-right pr-2">矩阵差</th>
+                                        <th class="text-right pr-2">风险 AUC</th><th class="text-right pr-2">矩阵增量(同档)</th>
                                     </tr></thead>
                                     <tbody>
                                         <template x-for="h in threeAxisData.validation_history.slice(-10)" :key="h.d">
@@ -2012,7 +2014,7 @@
                                                 <td class="text-right pr-2" x-text="h.correlation_pass ? '✓' : '✗'"></td>
                                                 <td class="text-right pr-2" x-text="fmtNum(h.opportunity_diff, 2)"></td>
                                                 <td class="text-right pr-2" x-text="fmtNum(h.risk_auc, 3)"></td>
-                                                <td class="text-right pr-2" x-text="fmtNum(h.matrix_focus, 2) + ' / ' + fmtNum(h.matrix_strength_top, 2)"></td>
+                                                <td class="text-right pr-2" x-text="fmtNum(h.matrix_same_stage, 2)"></td>
                                             </tr>
                                         </template>
                                     </tbody>

@@ -37,8 +37,9 @@ import numpy as np
 import pandas as pd
 
 from services.rotation.rotation_core import execute_query, get_connection
+from services.rotation_state.versions import STATE_VERSION
 
-VALIDATION_VERSION = 2
+VALIDATION_VERSION = 3
 WINDOW_DAYS = 120         # 复算窗口: 最近 N 个交易日
 FORMAL_DAYS = 20          # “正式段”: 最近 N 个交易日（仅作展示, 不进 gate）
 DD_THRESHOLD = -0.08      # 风险锚点: 未来 5 日路径最大回撤 ≤ -8%
@@ -221,8 +222,14 @@ def _cluster_bootstrap(
             "matrix_diff": _ci(matrix)}
 
 
-def _save(val: Dict[str, Any]) -> None:
-    """把一次验收写入历史表（按 trade_date 覆盖），失败不影响接口."""
+def _save(val: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+    """把一次验收写入历史表（按 trade_date 覆盖）。
+
+    返回 (是否写入, 失败原因)。失败不影响接口, 但原因要回到载荷里,
+    否则降级写入被静默吞掉, 页面上的"历史轨迹"会永远是空的。
+    注意: 表已存在时 CREATE TABLE IF NOT EXISTS 不会补新列, 所以新列必须
+    用 ALTER TABLE ... ADD COLUMN IF NOT EXISTS 单独补。
+    """
     try:
         ddl = f"""
         CREATE TABLE IF NOT EXISTS {TABLE} (
@@ -236,6 +243,7 @@ def _save(val: Dict[str, Any]) -> None:
             risk_auc double precision, risk_auc_ci_low double precision,
             risk_auc_ci_high double precision,
             matrix_focus double precision, matrix_strength_top double precision,
+            matrix_same_stage double precision,
             matrix_ci_low double precision, matrix_ci_high double precision,
             rows integer, days integer, version integer, payload jsonb
         )
@@ -244,22 +252,25 @@ def _save(val: Dict[str, Any]) -> None:
         oci = val["opportunity"].get("ci") or [None, None]
         r = val["risk"]["anchor_auc_mdd5_full"]
         rci = val["risk"].get("ci") or [None, None]
-        m = val["matrix"]["focus_vs_strength_top"]
-        mci = val["matrix"].get("ci") or [None, None]
+        m = val["matrix"].get("cross_bucket") or {}
+        mci = m.get("ci") or [None, None]
+        ss_diff = (val["matrix"].get("same_stage") or {}).get("diff")
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(ddl)
+                cur.execute(f"ALTER TABLE {TABLE} "
+                            "ADD COLUMN IF NOT EXISTS matrix_same_stage double precision")
                 cur.execute(
                     f"""
                     INSERT INTO {TABLE} (trade_date, gate, correlation_pass,
                         opportunity_pass, risk_pass, matrix_pass,
                         opportunity_diff, opportunity_ci_low, opportunity_ci_high,
                         risk_auc, risk_auc_ci_low, risk_auc_ci_high,
-                        matrix_focus, matrix_strength_top,
+                        matrix_focus, matrix_strength_top, matrix_same_stage,
                         matrix_ci_low, matrix_ci_high,
                         rows, days, version, payload)
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
-                            %s,%s,%s,%s)
+                            %s,%s,%s,%s,%s)
                     ON CONFLICT (trade_date) DO UPDATE SET
                         generated_at = now(),
                         gate = EXCLUDED.gate,
@@ -275,6 +286,7 @@ def _save(val: Dict[str, Any]) -> None:
                         risk_auc_ci_high = EXCLUDED.risk_auc_ci_high,
                         matrix_focus = EXCLUDED.matrix_focus,
                         matrix_strength_top = EXCLUDED.matrix_strength_top,
+                        matrix_same_stage = EXCLUDED.matrix_same_stage,
                         matrix_ci_low = EXCLUDED.matrix_ci_low,
                         matrix_ci_high = EXCLUDED.matrix_ci_high,
                         rows = EXCLUDED.rows, days = EXCLUDED.days,
@@ -284,13 +296,14 @@ def _save(val: Dict[str, Any]) -> None:
                      val["opportunity"]["pass"], val["risk"]["pass"],
                      val["matrix"]["pass"], o.get("diff"), oci[0], oci[1],
                      r.get("auc"), rci[0], rci[1],
-                     m.get("focus"), m.get("strength_top"),
+                     m.get("focus"), m.get("strength_top"), ss_diff,
                      mci[0], mci[1],
                      val["rows"], val["days"], val["version"],
                      json.dumps(val, ensure_ascii=False)))
             conn.commit()
-    except Exception:  # noqa: BLE001  历史留痕失败不该影响页面
-        pass
+        return True, None
+    except Exception as e:  # noqa: BLE001  历史留痕失败不该影响页面
+        return False, f"{type(e).__name__}: {e}"
 
 
 def history(days: int = 30) -> List[Dict[str, Any]]:
@@ -299,7 +312,8 @@ def history(days: int = 30) -> List[Dict[str, Any]]:
             f"""
             SELECT trade_date::text AS d, gate, correlation_pass,
                    opportunity_pass, risk_pass, matrix_pass,
-                   opportunity_diff, risk_auc, matrix_focus, matrix_strength_top
+                   opportunity_diff, risk_auc, matrix_focus, matrix_strength_top,
+                   matrix_same_stage
             FROM {TABLE}
             ORDER BY trade_date DESC LIMIT %s
             """, (days,))
@@ -389,15 +403,14 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
     risk_auc_formal = _auc(formal["risk_pct"].to_numpy(dtype=float),
                            (formal["mdd5"] <= DD_THRESHOLD).astype(int).to_numpy())
 
-    # 焦点标签: 当期口径优先（机会观察）, 旧标签只有在当期完全不存在时才回退
-    if (df["tag"] == "机会观察").any():
-        focus_tag, focus_source = "机会观察", "current"
-    elif (df["tag"] == "重点观察").any():
-        focus_tag, focus_source = "重点观察", "legacy"
-    else:
-        focus_tag, focus_source = None, "none"
-    focus_flag = ((df["tag"] == focus_tag).to_numpy()
-                  if focus_tag else np.zeros(n, dtype=bool))
+    # 焦点桶: 用**当前**Q8 定义的门槛（机会分 ≥ 0.60, 即 _hmm_tag 的 o==2）,
+    # 而不是去找历史词表里的某个标签名。原因: decision_tag 的定义在 2026-10 与
+    # 2026-11 各换过一次, "机会观察"只在 10~11 月出现过 472 行, 现行代码根本不再
+    # 产出该标签; 拿它当焦点等于用已退役的口径验收现行系统。
+    from services.rotation_eval.three_axis import HMM_OPP_HI
+    focus_flag = score_o >= HMM_OPP_HI
+    focus_tag = f"结构机会(机会分≥{HMM_OPP_HI:.2f})"
+    focus_source = "definition"
     focus_mean = float(df.loc[focus_flag, "excess5"].mean() * 100) if focus_flag.any() else None
     sm = ~np.isnan(strength) & ~np.isnan(excess)
     if sm.sum() >= 100:
@@ -459,24 +472,124 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
     tag_stats["_strength_top10"] = {"n": strength_n,
                                     "mean_excess": None if strength_mean is None
                                     else round(strength_mean, 3)}
+
+    # ---- 同档位增量（矩阵主判据）----
+    # Q7 机会轴的定义是"同一档位内, 机会分高的更好"; 跨桶比绝对超额等于比 beta
+    # (强度 Top10 天然落在高位活跃档, 机会桶含大量冰点行), 所以矩阵改用同档位配对:
+    # 每个 11 档内 机会分≥HI vs <HI 的 5 日超额差, 按 hi 行数加权汇总, 日簇 bootstrap 出区间。
+    ss: Dict[str, Any] = {"rows": [], "diff": None, "ci": [None, None],
+                          "stages_positive": "0/0", "days": 0,
+                          "note": f"同档位内 机会分≥{HMM_OPP_HI:.2f} vs <{HMM_OPP_HI:.2f} 的 5 日超额差, "
+                                  "按 hi 行数加权; 主判据, 通过 = 区间下界 > 0"}
+    try:
+        st = pd.DataFrame(execute_query(
+            """
+            SELECT trade_date::text AS d, entity_key AS concept_code, stage
+            FROM trade_rotation_state_stage_v2
+            WHERE state_version = %s AND trade_date BETWEEN %s AND %s
+            """, (STATE_VERSION, dates[0], dates[-1])))
+        if not st.empty:
+            j = df.merge(st.rename(columns={"stage": "stage11"}),
+                         on=["d", "concept_code"], how="left")
+            j = j[j["stage11"].notna() & j["excess5"].notna()
+                  & j["opportunity_pct"].notna()].copy()
+            j["hi"] = j["opportunity_pct"] >= HMM_OPP_HI
+            # 不做"单日 cell ≥3 行"过滤: 冰点档高机会分本就稀疏, 按天过滤只会留下
+            # "高机会分在冰点档密集"的那几天, 反而制造选择偏差(会把 ice 的正增量翻负)。
+            # 改为整窗 pooled: 每档用窗口内全部 hi 行 vs lo 行; bootstrap 按交易日重采样,
+            # 重采样内再按档汇总、按 hi 行数加权。
+            cell = (j.groupby(["d", "stage11", "hi"])["excess5"]
+                     .agg(["sum", "size"]).reset_index())
+            piv = cell.pivot_table(index="d", columns=["stage11", "hi"],
+                                   values=["sum", "size"], fill_value=0.0)
+            piv.columns = [f"{a}|{b}|{'hi' if h else 'lo'}" for a, b, h in piv.columns]
+            stage_cols = sorted(str(s) for s in j["stage11"].unique())
+            zero = pd.Series(0.0, index=piv.index)
+            coef = {}
+            for s in stage_cols:
+                coef[s] = (
+                    piv.get(f"sum|{s}|hi", zero).to_numpy(dtype=float),
+                    piv.get(f"size|{s}|hi", zero).to_numpy(dtype=float),
+                    piv.get(f"sum|{s}|lo", zero).to_numpy(dtype=float),
+                    piv.get(f"size|{s}|lo", zero).to_numpy(dtype=float),
+                )
+
+            def _one(idx, s):
+                hs, hn, ls, ln = coef[s]
+                h_n, l_n = float(hn[idx].sum()), float(ln[idx].sum())
+                if h_n <= 0 or l_n <= 0:
+                    return None, 0.0
+                return (float(hs[idx].sum()) / h_n
+                        - float(ls[idx].sum()) / l_n) * 100, h_n
+
+            rows, wsum, wtot = [], 0.0, 0.0
+            all_idx = np.arange(len(piv.index))
+            for s in stage_cols:
+                d_, h_n = _one(all_idx, s)
+                if d_ is None:
+                    continue
+                hs, hn, ls, ln = coef[s]
+                rows.append({
+                    "stage": s, "diff": round(d_, 3),
+                    "hi_n": int(hn.sum()), "lo_n": int(ln.sum()),
+                    "hi_mean": round(float(hs.sum() / hn.sum()), 3),
+                    "lo_mean": round(float(ls.sum() / ln.sum()), 3),
+                    "days": int((hn > 0).sum())})
+                wsum += d_ * h_n
+                wtot += h_n
+            diff = (wsum / wtot) if wtot else None
+            rows.sort(key=lambda x: -x["diff"])
+            # 日簇 bootstrap: 每个交易日作为一簇, 簇内按档 pooled 后再加权汇总
+            rng = np.random.default_rng(BOOT_SEED)
+            D = len(piv.index)
+            bs = []
+            for _ in range(BOOT_REPS):
+                idx = rng.integers(0, D, D)
+                ws, wt = 0.0, 0.0
+                for s in stage_cols:
+                    d_, h_n = _one(idx, s)
+                    if d_ is None:
+                        continue
+                    ws += d_ * h_n
+                    wt += h_n
+                if wt:
+                    bs.append(ws / wt)
+            ss = {
+                "rows": rows,
+                "diff": None if diff is None else round(diff, 3),
+                "ci": [round(float(np.quantile(bs, 0.025)), 3),
+                       round(float(np.quantile(bs, 0.975)), 3)] if bs else [None, None],
+                "stages_positive": "%d/%d" % (sum(1 for r in rows if r["diff"] > 0), len(rows)),
+                "days": int(D),
+                "hi_rows": int(sum(r["hi_n"] for r in rows)),
+                "lo_rows": int(sum(r["lo_n"] for r in rows)),
+                "note": (f"同档位内 机会分≥{HMM_OPP_HI:.2f} vs <{HMM_OPP_HI:.2f} 的 5 日超额差, "
+                         "整窗 pooled 后按 hi 行数加权; 主判据, 通过 = 区间下界 > 0"),
+            }
+    except Exception:  # noqa: BLE001
+        pass
+    ss_pass = (ss["ci"][0] is not None and ss["ci"][0] > 0 and (ss["diff"] or 0) > 0)
     mci = ci["matrix_diff"]
     matrix_reason = None
-    if focus_tag is None:
-        matrix_reason = "decision_tag 全空, 无法分组"
-    elif int(focus_flag.sum()) < MIN_FOCUS_N:
-        matrix_reason = f"焦点组样本不足({int(focus_flag.sum())} < {MIN_FOCUS_N})"
+    if not ss["rows"]:
+        matrix_reason = "同档位样本不足, 无法计算增量"
     matrix = {
         "tag_stats": tag_stats,
-        "focus_vs_strength_top": {
+        "primary": "same_stage",
+        "same_stage": ss,
+        "cross_bucket": {
             "focus": None if focus_mean is None else round(focus_mean, 3),
             "strength_top": None if strength_mean is None else round(strength_mean, 3),
+            "diff": None if (focus_mean is None or strength_mean is None)
+            else round(focus_mean - strength_mean, 3),
             "focus_tag": focus_tag, "focus_source": focus_source,
             "focus_n": int(focus_flag.sum()), "strength_n": strength_n,
+            "ci": [None if v is None else round(v, 3) for v in mci],
+            "note": "参考项, 不进 gate: 焦点桶 vs 强度 Top10 的绝对超额差, 含档位 beta 差",
         },
-        "ci": [None if v is None else round(v, 3) for v in mci],
-        "return_pass": None if matrix_reason else bool(
-            mci[0] is not None and mci[0] > 0),
-        "note": "mean_excess = 相对当日截面均值的 5 日超额(%); 通过 = 焦点−强度 Top10 的 95% 区间下界 > 0",
+        "return_pass": bool(ss_pass) if matrix_reason is None else None,
+        "note": "主判据 = 同档位增量(控制 11 档后 高机会分 vs 低机会分); "
+                "参考 = 跨桶绝对超额(含 beta 差, 不能当机会轴的增量看)",
         "status": "unavailable" if matrix_reason else "observed",
         "reason": matrix_reason,
     }
@@ -507,7 +620,7 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
                   f"日簇 bootstrap {BOOT_REPS} 次; 焦点组 = {focus_tag or '-'}"),
         "generated_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
-    _save(val)
+    val["saved"], val["save_error"] = _save(val)
     return val
 
 
