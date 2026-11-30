@@ -429,93 +429,12 @@ function factorApp() {
     genForm: {period: 20},
 
     // Tab 3
-    miningSubTab: 'ml',          // 挖掘子Tab: ML / GP / SVD (SVD 2026-08-17 从外层独立Tab移回内层, 与 GP 同层)
+    miningSubTab: 'ml',          // 挖掘子Tab: ML / SVD / RL
     mining: false,
     miningWatchers: {},
     svdNFactors: 5,
     svdResult: null,
     mlResult: null,
-    // GP 自动因子生成参数
-    gpPopulation: 150,
-    gpGenerations: 40,
-    gpMaxDepth: 4,
-    gpRebalPeriod: 5,
-    gpTsNormWindow: 250,
-    gpUseTsNorm: false,
-    gpTrainRatio: 0.7,
-    gpValRatio: 0.15,            // 验证段比例 (阶段5.1 三重分段; 0=退化为两段)
-    gpPermN: 200,                 // permutation 打乱次数 (阶段5.1; 0=关闭)
-    gpTournamentSize: 5,
-    gpPCrossover: 0.9,
-    gpPSubtreeMut: 0.02,
-    gpPPointMut: 0.02,
-    gpParsimony: 0.001,
-    gpUseWarmStart: true,
-    gpMarketcapNeutralize: false,  // 市值中性化适应度 (压制规模因子)
-    gpNeutralizeStyles: false,     // 风格中性化(多因子) (阶段5.2 #6, 来源华泰 GP 金工系列21;
-                                   //  行业哑变量+过去收益+换手+波动 多列回归取残差, 需GPU加速)
-    gpStyleRetWindow: 20,          // 风格中性化: 过去收益窗口 (交易日)
-    gpStyleVolWindow: 20,          // 风格中性化: 历史波动窗口 (交易日)
-    gpStyleUseTurnover: true,      // 风格中性化: 是否纳入换手率列
-    gpStyleUseIndustry: true,      // 风格中性化: 是否纳入行业哑变量列
-    gpFilterBare: true,            // 过滤纯裸字段表达式 (默认开启)
-    gpCorrThresh: 0.8,             // 候选去冗余阈值 (复刻原版 tolerable_corr)
-    gpOrthogonalize: false,        // 残差正交化 (阶段5.2 #5, 来源 Auto-Alpha-Finding; 相对已选池回归取残差判增量)
-    gpMinIncrementalIc: 0.01,      // 残差增量 IC 阈值 (残差因子 |IC| 低于此值剔除)
-    gpSpaceLevel: 'L0',            // 搜索空间层级: L0(受限子集)/L1(追加技术指标算子)/L2(追加固定参数技术指标+参数化基类叶子)
-    gpDiversityWeight: 0.02,       // 多样性奖励权重 (阶段3.2, 0=关闭; 锦标赛选择小幅加成新颖性)
-    gpPcaQd: false,                // PCA-QD 多样性引导 (阶段5.2 #7, 来源 AutoAlpha; PCA特征空间新奇性搜索替代Jaccard, 需GPU)
-    gpReplacement: false,          // Replacement 防早熟 (阶段5.2 #8, 来源 AutoAlpha; 同质新生个体替换/变异再生)
-    gpReplacementThresh: 0.9,      // Replacement: 同质相似度阈值 (token Jaccard >= 阈值触发替换, 0=关闭)
-    gpHierarchical: false,         // Hierarchical 分层搜索 (阶段5.2 #8, 来源 AutoAlpha; 粗搜L0→细搜扩算子两阶段)
-    gpFitnessMode: 'rank_ic',      // 适应度目标 (阶段5.2 #9, 来源 QuantGplearn/GinkGO; rank_ic/rank_icir/long_short_sharpe)
-    gpNJobs: 1,                    // 并行评估进程数 (阶段3.3, 1=串行; >1 多进程加速)
-    gpUseGpu: true,               // 启用GPU整树张量求值 (阶段4.1; 主循环+OOS/WF, 需CUDA可用)
-    gpMaxSamples: 1.0,            // 阶段P3 数据降采样样本比例
-    gpEarlyStopGens: 5,           // 早停耐心(连续无改善代数, 0=关闭)
-    gpResult: null,
-    gpSelected: [],
-    gpProgress: null,              // SSE 流式进度 (阶段3.3, 每代完成推送轻量统计)
-    gpLiveCurve: [],               // SSE 流式进化曲线 (阶段3.3, 挖掘过程中累积/实时重绘)
-    gpShowAdvanced: false,         // GP 参数面板: 是否展开进阶选项
-
-    // ---- LLM 增强 GP (阶段6.2 独立引擎, 四支柱: LLM基因/分岛进化/周期注入/低相关筛选) ----
-    llmGpCfg: {api_key: '', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: '', temperature: 0.7, max_tokens: 2048},
-    llmGpNIslands: 4,
-    llmGpIslandPop: 60,
-    llmGpGenerations: 40,
-    llmGpMaxDepth: 4,
-    llmGpRebalPeriod: 5,
-    llmGpTsNormWindow: 250,
-    llmGpMigInterval: 10,
-    llmGpMigCount: 6,
-    llmGpMigTopology: 'ring',       // 岛间迁移拓扑: ring(环形) / random(随机) / all_to_best(全部迁往最优岛)
-    llmGpInjectInterval: 10,        // 周期 LLM 注入间隔 (代)
-    llmGpGenesPerInject: 12,        // 每轮注入基因数
-    llmGpMaxInjectRounds: 3,        // 最大注入轮数 (0=仅首轮)
-    llmGpTournamentSize: 5,
-    llmGpPCrossover: 0.9,
-    llmGpPSubtreeMut: 0.02,
-    llmGpPHoistMut: 0.01,
-    llmGpPPointMut: 0.02,
-    llmGpParsimony: 0.001,
-    llmGpTrainRatio: 0.7,
-    llmGpSpaceLevel: 'L0',
-    llmGpCorrThresh: 0.70,          // 东吴口径: 低相关筛选阈值 |corr|<0.70
-    llmGpGeneEnabled: true,
-    llmGpUseWarmStart: true,
-    llmGpFilterBare: true,
-    llmGpUseTsNorm: false,
-    llmGpMarketcapNeutralize: false,
-    llmGpNJobs: 1,                 // 个体并行: 并行评估进程数 (1=串行; >1 多进程加速)
-    llmGpUseGpu: false,            // 树内向量化: GPU 整树张量求值 (需 CUDA 可用)
-    llmGpIslandParallel: true,     // 岛间并行: 各岛评估合并统一任务池并行 (默认开启)
-    llmGpResult: null,
-    llmGpSelected: [],
-    llmGpProgress: null,            // SSE 流式进度 (每岛每代)
-    llmGpGeneLog: [],               // SSE 流式 LLM 基因注入日志
-    llmGpLiveByIsland: {},          // SSE 流式各岛进化曲线累积 (island_idx -> [{gen,best,avg}])
-    llmGpLiveCurve: [],             // SSE 流式综合进化曲线 (best + avg)
 
     // Tab 4
     nLayers: 5,
@@ -575,7 +494,7 @@ function factorApp() {
     // toast
     toast: '',
     toastType: 'info',
-    _saveStateTimer: null,   // 页面状态自动保存防抖定时器 (GP 参数变更时触发)
+    _saveStateTimer: null,   // 页面状态自动保存防抖定时器 (挖掘参数变更时触发)
 
     // 防抖保存页面状态: 参数变更(含 0 值)立即持久化, 避免仅靠离开页面保存时,
     // 重启实例/后端导致 pagehide 保存失败、参数回退默认值 (如早停耐心=0 变回 5)
@@ -606,33 +525,16 @@ function factorApp() {
       // 挖掘参数变更自动保存 (防抖, 0 等特殊值也生效): 修复仅靠离开页面保存时,
       // 重启实例/后端导致 pagehide 保存失败、参数回退默认值的问题 (如早停耐心=0 变回 5)
       const autoSaveParams = [
-        // GP 参数
-        'gpPopulation', 'gpGenerations', 'gpMaxDepth', 'gpRebalPeriod',
-        'gpTsNormWindow', 'gpUseTsNorm', 'gpTrainRatio', 'gpTournamentSize',
-        'gpPCrossover', 'gpPSubtreeMut', 'gpPPointMut', 'gpParsimony',
-        'gpUseWarmStart', 'gpMarketcapNeutralize', 'gpNeutralizeStyles',
-        'gpStyleRetWindow', 'gpStyleVolWindow', 'gpStyleUseTurnover',
-        'gpStyleUseIndustry', 'gpFilterBare', 'gpCorrThresh', 'gpOrthogonalize',
-        'gpMinIncrementalIc', 'gpSpaceLevel', 'gpDiversityWeight', 'gpPcaQd',
-        'gpReplacement', 'gpReplacementThresh', 'gpHierarchical', 'gpFitnessMode',
-        'gpNJobs', 'gpMaxSamples', 'gpEarlyStopGens', 'gpValRatio', 'gpPermN', 'gpUseGpu',
         // RL 参数 (含勾选型 rlUseGpu/rlResume/rlUseLord)
         'rlBatchSize', 'rlTrainSteps', 'rlMaxLen', 'rlLr', 'rlEntropyMax',
         'rlRebalPeriod', 'rlEliteSize', 'rlEliteFrac', 'rlMaxRestarts',
-        'rlRestartNoise', 'rlIcWeight', 'rlIrWeight', 'rlLayeredWeight',
-        'rlParsimony', 'rlCorrThresh', 'rlReturnCandidates', 'rlUseLord',
+        'rlRestartNoise', 'rlIcWeight', 'rlIrWeight', 'rlLayeredWeight', 'rlSpreadWeight',
+        'rlParsimony', 'rlCorrThresh', 'rlExposurePenalty', 'rlExposureThresh', 'rlReturnCandidates', 'rlUseLord',   // rlParsimony: 键保留兼容旧存档, 控件已删
+        'rlSubruns', 'rlResidualTarget', 'rlLibraryMax', 'rlLibraryExprs', 'rlResidualStyleLib',
+        'rlRewardLongOnly',
+        'rlMinDailyObs', 'rlMinDailyFrac', 'rlMinValidDays', 'rlMinValidDaysFrac',
         'rlTrainRatio', 'rlValRatio', 'rlRandomState', 'rlNIslands',
-        'rlMigInterval', 'rlUseGpu', 'rlNFolds', 'rlPermN', 'rlResume',
-        // LLM-GP 参数 (含勾选型 llmGpUseGpu/llmGpIslandParallel 等)
-        'llmGpNIslands', 'llmGpIslandPop', 'llmGpGenerations', 'llmGpMaxDepth',
-        'llmGpRebalPeriod', 'llmGpTsNormWindow', 'llmGpMigInterval',
-        'llmGpMigCount', 'llmGpMigTopology', 'llmGpInjectInterval',
-        'llmGpGenesPerInject', 'llmGpMaxInjectRounds', 'llmGpTournamentSize',
-        'llmGpPCrossover', 'llmGpPSubtreeMut', 'llmGpPHoistMut', 'llmGpPPointMut',
-        'llmGpParsimony', 'llmGpTrainRatio', 'llmGpSpaceLevel', 'llmGpCorrThresh',
-        'llmGpGeneEnabled', 'llmGpUseWarmStart', 'llmGpFilterBare',
-        'llmGpUseTsNorm', 'llmGpMarketcapNeutralize', 'llmGpNJobs',
-        'llmGpUseGpu', 'llmGpIslandParallel',
+        'rlMigInterval', 'rlUseGpu', 'rlNFolds', 'rlMinTestT', 'rlPermN', 'rlResume',
       ];
       for (const p of autoSaveParams) {
         this.$watch(p, () => this.scheduleSavePageState());
@@ -649,7 +551,6 @@ function factorApp() {
       this.loadBases();
       this.loadStockPools();
       this.loadFactorPackages();
-      this.loadLlmGpConfig();   // LLM 增强 GP 独立大模型配置 (阶段6.2)
       // 块式编辑器: 首次进入时从恢复的表达式重建块式视图 (表达式为权威来源)
       this.syncBlockTree();
     },
@@ -687,49 +588,6 @@ function factorApp() {
         // 因子构建/挖掘
         expression: this.expression,
         miningSubTab: this.miningSubTab,
-        // GP 参数
-        gpPopulation: this.gpPopulation,
-        gpGenerations: this.gpGenerations,
-        gpMaxDepth: this.gpMaxDepth,
-        gpRebalPeriod: this.gpRebalPeriod,
-        gpTsNormWindow: this.gpTsNormWindow,
-        gpUseTsNorm: this.gpUseTsNorm,
-        gpTrainRatio: this.gpTrainRatio,
-        gpTournamentSize: this.gpTournamentSize,
-        gpPCrossover: this.gpPCrossover,
-        gpPSubtreeMut: this.gpPSubtreeMut,
-        gpPPointMut: this.gpPPointMut,
-        gpParsimony: this.gpParsimony,
-        gpUseWarmStart: this.gpUseWarmStart,
-        gpMarketcapNeutralize: this.gpMarketcapNeutralize,
-        gpFilterBare: this.gpFilterBare,
-        gpCorrThresh: this.gpCorrThresh,
-        gpOrthogonalize: this.gpOrthogonalize,
-        gpMinIncrementalIc: this.gpMinIncrementalIc,
-        gpSpaceLevel: this.gpSpaceLevel,
-        gpDiversityWeight: this.gpDiversityWeight,
-        gpNJobs: this.gpNJobs,
-        // 阶段5.2 #6 风格中性化(多因子)
-        gpNeutralizeStyles: this.gpNeutralizeStyles,
-        gpStyleRetWindow: this.gpStyleRetWindow,
-        gpStyleVolWindow: this.gpStyleVolWindow,
-        gpStyleUseTurnover: this.gpStyleUseTurnover,
-        gpStyleUseIndustry: this.gpStyleUseIndustry,
-        // 阶段5.2 #7 PCA-QD 多样性引导
-        gpPcaQd: this.gpPcaQd,
-        // 阶段5.2 #8 replacement 防早熟 + hierarchical 分层搜索
-        gpReplacement: this.gpReplacement,
-        gpReplacementThresh: this.gpReplacementThresh,
-        gpHierarchical: this.gpHierarchical,
-        // 阶段5.2 #9 适应度目标
-        gpFitnessMode: this.gpFitnessMode,
-        // 阶段P3 数据降采样样本比例
-        gpMaxSamples: this.gpMaxSamples,
-        // 早停/验证段/permutation/GPU (此前漏存, 关闭重开会重置为默认值)
-        gpEarlyStopGens: this.gpEarlyStopGens,   // 早停耐心(连续无改善代数, 0=关闭)
-        gpValRatio: this.gpValRatio,             // 验证段比例 (三重分段)
-        gpPermN: this.gpPermN,                   // permutation 打乱次数 (0=关闭)
-        gpUseGpu: this.gpUseGpu,                 // GPU 整树张量求值开关
         // RL 强化学习挖掘参数 (勾选型如 rlUseGpu/rlResume/rlUseLord 一并持久化)
         rlBatchSize: this.rlBatchSize,
         rlTrainSteps: this.rlTrainSteps,
@@ -744,9 +602,23 @@ function factorApp() {
         rlIcWeight: this.rlIcWeight,
         rlIrWeight: this.rlIrWeight,
         rlLayeredWeight: this.rlLayeredWeight,
-        rlParsimony: this.rlParsimony,
+        rlSpreadWeight: this.rlSpreadWeight,
+        rlParsimony: this.rlParsimony,   // 兼容旧存档 (后端已停用该参数)
+
+        rlMinDailyObs: this.rlMinDailyObs,
+        rlMinDailyFrac: this.rlMinDailyFrac,
+        rlMinValidDays: this.rlMinValidDays,
+        rlMinValidDaysFrac: this.rlMinValidDaysFrac,
         rlCorrThresh: this.rlCorrThresh,
+        rlExposurePenalty: this.rlExposurePenalty,
+        rlExposureThresh: this.rlExposureThresh,
         rlReturnCandidates: this.rlReturnCandidates,
+        rlSubruns: this.rlSubruns,
+        rlResidualTarget: this.rlResidualTarget,
+        rlLibraryMax: this.rlLibraryMax,
+        rlLibraryExprs: this.rlLibraryExprs,
+        rlResidualStyleLib: this.rlResidualStyleLib,
+        rlRewardLongOnly: this.rlRewardLongOnly,
         rlUseLord: this.rlUseLord,
         rlTrainRatio: this.rlTrainRatio,
         rlValRatio: this.rlValRatio,
@@ -755,38 +627,14 @@ function factorApp() {
         rlMigInterval: this.rlMigInterval,
         rlUseGpu: this.rlUseGpu,
         rlNFolds: this.rlNFolds,
+        rlValDays: this.rlValDays,
+        rlWfGap: this.rlWfGap,
+        // 末折全量进梯度 (默认关): 追加一折只进梯度、不参与验证的折
+        rlExtraFullFold: this.rlExtraFullFold,
+        rlExtraFoldMode: this.rlExtraFoldMode,
+        rlMinTestT: this.rlMinTestT,
         rlPermN: this.rlPermN,
         rlResume: this.rlResume,
-        // LLM 增强 GP 参数 (除 llmGpCfg 大模型配置独立管理外全部持久化)
-        llmGpNIslands: this.llmGpNIslands,
-        llmGpIslandPop: this.llmGpIslandPop,
-        llmGpGenerations: this.llmGpGenerations,
-        llmGpMaxDepth: this.llmGpMaxDepth,
-        llmGpRebalPeriod: this.llmGpRebalPeriod,
-        llmGpTsNormWindow: this.llmGpTsNormWindow,
-        llmGpMigInterval: this.llmGpMigInterval,
-        llmGpMigCount: this.llmGpMigCount,
-        llmGpMigTopology: this.llmGpMigTopology,
-        llmGpInjectInterval: this.llmGpInjectInterval,
-        llmGpGenesPerInject: this.llmGpGenesPerInject,
-        llmGpMaxInjectRounds: this.llmGpMaxInjectRounds,
-        llmGpTournamentSize: this.llmGpTournamentSize,
-        llmGpPCrossover: this.llmGpPCrossover,
-        llmGpPSubtreeMut: this.llmGpPSubtreeMut,
-        llmGpPHoistMut: this.llmGpPHoistMut,
-        llmGpPPointMut: this.llmGpPPointMut,
-        llmGpParsimony: this.llmGpParsimony,
-        llmGpTrainRatio: this.llmGpTrainRatio,
-        llmGpSpaceLevel: this.llmGpSpaceLevel,
-        llmGpCorrThresh: this.llmGpCorrThresh,
-        llmGpGeneEnabled: this.llmGpGeneEnabled,
-        llmGpUseWarmStart: this.llmGpUseWarmStart,
-        llmGpFilterBare: this.llmGpFilterBare,
-        llmGpUseTsNorm: this.llmGpUseTsNorm,
-        llmGpMarketcapNeutralize: this.llmGpMarketcapNeutralize,
-        llmGpNJobs: this.llmGpNJobs,
-        llmGpUseGpu: this.llmGpUseGpu,
-        llmGpIslandParallel: this.llmGpIslandParallel,
         // 上次评价/合成的因子记忆 (替代 localStorage factor_last_eval / factor_last_multi)
         lastEvalFactor: this._lastEvalFactor || (this.selectedFactors && this.selectedFactors[0]) || '',
         lastMultiFactors: this._lastMultiFactors || '',
@@ -844,48 +692,8 @@ function factorApp() {
       if (s.mfSynthCfg) this.applySynthCfg(s.mfSynthCfg);
       // 因子构建/挖掘
       if (s.expression != null) this.expression = s.expression;
-      if (s.miningSubTab) this.miningSubTab = s.miningSubTab;
-      // GP 参数
-      if (s.gpPopulation) this.gpPopulation = Number(s.gpPopulation) || 150;
-      if (s.gpGenerations) this.gpGenerations = Number(s.gpGenerations) || 40;
-      if (s.gpMaxDepth) this.gpMaxDepth = Number(s.gpMaxDepth) || 4;
-      if (s.gpRebalPeriod) this.gpRebalPeriod = Number(s.gpRebalPeriod) || 5;
-      if (s.gpTsNormWindow != null) this.gpTsNormWindow = Number(s.gpTsNormWindow) || 250;
-      if (s.gpUseTsNorm != null) this.gpUseTsNorm = s.gpUseTsNorm;
-      if (s.gpTrainRatio) this.gpTrainRatio = Number(s.gpTrainRatio) || 0.7;
-      if (s.gpTournamentSize) this.gpTournamentSize = Number(s.gpTournamentSize) || 5;
-      if (s.gpPCrossover != null) this.gpPCrossover = Number(s.gpPCrossover) || 0.9;
-      if (s.gpPSubtreeMut != null) this.gpPSubtreeMut = Number(s.gpPSubtreeMut) || 0.02;
-      if (s.gpPPointMut != null) this.gpPPointMut = Number(s.gpPPointMut) || 0.02;
-      if (s.gpParsimony != null) this.gpParsimony = Number(s.gpParsimony) || 0.001;
-      if (s.gpUseWarmStart != null) this.gpUseWarmStart = s.gpUseWarmStart;
-      if (s.gpMarketcapNeutralize != null) this.gpMarketcapNeutralize = s.gpMarketcapNeutralize;
-      if (s.gpNeutralizeStyles != null) this.gpNeutralizeStyles = s.gpNeutralizeStyles;
-      if (s.gpStyleRetWindow != null) this.gpStyleRetWindow = Number(s.gpStyleRetWindow) || 20;
-      if (s.gpStyleVolWindow != null) this.gpStyleVolWindow = Number(s.gpStyleVolWindow) || 20;
-      if (s.gpStyleUseTurnover != null) this.gpStyleUseTurnover = s.gpStyleUseTurnover;
-      if (s.gpStyleUseIndustry != null) this.gpStyleUseIndustry = s.gpStyleUseIndustry;
-      if (s.gpFilterBare != null) this.gpFilterBare = s.gpFilterBare;
-      if (s.gpCorrThresh != null) this.gpCorrThresh = Number(s.gpCorrThresh) || 0.8;
-      if (s.gpOrthogonalize != null) this.gpOrthogonalize = s.gpOrthogonalize;
-      if (s.gpMinIncrementalIc != null) this.gpMinIncrementalIc = Number(s.gpMinIncrementalIc) || 0.01;
-      if (s.gpSpaceLevel != null) this.gpSpaceLevel = s.gpSpaceLevel;
-      if (s.gpDiversityWeight != null) this.gpDiversityWeight = Number(s.gpDiversityWeight) || 0.02;
-      if (s.gpPcaQd != null) this.gpPcaQd = s.gpPcaQd;
-      // 阶段5.2 #8 replacement 防早熟 + hierarchical 分层搜索
-      if (s.gpReplacement != null) this.gpReplacement = s.gpReplacement;
-      if (s.gpReplacementThresh != null) this.gpReplacementThresh = Number(s.gpReplacementThresh) || 0.9;
-      if (s.gpHierarchical != null) this.gpHierarchical = s.gpHierarchical;
-      // 阶段5.2 #9 适应度目标
-      if (s.gpFitnessMode != null) this.gpFitnessMode = s.gpFitnessMode;
-      if (s.gpNJobs != null) this.gpNJobs = Math.max(1, Number(s.gpNJobs) || 1);
-      // 阶段P3 数据降采样样本比例
-      if (s.gpMaxSamples != null) this.gpMaxSamples = Number(s.gpMaxSamples) > 0 ? Number(s.gpMaxSamples) : 1.0;
-      // 早停/验证段/permutation/GPU (与 savePageState 对应补恢复, 0 也需生效)
-      if (s.gpEarlyStopGens != null) this.gpEarlyStopGens = Number(s.gpEarlyStopGens) || 0;
-      if (s.gpValRatio != null) this.gpValRatio = Number(s.gpValRatio) || 0.15;
-      if (s.gpPermN != null) this.gpPermN = Number(s.gpPermN) || 200;
-      if (s.gpUseGpu != null) this.gpUseGpu = s.gpUseGpu;
+      // 旧存档里的 gp / llm_gp / quantgp 子页已下线, 不在白名单则回落默认 (避免空白面板)
+      if (s.miningSubTab && ['ml', 'svd', 'rl'].includes(s.miningSubTab)) this.miningSubTab = s.miningSubTab;
       // RL 强化学习挖掘参数恢复 (与 savePageState 对应)
       if (s.rlBatchSize != null) this.rlBatchSize = Number(s.rlBatchSize) || 192;
       if (s.rlTrainSteps != null) this.rlTrainSteps = Number(s.rlTrainSteps) || 2000;
@@ -899,10 +707,23 @@ function factorApp() {
       if (s.rlRestartNoise != null) this.rlRestartNoise = Number(s.rlRestartNoise) || 0.25;
       if (s.rlIcWeight != null) this.rlIcWeight = Number(s.rlIcWeight) || 1.0;
       if (s.rlIrWeight != null) this.rlIrWeight = Number(s.rlIrWeight) || 0.3;
-      if (s.rlLayeredWeight != null) this.rlLayeredWeight = Number(s.rlLayeredWeight) || 0.2;
+      if (s.rlLayeredWeight != null) this.rlLayeredWeight = Number(s.rlLayeredWeight) || 0.6;
+      if (s.rlSpreadWeight != null) this.rlSpreadWeight = Number(s.rlSpreadWeight) || 0.5;
       if (s.rlParsimony != null) this.rlParsimony = Number(s.rlParsimony) || 0.001;
-      if (s.rlCorrThresh != null) this.rlCorrThresh = Number(s.rlCorrThresh) || 0.8;
+      if (s.rlMinDailyObs != null) this.rlMinDailyObs = Number(s.rlMinDailyObs) || 5;
+      if (s.rlMinDailyFrac != null) this.rlMinDailyFrac = Number(s.rlMinDailyFrac) || 0.3;
+      if (s.rlMinValidDays != null) this.rlMinValidDays = Number(s.rlMinValidDays) || 20;
+      if (s.rlMinValidDaysFrac != null) this.rlMinValidDaysFrac = Number(s.rlMinValidDaysFrac) || 0.2;
+      if (s.rlCorrThresh != null) this.rlCorrThresh = Number(s.rlCorrThresh) || 0.85;
+      if (s.rlExposurePenalty != null) this.rlExposurePenalty = s.rlExposurePenalty;
+      if (s.rlExposureThresh != null) this.rlExposureThresh = Number(s.rlExposureThresh) || 0.5;
       if (s.rlReturnCandidates != null) this.rlReturnCandidates = Number(s.rlReturnCandidates) || 20;
+      if (s.rlSubruns != null) this.rlSubruns = Number(s.rlSubruns) || 1;
+      if (s.rlResidualTarget != null) this.rlResidualTarget = !!s.rlResidualTarget;
+      if (s.rlLibraryMax != null) this.rlLibraryMax = Number(s.rlLibraryMax) || 6;
+      if (s.rlLibraryExprs != null) this.rlLibraryExprs = String(s.rlLibraryExprs);
+      if (s.rlResidualStyleLib != null) this.rlResidualStyleLib = !!s.rlResidualStyleLib;
+      if (s.rlRewardLongOnly != null) this.rlRewardLongOnly = !!s.rlRewardLongOnly;
       if (s.rlUseLord != null) this.rlUseLord = s.rlUseLord;
       if (s.rlTrainRatio != null) this.rlTrainRatio = Number(s.rlTrainRatio) || 0.7;
       if (s.rlValRatio != null) this.rlValRatio = Number(s.rlValRatio) || 0.15;
@@ -910,39 +731,10 @@ function factorApp() {
       if (s.rlNIslands != null) this.rlNIslands = Number(s.rlNIslands) || 1;
       if (s.rlMigInterval != null) this.rlMigInterval = Number(s.rlMigInterval) || 100;
       if (s.rlUseGpu != null) this.rlUseGpu = s.rlUseGpu;
-      if (s.rlNFolds != null) this.rlNFolds = Number(s.rlNFolds) || 3;
+      if (s.rlNFolds != null) this.rlNFolds = Number(s.rlNFolds) || 5;
+      if (s.rlMinTestT != null && !isNaN(Number(s.rlMinTestT))) this.rlMinTestT = Number(s.rlMinTestT);
       if (s.rlPermN != null) this.rlPermN = Number(s.rlPermN) || 0;
       if (s.rlResume != null) this.rlResume = s.rlResume;
-      // LLM 增强 GP 参数恢复 (与 savePageState 对应; llmGpCfg 大模型配置独立接口管理)
-      if (s.llmGpNIslands != null) this.llmGpNIslands = Number(s.llmGpNIslands) || 4;
-      if (s.llmGpIslandPop != null) this.llmGpIslandPop = Number(s.llmGpIslandPop) || 60;
-      if (s.llmGpGenerations != null) this.llmGpGenerations = Number(s.llmGpGenerations) || 40;
-      if (s.llmGpMaxDepth != null) this.llmGpMaxDepth = Number(s.llmGpMaxDepth) || 4;
-      if (s.llmGpRebalPeriod != null) this.llmGpRebalPeriod = Number(s.llmGpRebalPeriod) || 5;
-      if (s.llmGpTsNormWindow != null) this.llmGpTsNormWindow = Number(s.llmGpTsNormWindow) || 250;
-      if (s.llmGpMigInterval != null) this.llmGpMigInterval = Number(s.llmGpMigInterval) || 10;
-      if (s.llmGpMigCount != null) this.llmGpMigCount = Number(s.llmGpMigCount) || 6;
-      if (s.llmGpMigTopology) this.llmGpMigTopology = s.llmGpMigTopology;
-      if (s.llmGpInjectInterval != null) this.llmGpInjectInterval = Number(s.llmGpInjectInterval) || 10;
-      if (s.llmGpGenesPerInject != null) this.llmGpGenesPerInject = Number(s.llmGpGenesPerInject) || 12;
-      if (s.llmGpMaxInjectRounds != null) this.llmGpMaxInjectRounds = Number(s.llmGpMaxInjectRounds) || 3;
-      if (s.llmGpTournamentSize != null) this.llmGpTournamentSize = Number(s.llmGpTournamentSize) || 5;
-      if (s.llmGpPCrossover != null) this.llmGpPCrossover = Number(s.llmGpPCrossover) || 0.9;
-      if (s.llmGpPSubtreeMut != null) this.llmGpPSubtreeMut = Number(s.llmGpPSubtreeMut) || 0.02;
-      if (s.llmGpPHoistMut != null) this.llmGpPHoistMut = Number(s.llmGpPHoistMut) || 0.01;
-      if (s.llmGpPPointMut != null) this.llmGpPPointMut = Number(s.llmGpPPointMut) || 0.02;
-      if (s.llmGpParsimony != null) this.llmGpParsimony = Number(s.llmGpParsimony) || 0.001;
-      if (s.llmGpTrainRatio != null) this.llmGpTrainRatio = Number(s.llmGpTrainRatio) || 0.7;
-      if (s.llmGpSpaceLevel) this.llmGpSpaceLevel = s.llmGpSpaceLevel;
-      if (s.llmGpCorrThresh != null) this.llmGpCorrThresh = Number(s.llmGpCorrThresh) || 0.7;
-      if (s.llmGpGeneEnabled != null) this.llmGpGeneEnabled = s.llmGpGeneEnabled;
-      if (s.llmGpUseWarmStart != null) this.llmGpUseWarmStart = s.llmGpUseWarmStart;
-      if (s.llmGpFilterBare != null) this.llmGpFilterBare = s.llmGpFilterBare;
-      if (s.llmGpUseTsNorm != null) this.llmGpUseTsNorm = s.llmGpUseTsNorm;
-      if (s.llmGpMarketcapNeutralize != null) this.llmGpMarketcapNeutralize = s.llmGpMarketcapNeutralize;
-      if (s.llmGpNJobs != null) this.llmGpNJobs = Math.max(1, Number(s.llmGpNJobs) || 1);
-      if (s.llmGpUseGpu != null) this.llmGpUseGpu = s.llmGpUseGpu;
-      if (s.llmGpIslandParallel != null) this.llmGpIslandParallel = s.llmGpIslandParallel;
       // 上次评价/合成的因子记忆
       if (s.lastEvalFactor) this._lastEvalFactor = s.lastEvalFactor;
       if (s.lastMultiFactors) this._lastMultiFactors = s.lastMultiFactors;
@@ -1013,22 +805,6 @@ function factorApp() {
       } catch (e) { /* 静默 */ }
     },
 
-    // 恢复上次 GP 挖掘结果 (阶段2.3: 持久化至 factor_eval_result)
-    async loadMineHistory() {
-      try {
-        const r = await this.api('/api/factor/eval_result?eval_type=mining&eval_key=gp');
-        if (r && r.found && r.result) {
-          this.gpResult = r.result;
-          this.gpSelected = [];
-          this.$nextTick(() => {
-            if (r.result.evolution_curve && r.result.evolution_curve.length) {
-              this.renderGpChart(r.result);
-            }
-          });
-        }
-      } catch (e) { /* 静默 */ }
-    },
-
     // 恢复 RL 挖掘结果 (阶段6.1: 持久化至 factor_eval_result, eval_key=rl)
     async loadRlHistory() {
       try {
@@ -1039,18 +815,6 @@ function factorApp() {
             const hist = (r.result.training_history || []);
             if (hist.length) this.drawRlCurve(hist);
           });
-        }
-      } catch (e) { /* 静默 */ }
-    },
-
-
-    // 恢复 LLM 增强GP 挖掘结果 (持久化至 factor_eval_result, eval_key=llm_gp)
-    async loadLlmGpHistory() {
-      try {
-        const r = await this.api('/api/factor/eval_result?eval_type=mining&eval_key=llm_gp');
-        if (r && r.found && r.result) {
-          this.llmGpResult = r.result;
-          this.llmGpSelected = [];
         }
       } catch (e) { /* 静默 */ }
     },
@@ -1082,23 +846,11 @@ function factorApp() {
     },
     // 后台任务消失(完成/清除/出错)且当前正显示该子页时, 复位"挖掘中"状态, 避免卡死
     resetMiningState(kind) {
-      if (kind === 'gp' && this.miningSubTab === 'gp') { this.mining = false; this.gpProgress = null; }
-      else if (kind === 'llm_gp' && this.miningSubTab === 'llm_gp') { this.mining = false; this.llmGpProgress = null; }
-      else if (kind === 'rl' && this.miningSubTab === 'rl') { this.rlMining = false; this.rlProgress = null; }
+      if (kind === 'rl' && this.miningSubTab === 'rl') { this.rlMining = false; this.rlProgress = null; }
     },
     applyMiningProgress(kind, st) {
       const p = st.progress || {};
-      if (kind === 'gp') {
-        this.mining = true; this.gpProgress = p;
-        if (st.history && st.history.length) {
-          const curve = [];
-          for (const h of st.history) if (h.event === 'progress' && h.data && h.data.gen != null)
-            curve.push({gen: h.data.gen, best_fitness: h.data.best_fitness, avg_fitness: h.data.avg_fitness,
-                        best_val_fitness: h.data.best_val_fitness ?? null,
-                        avg_val_fitness: h.data.avg_val_fitness ?? null});
-          if (curve.length) { this.gpLiveCurve = curve; this.$nextTick(() => this.drawGpCurve(curve)); }
-        }
-      } else if (kind === 'rl') {
+      if (kind === 'rl') {
         this.rlMining = true; this.rlProgress = p;
         if (st.history && st.history.length) {
           const curve = [];
@@ -1106,41 +858,20 @@ function factorApp() {
             curve.push({step: h.data.step, best_score: h.data.best_score, avg_reward: h.data.avg_reward, entropy: h.data.entropy});
           if (curve.length) { this.rlLiveCurve = curve; this.$nextTick(() => this.drawRlCurve(curve)); }
         }
-      } else if (kind === 'llm_gp') {
-        this.mining = true; this.llmGpProgress = p;
       }
     },
     applyMiningDone(kind, result) {
       if (!result) return;
-      if (kind === 'gp') {
-        this.mining = false; this.gpProgress = null;
-        this.gpResult = result; this.gpSelected = [];
-        this.$nextTick(() => { if (result.evolution_curve && result.evolution_curve.length) this.renderGpChart(result); });
-      } else if (kind === 'rl') {
+      if (kind === 'rl') {
         this.rlMining = false; this.rlProgress = null;
         this.rlResult = result;
         this.$nextTick(() => this.drawRlCurve(result.training_history || []));
-      } else if (kind === 'llm_gp') {
-        this.mining = false; this.llmGpProgress = null;
-        this.llmGpResult = result; this.llmGpSelected = [];
       }
     },
     async refreshMiningSubState() {
-      for (const k of ['gp','rl','llm_gp']) this.stopMiningWatcher(k);
+      this.stopMiningWatcher('rl');
       const v = this.miningSubTab || 'ml';
-      if (v === 'gp') {
-        // 竞态修复: 若后台有 running 的 GP 任务, 用实时进度续接 (不加载历史结果,
-        // 避免"先闪出上次100代曲线、再被当前进度覆盖"的现象)
-        let hasRunning = false;
-        try {
-          const r = await this.api('/api/factor/mining/status?kind=gp');
-          hasRunning = !!(r && r.found && r.job && r.job.status === 'running');
-        } catch (e) { hasRunning = false; }
-        if (!hasRunning) this.loadMineHistory();
-        this.startMiningWatcher('gp');
-      }
-      else if (v === 'rl') { this.loadRlHistory(); this.startMiningWatcher('rl'); }
-      else if (v === 'llm_gp') { this.loadLlmGpHistory(); this.startMiningWatcher('llm_gp'); }
+      if (v === 'rl') { this.loadRlHistory(); this.startMiningWatcher('rl'); }
     },
 
     // 阶段C: periodic 型基类(需指定周期, 仅用于派生)
@@ -1272,23 +1003,6 @@ function factorApp() {
       const category = f.category || '';
       if (fid.startsWith('CDL_') || formula.includes('ta_cdl')) return 'signal';
       if (formula.includes('FN(') || category === 'fundamental' || category === '基本面') return 'financial';
-      return 'technical';
-    },
-    // GP 候选表达式评价方式启发式 (与后端 _is_technical_ts_expression 同规则, 供入库徽章展示)
-    gpExprEvalType(expr) {
-      if (!expr) return 'technical';
-      const e = String(expr).toLowerCase();
-      if (e.includes('ta_cdl')) return 'signal';
-      // 含归一化/比率/动量/比较算子 → 量纲可比, 判 technical
-      const normalized = ['returns(', 'pct_change', 'ts_roc(', 'ts_delta(', 'ts_pctchange(',
-        'bias(', 'volatility(', 'vol_ratio', 'amplitude(', 'ts_histvol', 'ts_corr(', 'ts_cov(',
-        'ts_log(', 'ts_rank(', 'ts_normalize', 'normalize', 'zscore', 'rank(', 'abs(', '/', '>', '<'];
-      if (normalized.some(k => e.includes(k))) return 'technical';
-      // 含价格水平/累积量纲/绝对波动算子 → 需时序标准化 (technical_ts)
-      const level = ['ts_stdev(', 'ts_stddev(', 'ts_var(', 'ts_sma(', 'ts_ema(', 'ts_wma(',
-        'ts_ma(', 'close(', 'open(', 'high(', 'low(', 'amount(', 'volume(', 'vwap(',
-        'sma(', 'ema(', 'wma(', 'ma('];
-      if (level.some(k => e.includes(k))) return 'technical_ts';
       return 'technical';
     },
     evalTypeText(t) {
@@ -1792,6 +1506,10 @@ function factorApp() {
         const ind = (sp.industries || []).find(x => x.ref === this.poolRef);
         return ind ? '行业: ' + ind.ref + ' (' + ind.count + '只)' : '申万行业(未选择)';
       }
+      if (this.poolType === 'industry2') {
+        const ind2 = (sp.industries2 || []).find(x => x.ref === this.poolRef);
+        return ind2 ? '板块: ' + ind2.ref + ' (' + ind2.count + '只)' : '申万二级板块(未选择)';
+      }
       if (this.poolType === 'sector') {
         const s = (sp.sectors || []).find(x => x.ref === this.poolRef);
         return s ? '板块: ' + s.ref + ' (' + s.count + '只)' : '板块(未选择)';
@@ -1813,6 +1531,9 @@ function factorApp() {
       const sp = this.stockPools || {};
       if (this.poolType === 'industry') {
         return (sp.industries || []).map(x => ({ value: x.ref, label: x.ref + ' (' + x.count + '只)' }));
+      }
+      if (this.poolType === 'industry2') {
+        return (sp.industries2 || []).map(x => ({ value: x.ref, label: x.ref + ' (' + x.count + '只)' }));
       }
       if (this.poolType === 'sector') {
         return (sp.sectors || []).map(x => ({ value: x.ref, label: x.ref + ' (' + x.count + '只)' }));
@@ -2818,87 +2539,6 @@ function factorApp() {
       }, {responsive: true});
     },
 
-    // ---- GP 自动因子生成 ----
-    // 阶段3.3: 改用 SSE 流式端点 /mine_gp/stream, 每代完成实时刷新进化曲线
-    async runGp() {
-      this.mining = true;
-      this.stopMiningWatcher('gp');
-      this.gpResult = null;
-      this.gpSelected = [];
-      this.gpProgress = null;
-      this.gpLiveCurve = [];
-      try {
-        const body = {
-          start_date: this.startDate,
-          end_date: this.endDate,
-          population_size: this.gpPopulation,
-          generations: this.gpGenerations,
-          max_depth: this.gpMaxDepth,
-          rebal_period: this.gpRebalPeriod,
-          ts_normalize_window: this.gpUseTsNorm ? (this.gpTsNormWindow || 250) : null,
-          tournament_size: this.gpTournamentSize,
-          p_crossover: this.gpPCrossover,
-          p_subtree_mutation: this.gpPSubtreeMut,
-          p_point_mutation: this.gpPPointMut,
-          parsimony: this.gpParsimony,
-          use_warm_start: this.gpUseWarmStart,
-          marketcap_neutralize: this.gpMarketcapNeutralize,
-          neutralize_styles: this.gpNeutralizeStyles,          // 阶段5.2 #6 风格中性化(多因子)
-          style_ret_window: this.gpStyleRetWindow,             // 风格中性化: 过去收益窗口
-          style_vol_window: this.gpStyleVolWindow,             // 风格中性化: 历史波动窗口
-          style_use_turnover: this.gpStyleUseTurnover,         // 风格中性化: 换手率列
-          style_use_industry: this.gpStyleUseIndustry,         // 风格中性化: 行业哑变量列
-          filter_bare_fields: this.gpFilterBare,
-          corr_thresh: this.gpCorrThresh,
-          orthogonalize: this.gpOrthogonalize,          // 阶段5.2 #5 残差正交化
-          min_incremental_ic: this.gpMinIncrementalIc,  // 残差增量 IC 阈值
-          space_level: this.gpSpaceLevel,
-          diversity_weight: this.gpDiversityWeight,
-          pca_qd: this.gpPcaQd,                        // 阶段5.2 #7 PCA-QD 多样性引导
-          replacement_thresh: this.gpReplacement ? (this.gpReplacementThresh || 0.9) : null,  // 阶段5.2 #8 replacement 防早熟
-          hierarchical: this.gpHierarchical,           // 阶段5.2 #8 hierarchical 分层搜索
-          fitness_mode: this.gpFitnessMode || 'rank_ic', // 阶段5.2 #9 适应度目标 (rank_ic/rank_icir/long_short_sharpe)
-          n_jobs: this.gpNJobs || 1,
-          use_gpu: this.gpUseGpu,
-          max_samples: this.gpMaxSamples,               // 阶段P3 数据降采样样本比例 (1=不降采样)
-          early_stop_gens: this.gpEarlyStopGens,        // 早停耐心(连续无改善代数, 0=关闭)
-          train_ratio: this.gpTrainRatio,
-          val_ratio: this.gpValRatio,
-          perm_n: this.gpPermN,
-          random_state: 42,
-          return_candidates: 30,
-        };
-        if (this.poolType && this.poolType !== 'active' && this.poolRef) {
-          body.pool_type = this.poolType;
-          body.pool_ref = this.poolRef;
-        } else if (this.stockCodes.length > 0) {
-          body.stock_codes = this.stockCodes;
-        }
-        const r = await this.postSse('/api/factor/mine_gp/stream', body, (ev, data) => {
-          if (ev !== 'progress' || !data) return;
-          this.gpProgress = data;
-          // 累积每代曲线数据, 实时重绘
-          if (!this.gpLiveCurve) this.gpLiveCurve = [];
-          this.gpLiveCurve.push({
-            gen: data.gen,
-            best_fitness: data.best_fitness,
-            avg_fitness: data.avg_fitness,
-            best_val_fitness: data.best_val_fitness ?? null,
-            avg_val_fitness: data.avg_val_fitness ?? null,
-          });
-          this.$nextTick(() => this.drawGpCurve(this.gpLiveCurve));
-        });
-        this.gpResult = r;
-        this.gpSelected = [];
-        this.$nextTick(() => this.drawGpCurve(r.evolution_curve));
-      } catch (e) {
-        this.showToast('GP挖掘失败: ' + e.message, 'error');
-      } finally {
-        this.mining = false;
-        this.gpProgress = null;
-      }
-    },
-
     // 阶段3.3: fetch POST + ReadableStream 解析 SSE (EventSource 不支持 POST body, 故手写解析)
     async postSse(url, body, onEvent) {
       const res = await fetch(url, {
@@ -2934,412 +2574,13 @@ function factorApp() {
           let parsed;
           try { parsed = JSON.parse(data); } catch (e) { continue; }
           if (ev === 'done') result = parsed;
-          else if (ev === 'error') streamError = new Error(parsed.error || 'GP挖掘失败');
+          else if (ev === 'error') streamError = new Error(parsed.error || '挖掘失败');
           else if (onEvent) onEvent(ev, parsed);
         }
       }
       if (streamError) throw streamError;
-      if (!result) throw new Error('未收到GP挖掘结果');
+      if (!result) throw new Error('未收到挖掘结果');
       return result;
-    },
-
-    // 实时/最终共用: 绘制进化曲线 (best + avg + val_best + val_avg)
-    drawGpCurve(curve) {
-      if (!curve || !curve.length) return;
-      const el = document.getElementById('gp-evolution-chart');
-      if (!el) return;
-      Plotly.purge('gp-evolution-chart');
-      const hasValData = curve.some(d => d.best_val_fitness != null);
-      const traces = [
-        {type: 'scatter', x: curve.map(d => d.gen), y: curve.map(d => d.best_fitness),
-         name: '训练集最优', mode: 'lines+markers', line: {color: '#3b82f6'}},
-        {type: 'scatter', x: curve.map(d => d.gen), y: curve.map(d => d.avg_fitness),
-         name: '训练集平均', mode: 'lines+markers', line: {color: '#8b5cf6'}},
-      ];
-      if (hasValData) {
-        traces.push({type: 'scatter', x: curve.map(d => d.gen), y: curve.map(d => d.best_val_fitness),
-          name: '验证集最优', mode: 'lines+markers', line: {color: '#f59e0b', dash: 'dash'}});
-        const hasAvgValData = curve.some(d => d.avg_val_fitness != null);
-        if (hasAvgValData) {
-          traces.push({type: 'scatter', x: curve.map(d => d.gen), y: curve.map(d => d.avg_val_fitness),
-            name: '验证集平均', mode: 'lines+markers', line: {color: '#d97706', dash: 'dot'}});
-        }
-      }
-      Plotly.newPlot('gp-evolution-chart', traces, {
-        margin: {l: 50, r: 20, t: 10, b: 30},
-        xaxis: {title: '代数'},
-        yaxis: {title: '适应度'},
-        legend: {x: 0.02, y: 0.98},
-      }, {responsive: true});
-    },
-
-    renderGpChart(r) {
-      this.drawGpCurve(r.evolution_curve || []);
-    },
-
-    gpMetric(c, key) {
-      if (!c) return null;
-      const useTs = c.chosen_type === 'technical_ts';
-      const t = (v) => (v === undefined || v === null) ? null : v;
-      if (key === 'rank_ic_mean') return t(useTs ? c.ts_rank_ic_mean : c.rank_ic_mean);
-      if (key === 'rank_ic_ir') return t(useTs ? c.ts_rank_ic_ir : c.rank_ic_ir);
-      if (key === 'long_short') {
-        const l = useTs ? (c.ts_layered || {}) : (c.layered || {});
-        return t(l.long_short);
-      }
-      return null;
-    },
-    gpToggleType(c) {
-      if (!c) return;
-      c.chosen_type = c.chosen_type === 'technical_ts' ? 'technical' : 'technical_ts';
-    },
-    gpToggle(i) {
-      const idx = this.gpSelected.indexOf(i);
-      if (idx >= 0) { this.gpSelected.splice(idx, 1); }
-      else { this.gpSelected.push(i); }
-    },
-
-    gpToggleAll(checked) {
-      this.gpSelected = checked
-        ? (this.gpResult?.candidates || []).map((_, i) => i)
-        : [];
-    },
-
-    // 单个候选入库 (勾选当前行)
-    async gpSaveFactor(c) {
-      await this.gpSaveOne(c);
-    },
-
-    // 批量入库已勾选候选
-    async gpBatchSave() {
-      const list = this.gpSelected
-        .map(i => (this.gpResult?.candidates || [])[i])
-        .filter(Boolean);
-      if (!list.length) { this.showToast('请先勾选要入库的候选', 'error'); return; }
-      for (const c of list) {
-        await this.gpSaveOne(c);
-      }
-      this.showToast(`已提交 ${list.length} 个因子入库`, 'success');
-    },
-
-    // 阶段5.2增补 因子组合优化衔接: 批量入库 + 一键带入多因子合成
-    // 流程: 勾选候选 -> 逐个人库(收集 factor_id) -> 追加进 selectedFactors(去重)
-    //       -> 切到"多因子分析"Tab -> 自动触发①数据准备(runMultiPrep)
-    // 不重造多因子合成, 只补衔接管道; 后续②合成评价/因子包由多因子页既有按钮完成
-    async gpBatchSaveAndSynth() {
-      const list = this.gpSelected
-        .map(i => (this.gpResult?.candidates || [])[i])
-        .filter(Boolean);
-      if (!list.length) { this.showToast('请先勾选要入库的候选', 'error'); return; }
-      const savedIds = [];
-      for (const c of list) {
-        const fid = await this.gpSaveOne(c);
-        if (fid) savedIds.push(fid);
-      }
-      if (!savedIds.length) { this.showToast('无因子入库成功, 未带入多因子', 'error'); return; }
-      // 去重合并进已选因子(保留用户此前已勾选的因子)
-      for (const fid of savedIds) {
-        if (!this.selectedFactors.includes(fid)) this.selectedFactors.push(fid);
-      }
-      this.showToast(`已入库 ${savedIds.length} 个因子并带入多因子分析`, 'success');
-      // 切到多因子Tab并自动执行数据准备
-      this.activeTab = 'multifactor';
-      this.$nextTick(async () => {
-        if (this.selectedFactors && this.selectedFactors.length) {
-          await this.runMultiPrep();
-        }
-      });
-    },
-
-    // 单个候选入库 (阶段4.4 联动: 挖掘候选 -> 复合因子入因子库 -> 供单因子/多因子评价消费)
-    // 字段填充参照因子构建页保存: category=复合(GP 产物均为多算子复合表达式),
-    // description 记录挖掘评价指标(RankIC/ICIR/Test IC/OOS/WF/方向), 便于因子库详情溯源
-    async gpSaveOne(c) {
-      try {
-        const factor_id = 'gp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
-        const evalType = this.gpExprEvalType(c.expr);
-        // TestRankIC 为 null(OOS 复核失败/无有效值)时显示 NA, 避免 fmtNum 输出 '-' 造成"数据缺失"误读
-        const testIc = (c.test_rank_ic !== null && c.test_rank_ic !== undefined) ? this.fmtNum(c.test_rank_ic) : 'NA';
-        const desc = [
-          `GP自动挖掘复合因子`,
-          `RankIC=${this.fmtNum(c.rank_ic_mean)} ICIR=${this.fmtNum(c.rank_ic_ir)}`,
-          `TestRankIC=${testIc}`,
-          `方向=${c.direction === -1 ? '反向' : '正向'}`,
-          `OOS=${c.oos_ok ? 'OK' : 'FAIL'}`,
-          c.wf_ok != null ? `WF=${c.wf_ok ? 'OK' : 'FAIL'}` : null,
-          c.perm_significant != null ? `Perm显著性=${c.perm_significant ? '显著' : '不显著'}(p=${this.fmtNum(c.perm_p_value)})` : null,
-          // 阶段5.2 #5 残差正交化: 入库形态=存原始表达式 + 记录投影操作(相对池回归取残差)
-          // 增量IC 为相对本次挖掘保留因子池的残差因子 IC; 池大小=正交化时的已选因子数
-          (c.incremental_ic != null && c.ortho_pool_size != null)
-            ? `残差正交化:增量IC=${this.fmtNum(c.incremental_ic)}池=${c.ortho_pool_size}` : null,
-        ].filter(Boolean).join(' | ');
-        const body = {
-          factor_id,
-        evaluation_type: c.chosen_type || c.auto_type || 'technical',
-          name: `GP复合_${(evalType || 'tech').slice(0, 12)}_${c.expr.slice(0, 16)}`,
-          expression: c.expr,       // 修复: 后端 /save 读 expression 字段, 非 formula
-          category: '复合',          // GP 产物为多算子复合表达式, 归"复合"类 (阶段4.4)
-          description: desc,
-          direction: c.direction === -1 ? 'negative' : 'positive',
-          is_custom: true,
-        };
-        await this.api('/api/factor/save', {
-          method: 'POST',
-          body: JSON.stringify(body),
-        });
-        // 阶段4.4 联动: 刷新因子库列表, 使新因子立即可被单因子/多因子评价选择
-        await this.loadFactors();
-        this.showToast(`因子 ${factor_id} 已入库`, 'success');
-        // 阶段5.2增补 因子组合优化衔接: 成功时返回 factor_id, 供"入库并进多因子"收集带入
-        return factor_id;
-      } catch (e) {
-        this.showToast('入库失败: ' + e.message, 'error');
-        return null;
-      }
-    },
-
-    // ---- LLM 增强 GP (阶段6.2 独立引擎) ----
-
-    // 加载独立大模型配置 (GET /llm_gp/config), api_key 为掩码回显; 未配置则恢复默认
-    async loadLlmGpConfig() {
-      try {
-        const r = await this.api('/api/factor/llm_gp/config', {method: 'GET'});
-        if (r && r.configured) {
-          this.llmGpCfg = {
-            api_key: r.api_key || '',
-            base_url: r.base_url || 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-            model: r.model || '',
-            temperature: r.temperature ?? 0.7,
-            max_tokens: r.max_tokens ?? 2048,
-          };
-        } else {
-          this.llmGpCfg = {api_key: '', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: '', temperature: 0.7, max_tokens: 2048};
-        }
-      } catch (e) {
-        this.showToast('读取LLM配置失败: ' + e.message, 'error');
-      }
-    },
-
-    // 保存独立大模型配置 (POST /llm_gp/config, 掩码/空密钥保留库内原值)
-    async saveLlmGpConfig() {
-      try {
-        const r = await this.api('/api/factor/llm_gp/config', {
-          method: 'POST',
-          body: JSON.stringify({...this.llmGpCfg}),
-        });
-        this.showToast('LLM大模型配置已保存', 'success');
-        if (r) {
-          this.llmGpCfg = {
-            api_key: r.api_key,
-            base_url: r.base_url,
-            model: r.model,
-            temperature: r.temperature,
-            max_tokens: r.max_tokens,
-          };
-        }
-      } catch (e) {
-        this.showToast('保存LLM配置失败: ' + e.message, 'error');
-      }
-    },
-
-    // 运行 LLM 增强 GP (SSE 流式, 事件: progress/llm_gene/migration/done/error)
-    async runLlmGp() {
-      this.mining = true;
-      this.stopMiningWatcher('llm_gp');
-      this.llmGpResult = null;
-      this.llmGpSelected = [];
-      this.llmGpProgress = null;
-      this.llmGpGeneLog = [];
-      this.llmGpLiveByIsland = {};
-      this.llmGpLiveCurve = [];
-      try {
-        const body = {
-          start_date: this.startDate,
-          end_date: this.endDate,
-          n_islands: this.llmGpNIslands,
-          island_pop_size: this.llmGpIslandPop,
-          generations: this.llmGpGenerations,
-          max_depth: this.llmGpMaxDepth,
-          rebal_period: this.llmGpRebalPeriod,
-          ts_normalize_window: this.llmGpUseTsNorm ? (this.llmGpTsNormWindow || 250) : null,
-          migration_interval: this.llmGpMigInterval,
-          migrate_count: this.llmGpMigCount,
-          migration_topology: this.llmGpMigTopology,
-          inject_interval: this.llmGpInjectInterval,
-          genes_per_inject: this.llmGpGenesPerInject,
-          max_inject_rounds: this.llmGpMaxInjectRounds,
-          gene_enabled: this.llmGpGeneEnabled,
-          tournament_size: this.llmGpTournamentSize,
-          p_crossover: this.llmGpPCrossover,
-          p_subtree_mutation: this.llmGpPSubtreeMut,
-          p_hoist_mutation: this.llmGpPHoistMut,
-          p_point_mutation: this.llmGpPPointMut,
-          parsimony: this.llmGpParsimony,
-          train_ratio: this.llmGpTrainRatio,
-          space_level: this.llmGpSpaceLevel,
-          corr_thresh: this.llmGpCorrThresh,
-          use_warm_start: this.llmGpUseWarmStart,
-          filter_bare_fields: this.llmGpFilterBare,
-          marketcap_neutralize: this.llmGpMarketcapNeutralize,
-          n_jobs: this.llmGpNJobs || 1,
-          use_gpu: this.llmGpUseGpu,
-          island_parallel: this.llmGpIslandParallel,
-          random_state: 42,
-          return_candidates: 20,
-        };
-        if (this.poolType && this.poolType !== 'active' && this.poolRef) {
-          body.pool_type = this.poolType;
-          body.pool_ref = this.poolRef;
-        } else if (this.stockCodes.length > 0) {
-          body.stock_codes = this.stockCodes;
-        }
-        const r = await this.postSse('/api/factor/mine_llm_gp/stream', body, (ev, data) => {
-          if (ev === 'progress' && data) {
-            this.llmGpProgress = data;
-            // 累积各岛曲线 (island_idx -> [{gen,best,avg}])
-            const i = data.island_idx;
-            if (!this.llmGpLiveByIsland[i]) this.llmGpLiveByIsland[i] = [];
-            this.llmGpLiveByIsland[i].push({gen: data.gen, best: data.best_fitness, avg: data.avg_fitness});
-            // 聚合综合曲线并实时重绘
-            this.llmGpLiveCurve = this.buildLlmGpCombinedCurve(this.llmGpLiveByIsland);
-            this.$nextTick(() => this.drawLlmGpCurve(this.llmGpLiveCurve));
-          } else if (ev === 'llm_gene' && data) {
-            this.llmGpGeneLog.push(`第${data.round}轮(${data.tag === 'init' ? '进化前注入' : '周期注入'}): 通过${data.accepted}个/拒绝${data.rejected}个`);
-          }
-        });
-        this.llmGpResult = r;
-        this.llmGpSelected = [];
-        // 完成后用后端聚合好的 evolution_curve 重绘
-        this.$nextTick(() => this.drawLlmGpCurve(r.evolution_curve || []));
-      } catch (e) {
-        this.showToast('LLM增强GP挖掘失败: ' + e.message, 'error');
-      } finally {
-        this.mining = false;
-        this.llmGpProgress = null;
-      }
-    },
-
-    // 由各岛流式曲线聚合为综合曲线 (每代: best=各岛该代最大值, avg=各岛该代均值)
-    buildLlmGpCombinedCurve(byIsland) {
-      const gens = new Map();
-      for (const arr of Object.values(byIsland)) {
-        for (const p of arr) {
-          if (!gens.has(p.gen)) gens.set(p.gen, []);
-          gens.get(p.gen).push(p);
-        }
-      }
-      return [...gens.entries()].sort((a, b) => a[0] - b[0]).map(([gen, ps]) => ({
-        gen,
-        best_fitness: Math.max(...ps.map(p => p.best == null ? -Infinity : p.best)),
-        avg_fitness: ps.reduce((s, p) => s + (p.avg == null ? 0 : p.avg), 0) / ps.length,
-      }));
-    },
-
-    // 绘制 LLM 增强 GP 进化曲线 (综合 best + avg)
-    drawLlmGpCurve(curve) {
-      if (!curve || !curve.length) return;
-      const el = document.getElementById('llmgp-evolution-chart');
-      if (!el) return;
-      Plotly.purge('llmgp-evolution-chart');
-      Plotly.newPlot('llmgp-evolution-chart', [
-        {type: 'scatter', x: curve.map(d => d.gen), y: curve.map(d => d.best_fitness),
-         name: '最优适应度', mode: 'lines+markers', line: {color: '#2563eb'}},
-        {type: 'scatter', x: curve.map(d => d.gen), y: curve.map(d => d.avg_fitness),
-         name: '平均适应度', mode: 'lines+markers', line: {color: '#7c3aed'}},
-      ], {
-        margin: {l: 50, r: 20, t: 10, b: 30},
-        xaxis: {title: '代数'},
-        yaxis: {title: '适应度'},
-        legend: {x: 0.02, y: 0.98},
-      }, {responsive: true});
-    },
-
-    llmGpToggle(i) {
-      const idx = this.llmGpSelected.indexOf(i);
-      if (idx >= 0) { this.llmGpSelected.splice(idx, 1); }
-      else { this.llmGpSelected.push(i); }
-    },
-
-    llmGpToggleAll(checked) {
-      this.llmGpSelected = checked
-        ? (this.llmGpResult?.candidates || []).map((_, i) => i)
-        : [];
-    },
-
-    // 单个候选入库 (前缀 llmgp_ 区分来源)
-    async llmGpSaveFactor(c) {
-      await this.llmGpSaveOne(c);
-    },
-
-    // 批量入库已勾选候选
-    async llmGpBatchSave() {
-      const list = this.llmGpSelected
-        .map(i => (this.llmGpResult?.candidates || [])[i])
-        .filter(Boolean);
-      if (!list.length) { this.showToast('请先勾选要入库的候选', 'error'); return; }
-      for (const c of list) {
-        await this.llmGpSaveOne(c);
-      }
-      this.showToast(`已提交 ${list.length} 个因子入库`, 'success');
-    },
-
-    // 批量入库 + 一键带入多因子合成 (衔接管道同 GP)
-    async llmGpBatchSaveAndSynth() {
-      const list = this.llmGpSelected
-        .map(i => (this.llmGpResult?.candidates || [])[i])
-        .filter(Boolean);
-      if (!list.length) { this.showToast('请先勾选要入库的候选', 'error'); return; }
-      const savedIds = [];
-      for (const c of list) {
-        const fid = await this.llmGpSaveOne(c);
-        if (fid) savedIds.push(fid);
-      }
-      if (!savedIds.length) { this.showToast('无因子入库成功, 未带入多因子', 'error'); return; }
-      for (const fid of savedIds) {
-        if (!this.selectedFactors.includes(fid)) this.selectedFactors.push(fid);
-      }
-      this.showToast(`已入库 ${savedIds.length} 个因子并带入多因子分析`, 'success');
-      this.activeTab = 'multifactor';
-      this.$nextTick(async () => {
-        if (this.selectedFactors && this.selectedFactors.length) {
-          await this.runMultiPrep();
-        }
-      });
-    },
-
-    // 单个候选入库 (字段填充参照 GP; description 记录挖掘来源与指标)
-    async llmGpSaveOne(c) {
-      try {
-        const factor_id = 'llmgp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
-        const evalType = this.gpExprEvalType(c.expr);
-        const testIc = (c.test_rank_ic !== null && c.test_rank_ic !== undefined) ? this.fmtNum(c.test_rank_ic) : 'NA';
-        const desc = [
-          `LLM增强GP自动挖掘复合因子`,
-          `RankIC=${this.fmtNum(c.rank_ic_mean)} ICIR=${this.fmtNum(c.rank_ic_ir)}`,
-          `TestRankIC=${testIc}`,
-          `方向=${c.direction === -1 ? '反向' : '正向'}`,
-          `OOS=${c.oos_ok ? 'OK' : 'FAIL'}`,
-        ].filter(Boolean).join(' | ');
-        const body = {
-          factor_id,
-          name: `LLMGP复合_${(evalType || 'tech').slice(0, 12)}_${c.expr.slice(0, 16)}`,
-          expression: c.expr,
-          category: '复合',
-          description: desc,
-          direction: c.direction === -1 ? 'negative' : 'positive',
-          is_custom: true,
-        };
-        await this.api('/api/factor/save', {
-          method: 'POST',
-          body: JSON.stringify(body),
-        });
-        await this.loadFactors();
-        this.showToast(`因子 ${factor_id} 已入库`, 'success');
-        return factor_id;
-      } catch (e) {
-        this.showToast('入库失败: ' + e.message, 'error');
-        return null;
-      }
     },
 
     // ---- Tab 4 ----

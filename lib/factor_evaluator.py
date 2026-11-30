@@ -90,6 +90,13 @@ def get_active_stock_pool(n: int = 80,
         n:           返回股票数量
         min_days:    全历史最少交易日数 (保证有足够历史做性能分析)
         recent_days: 统计成交活跃度的近 N 天
+
+    口径说明（阶段 4.3b）:
+        本函数是"站在今天"用近 recent_days 日成交额选股, 因此天然含两类偏差:
+        1) 幸存者偏差: 已退市 / 长期停牌 / 当前不活跃的股票不会被选中;
+        2) 前视偏差: 用今天的流动性去代表历史区间的可投资集合。
+        仅固定股票池快照可以保证跨版本对照"同池", 但不能消除偏差本身;
+        结论不可外推为"当时可投资全集的收益"。
     """
     import psycopg2
     from lib.factor_db import _db_config
@@ -295,6 +302,16 @@ def get_stock_pool_options() -> Dict[str, Any]:
         sectors = [{"ref": r[0], "count": r[1]} for r in rows]
     except Exception:
         pass
+    # 2b. 申万二级板块 (成分归属, 与"板块-股票强相关"口径不同)
+    industries2 = []
+    try:
+        rows = _query_rows(
+            "SELECT sector_2 AS ref, COUNT(*) AS cnt FROM trade_stock_status "
+            "WHERE sector_2 IS NOT NULL AND sector_2 <> '' "
+            "GROUP BY sector_2 ORDER BY cnt DESC LIMIT 200", None)
+        industries2 = [{"ref": r[0], "count": r[1]} for r in rows]
+    except Exception:
+        pass
     # 3. 概念 (概念-股票强相关口径, 每只股票保留 Top-K 强相关概念)
     concepts = []
     try:
@@ -313,6 +330,7 @@ def get_stock_pool_options() -> Dict[str, Any]:
     pool_types = [
         {"pool_type": "active", "label": "成交活跃股(自动)"},
         {"pool_type": "industry", "label": "申万行业"},
+        {"pool_type": "industry2", "label": "申万二级板块"},
         {"pool_type": "sector", "label": "板块"},
         {"pool_type": "concept", "label": "概念"},
         {"pool_type": "index", "label": "常见指数"},
@@ -322,6 +340,7 @@ def get_stock_pool_options() -> Dict[str, Any]:
     return {
         "pool_types": pool_types,
         "industries": industries,
+        "industries2": industries2,
         "sectors": sectors,
         "concepts": concepts,
         "indexes": indexes,
@@ -343,6 +362,13 @@ def get_pool_stocks(pool_type: str, ref: str = "", n: int = 80,
     if pool_type == "industry":
         rows = _query_rows(
             "SELECT stock_code FROM trade_stock_status WHERE sector_1 = %s", [ref])
+        return _resolve_pool_codes([r[0] for r in rows], n, min_days)
+    if pool_type == "industry2":
+        # 申万二级板块成分 (trade_stock_status.sector_2)。
+        # 与 pool_type="sector" 的区别: sector 走的是"板块-股票强相关"匹配表,
+        # 这里是申万二级分类的成分归属, 一只股票只属于一个板块。
+        rows = _query_rows(
+            "SELECT stock_code FROM trade_stock_status WHERE sector_2 = %s", [ref])
         return _resolve_pool_codes([r[0] for r in rows], n, min_days)
     if pool_type == "sector":
         # 板块: 板块-股票强相关匹配 (最近一期, 取板块内强相关个股)

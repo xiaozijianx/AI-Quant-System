@@ -90,7 +90,7 @@ class IslandAlphaEngine:
     def train(self, feat_tensor, future_ret, rebal_period=5,
               progress_cb=None, restart_cb=None, elite_cb=None,
               checkpoint_dir=None, resume=False, val_future_ret=None,
-              resume_scope=None):
+              resume_scope=None, exposure_proxies=None):
         """主训练循环: 每个 island 轮流训练一个阶段, 然后迁移 elite"""
         total_steps = self.islands[0].train_steps
         n_phases = max(1, total_steps // self.migration_interval)
@@ -111,7 +111,8 @@ class IslandAlphaEngine:
                           progress_cb=progress_cb, restart_cb=restart_cb,
                           elite_cb=elite_cb, checkpoint_dir=isl_ckpt_dir,
                           resume=resume, val_future_ret=val_future_ret,
-                          resume_scope=resume_scope)
+                          resume_scope=resume_scope,
+                          exposure_proxies=exposure_proxies)
                 self._update_global_best()
 
             # 阶段结束: 迁移 elite

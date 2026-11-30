@@ -9,7 +9,19 @@
           <span class="text-[11px] text-gray-400">深度复刻 AlphaMaster</span>
         </div>
         <div class="flex items-center gap-2">
-          <span x-show="rlMining" class="text-xs text-blue-600">训练中 ... 步 <b x-text="rlProgress?.step ?? 0"></b>/<b x-text="rlProgress?.train_steps ?? 0"></b></span>
+          <div class="flex items-center gap-1">
+            <select x-model="rlPresetSel" class="h-7 px-1.5 text-xs border border-gray-200 rounded-md bg-white focus:outline-none">
+              <option value="">参数预设…</option>
+              <template x-for="p in rlPresets" :key="p.key">
+                <option :value="p.key" x-text="p.name"></option>
+              </template>
+            </select>
+            <button @click="rlApplyPreset()" class="h-7 px-2 text-xs border border-gray-200 rounded-md bg-white hover:bg-gray-50">应用</button>
+          </div>
+          <span x-show="rlMining" class="text-xs text-blue-600">
+            训练中<span x-show="(rlProgress?.n_subruns ?? 1) > 1"> · 第 <b x-text="rlProgress?.subrun ?? 1"></b>/<b x-text="rlProgress?.n_subruns ?? 1"></b> 轮</span>
+            ... 步 <b x-text="rlProgress?.step ?? 0"></b>/<b x-text="rlProgress?.train_steps ?? 0"></b>
+          </span>
           <span class="text-[11px] text-gray-400">股票池: <span x-text="poolLabel()"></span></span>
           <button @click="rlShowAdvanced = !rlShowAdvanced"
                   class="px-3 py-1.5 text-xs border border-gray-200 rounded-md hover:bg-gray-50 text-gray-600 transition-colors"
@@ -23,7 +35,7 @@
       <!-- 基本参数: 常用项 -->
       <div class="grid grid-cols-12 gap-x-2 gap-y-2.5 px-4 py-3">
         <div class="col-span-6 sm:col-span-3 lg:col-span-2">
-          <label class="block text-[11px] text-gray-500 mb-0.5">训练步数</label>
+          <label class="block text-[11px] text-gray-500 mb-0.5" title="原版建议 9000 步(55 次重启需要更多步数); 本地默认 2000 控制单次时长">训练步数</label>
           <input type="number" x-model.number="rlTrainSteps" min="50" max="10000" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
         </div>
         <div class="col-span-6 sm:col-span-3 lg:col-span-2">
@@ -31,26 +43,15 @@
           <input type="number" x-model.number="rlBatchSize" min="16" max="512" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
         </div>
         <div class="col-span-6 sm:col-span-3 lg:col-span-2 flex flex-col justify-end gap-1.5">
-          <label class="flex items-center gap-1.5 text-[11px] text-gray-500">
-            <input type="checkbox" x-model="rlUseGpu" class="h-4 w-4 rounded accent-blue-600">启用GPU求值
+          <label class="flex items-center gap-1.5 text-[11px] text-gray-500" title="小张量下 GPU 反而更慢（实测慢约 7 倍），建议保持关闭">
+            <input type="checkbox" x-model="rlUseGpu" class="h-4 w-4 rounded accent-blue-600">启用GPU求值(更慢)
           </label>
           <label class="flex items-center gap-1.5 text-[11px] text-gray-500">
             <input type="checkbox" x-model="rlResume" class="h-4 w-4 rounded accent-blue-600">断点续训
           </label>
-          <label class="flex items-center gap-1.5 text-[11px] text-gray-500">
-            <input type="checkbox" x-model="rlUseBatchGpu" class="h-4 w-4 rounded accent-blue-600">GPU批量训练
+          <label class="flex items-center gap-1.5 text-[11px] text-gray-500" title="BatchStackVM 批量执行，固定走 CPU（实测比逐条快约 3 倍，与原版语义一致）">
+            <input type="checkbox" x-model="rlUseBatchVm" class="h-4 w-4 rounded accent-blue-600">批量执行(CPU)
           </label>
-        </div>
-        <div class="col-span-6 sm:col-span-3 lg:col-span-2">
-          <label class="block text-[11px] text-gray-500 mb-0.5">中性化方式</label>
-          <select x-model="rlNeutralize" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-            <option value="none">无中性化</option>
-            <option value="marketcap">市值中性化</option>
-            <option value="industry">行业中性化</option>
-            <option value="sector">板块中性化</option>
-            <option value="concept">概念中性化</option>
-            <option value="style">Barra风格中性化</option>
-          </select>
         </div>
         <div class="col-span-12 sm:col-span-6 lg:col-span-6 flex items-end gap-1.5">
           <div class="flex-1">
@@ -58,6 +59,7 @@
             <select x-model="poolType" @change="onPoolTypeChange()" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
               <option value="active">成交活跃股(自动80只)</option>
               <option value="industry">申万行业</option>
+              <option value="industry2">申万二级板块</option>
               <option value="sector">板块</option>
               <option value="concept">概念</option>
               <option value="index">常见指数</option>
@@ -67,7 +69,7 @@
           </div>
           <div class="flex-1">
             <label class="block text-[11px] text-gray-500 mb-0.5" x-text="poolLabel()"></label>
-            <template x-if="poolType === 'industry' || poolType === 'sector' || poolType === 'concept' || poolType === 'index'">
+            <template x-if="poolType === 'industry' || poolType === 'industry2' || poolType === 'sector' || poolType === 'concept' || poolType === 'index'">
               <select x-model="poolRef" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
                 <option value="">请选择</option>
                 <template x-for="opt in poolOptions" :key="opt.value">
@@ -131,7 +133,7 @@
             <input type="number" x-model.number="rlEliteFrac" min="0" max="0.5" step="0.05" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
           </div>
           <div class="col-span-6 sm:col-span-4 lg:col-span-3">
-            <label class="block text-[11px] text-gray-500 mb-0.5">最大重启次数</label>
+            <label class="block text-[11px] text-gray-500 mb-0.5" title="原版建议 55(超过后不再 early stop, 改为强扰动继续训练)">最大重启次数</label>
             <input type="number" x-model.number="rlMaxRestarts" min="0" max="100" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
           </div>
           <div class="col-span-6 sm:col-span-4 lg:col-span-3">
@@ -149,31 +151,132 @@
           <div class="col-span-6 sm:col-span-4 lg:col-span-3">
             <label class="block text-[11px] text-gray-500 mb-0.5">分层权重</label>
             <input type="number" x-model.number="rlLayeredWeight" min="0" max="2" step="0.1" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <div class="text-[10px] text-gray-400">分层单调性(形状)</div>
           </div>
           <div class="col-span-6 sm:col-span-4 lg:col-span-3">
-            <label class="block text-[11px] text-gray-500 mb-0.5">复杂度惩罚</label>
-            <input type="number" x-model.number="rlParsimony" min="0" max="0.01" step="0.0005" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <label class="block text-[11px] text-gray-500 mb-0.5">价差权重</label>
+            <input type="number" x-model.number="rlSpreadWeight" min="0" max="2" step="0.1" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <div class="text-[10px] text-gray-400">多空价差幅度(量级)</div>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3 flex items-end">
+            <label class="flex items-center gap-1.5 text-[11px] text-gray-500"
+                   title="把第 4 分量由 多空价差(顶层-底层) 换成 多头超额(顶层-全池均值)。A 股只能做多, 而实测交付因子的多空价差里 67.8% 来自空头腿, 原口径等于为拿不到的收益付分。IC/ICIR/分层单调性口径不变">
+              <input type="checkbox" x-model="rlRewardLongOnly" class="h-4 w-4 rounded accent-blue-600">多头口径(去空头腿)
+            </label>
           </div>
           <div class="col-span-6 sm:col-span-4 lg:col-span-3">
-            <label class="block text-[11px] text-gray-500 mb-0.5">去冗余阈值</label>
+            <label class="block text-[11px] text-gray-500 mb-0.5">每日最少股票数</label>
+            <input type="number" x-model.number="rlMinDailyObs" min="0" max="100" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <div class="text-[10px] text-gray-400">每日截面最少股票数门槛</div>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5">每日最小覆盖比例</label>
+            <input type="number" x-model.number="rlMinDailyFrac" min="0" max="1" step="0.05" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5">最少有效天数</label>
+            <input type="number" x-model.number="rlMinValidDays" min="0" max="500" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5">最少有效天数比例</label>
+            <input type="number" x-model.number="rlMinValidDaysFrac" min="0" max="1" step="0.05" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5" title="原版 CORR_THRESHOLD=0.85, 口径为扁平 Pearson; 训练侧与收尾去冗余共用">去冗余阈值</label>
             <input type="number" x-model.number="rlCorrThresh" min="0" max="1" step="0.05" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
           </div>
           <div class="col-span-6 sm:col-span-4 lg:col-span-3">
             <label class="block text-[11px] text-gray-500 mb-0.5">返回候选数</label>
             <input type="number" x-model.number="rlReturnCandidates" min="1" max="50" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
           </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5"
+                   title="一次大挖掘内顺序执行几次子挖掘: 每轮独立随机轨迹, 第 i 轮的因子库 = 前 i-1 轮交付因子 (严格串行)。第 1 轮库为空, 与单次挖掘完全一致; 3 轮时 18 窗实测组合最差月由 -10.5% 抬到 -1.9%, 第 4 轮起边际转负。总步数平均分给各轮">子挖掘次数</label>
+            <input type="number" x-model.number="rlSubruns" min="1" max="4" step="1" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <div class="text-[10px] text-gray-400">1 = 单次挖掘（旧行为）</div>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5"
+                   title="临时因子库上限: 每轮交付一条入册, 按 |训练段 IC| 排序淘汰">因子库上限</label>
+            <input type="number" x-model.number="rlLibraryMax" min="1" max="20" step="1" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+          </div>
+          <div class="col-span-12 sm:col-span-12 lg:col-span-9">
+            <label class="block text-[11px] text-gray-500 mb-0.5"
+                   title="可选。填入要“避开”的已知因子表达式(逗号分隔), 第 1 轮起就在它们的正交残差上挖掘, 挖出来的是它们的增量。18 窗实测: 填 returns(20),ts_Stdev(returns(1),20) 时残差 IC 0.0493; 不填库、事后对同样两个因子做残差只有 0.0279">正交残差库（可选）</label>
+            <div class="flex gap-1">
+              <input type="text" x-model="rlLibraryExprs" placeholder="如 returns(20),ts_Stdev(returns(1),20)"
+                     class="flex-1 h-7 px-2 text-xs border border-gray-200 rounded-md bg-white font-mono focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <button @click="rlOpenLibPicker()" class="h-7 px-2 text-xs border border-gray-200 rounded-md bg-white hover:bg-gray-50 whitespace-nowrap">从因子库选择</button>
+            </div>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3 flex items-end">
+            <label class="flex items-center gap-1.5 text-[11px] text-gray-500"
+                   title="把 Barra 价量风格 SIZE/BETA/RESVOL/NONLINEAR_MV/LIQUIDITY（5 条）并入残差库。不含 MOMENTUM：它需 504 日预热，本窗口只给约 268 日，塞进来会让残差回归隐性只用近期数据">
+              <input type="checkbox" x-model="rlResidualStyleLib" class="h-4 w-4 rounded accent-blue-600">含 Barra 风格(5条)
+            </label>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3 flex items-end">
+            <label class="flex items-center gap-1.5 text-[11px] text-gray-500"
+                   title="第 2 轮起把未来收益对库因子做逐日截面回归并取残差, 在残差收益上挖掘: 各轮去解释上一轮没解释掉的部分, 新轮次与库的相关从 0.68~0.78 压到 0.20~0.36。关闭则各轮都在原始收益上挖, 越挖越同质">
+              <input type="checkbox" x-model="rlResidualTarget" class="h-4 w-4 rounded accent-blue-600">正交残差目标
+            </label>
+          </div>
           <div class="col-span-6 sm:col-span-4 lg:col-span-3 flex items-end">
             <label class="flex items-center gap-1.5 text-[11px] text-gray-500">
               <input type="checkbox" x-model="rlUseLord" class="h-4 w-4 rounded accent-blue-600">LoRD正则
             </label>
           </div>
-          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
-            <label class="block text-[11px] text-gray-500 mb-0.5">训练比例</label>
-            <input type="number" x-model.number="rlTrainRatio" min="0.5" max="0.9" step="0.05" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3 flex items-end">
+            <label class="flex items-center gap-1.5 text-[11px] text-gray-500"
+                   title="预置市值/波动/动量/流动性代理进因子池, 复用去冗余惩罚给风格暴露型候选打折 (不改因子值)">
+              <input type="checkbox" x-model="rlExposurePenalty" class="h-4 w-4 rounded accent-blue-600">暴露惩罚
+            </label>
           </div>
           <div class="col-span-6 sm:col-span-4 lg:col-span-3">
-            <label class="block text-[11px] text-gray-500 mb-0.5">验证比例</label>
-            <input type="number" x-model.number="rlValRatio" min="0" max="0.3" step="0.05" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <label class="block text-[11px] text-gray-500 mb-0.5"
+                   title="与暴露代理的相关超过该值即打折; 独立于去冗余阈值 (候选与单一暴露的相关天然更低)">暴露阈值</label>
+            <input type="number" x-model.number="rlExposureThresh" min="0.3" max="1" step="0.05" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3 flex items-end">
+            <label class="flex items-center gap-1.5 text-[11px] text-gray-500"
+                   title="按申万二级板块去组均值后再算 IC/分层/价差; 只改因子的截面位置, 不改收益标签。混合池选股时使用; 池本身只有一个板块时排序不变, 仅耗时增加">
+              <input type="checkbox" x-model="rlIndustryNeutral" class="h-4 w-4 rounded accent-blue-600">板块中性化
+            </label>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3 flex items-end">
+            <label class="flex items-center gap-1.5 text-[11px] text-gray-500"
+                   title="在既有 walk-forward 折之后追加一折 val=[] 的折：只进奖励梯度, 不参与验证与冠军选择; 覆盖范围由右侧“附加折口径”决定。现有布局下最近约 5 个月从不进梯度(训练覆盖约 76%), 打开后约 99%; 代价是训练耗时约 +25%">
+              <input type="checkbox" x-model="rlExtraFullFold" class="h-4 w-4 rounded accent-blue-600">末折全量进梯度
+            </label>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5"
+                   title="附加折覆盖口径: tail=只覆盖原验证段(尾部约 20% 权重) / extend=延长原末折(约 11%) / full=全历史再拟合(约 5%)">附加折口径</label>
+            <select x-model="rlExtraFoldMode" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+              <option value="tail">tail（只覆盖原验证段）</option>
+              <option value="extend">extend（延长原末折）</option>
+              <option value="full">full（全历史）</option>
+            </select>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5"
+                   title="总数据区间最后 N 个交易日作为测试段 (不参与训练与选择), 其余整段按折数切训练/验证。0 = 不留测试段 (全部数据训练)">测试段（交易日）</label>
+            <input type="number" x-model.number="rlTestDays" min="0" max="250" step="1" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <div class="text-[10px] text-gray-400">
+              约 <span x-text="(rlTestDays / 21).toFixed(1)"></span> 个月；其余
+              <span x-text="rlNFolds"></span> 块切折
+            </div>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5"
+                   title="训练内验证段长度（交易日）。0 = 原版口径：验证段长度等于训练块长度。设短可提高训练覆盖率（更多数据进梯度），代价是每折选型样本变少、冠军更噪。例：24 个月窗、4 折、25 日 → 训练覆盖约 90.5%（原版 76.5%）">验证段长度（交易日）</label>
+            <input type="number" x-model.number="rlValDays" min="0" max="250" step="1" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <div class="text-[10px] text-gray-400">0 = 与训练块同长（原版）</div>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5"
+                   title="训练段与验证段之间的清洗间隔（交易日）。标签是 5 日未来收益，≥5 即可去重叠；原版 20（约一个月，保守设置）。该间隔在布局跨度里只算一次，不逐折扣">清洗间隔 gap（交易日）</label>
+            <input type="number" x-model.number="rlWfGap" min="0" max="60" step="1" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
           </div>
           <div class="col-span-6 sm:col-span-4 lg:col-span-3">
             <label class="block text-[11px] text-gray-500 mb-0.5">随机种子</label>
@@ -189,9 +292,14 @@
             <input type="number" x-model.number="rlMigInterval" min="10" max="1000" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
           </div>
           <div class="col-span-6 sm:col-span-4 lg:col-span-3">
-            <label class="block text-[11px] text-gray-500 mb-0.5">WF折数</label>
-            <input type="number" x-model.number="rlNFolds" min="0" max="10" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
-            <div class="text-[10px] text-gray-400">0=关闭</div>
+            <label class="block text-[11px] text-gray-500 mb-0.5">训练块数</label>
+            <input type="number" x-model.number="rlNFolds" min="2" max="10" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <div class="text-[10px] text-gray-400">折数 = 块数 - 1（5 块 = 4 折，与原版一致）；只影响训练内</div>
+          </div>
+          <div class="col-span-6 sm:col-span-4 lg:col-span-3">
+            <label class="block text-[11px] text-gray-500 mb-0.5">OOS 门槛(t值)</label>
+            <input type="number" x-model.number="rlMinTestT" min="0" max="5" step="0.05" class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <div class="text-[10px] text-gray-400">2.0=双侧5% / 1.65=双侧10% / 0=关</div>
           </div>
           <div class="col-span-6 sm:col-span-4 lg:col-span-3">
             <label class="block text-[11px] text-gray-500 mb-0.5">置换检验次数</label>
@@ -225,6 +333,120 @@
       </div>
     </div>
 
+    <!-- 正交残差库: 从因子库勾选 -->
+    <div x-show="rlLibPickerOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+      <div class="bg-white rounded-lg shadow-xl w-[720px] max-h-[80vh] flex flex-col" @click.outside="rlLibPickerOpen = false">
+        <div class="flex items-center justify-between px-4 py-2 border-b">
+          <h3 class="text-sm font-semibold text-gray-700">选择正交残差库因子
+            <span class="text-[11px] font-normal text-gray-400 ml-1">勾选后挖的是它们解释不掉的增量</span>
+          </h3>
+          <button @click="rlLibPickerOpen = false" class="text-gray-400 hover:text-gray-600 text-lg leading-none">×</button>
+        </div>
+        <div class="px-4 py-2 border-b">
+          <input type="text" x-model="rlLibSearch" placeholder="按名称或表达式搜索…"
+                 class="w-full h-7 px-2 text-xs border border-gray-200 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-400">
+        </div>
+        <div class="flex-1 overflow-y-auto px-2 py-1">
+          <template x-for="f in rlLibFiltered()" :key="f.factor_id">
+            <label class="flex items-start gap-2 px-2 py-1 rounded hover:bg-gray-50 cursor-pointer">
+              <input type="checkbox" class="mt-0.5 h-3.5 w-3.5 rounded accent-blue-600"
+                     :checked="rlLibPick.includes(f.factor_id)"
+                     @change="rlLibToggle(f.factor_id)">
+              <span class="min-w-0">
+                <span class="text-xs text-gray-700" x-text="f.name || f.factor_id"></span>
+                <span class="block text-[10px] text-gray-400 font-mono truncate" :title="f.formula" x-text="f.formula"></span>
+              </span>
+            </label>
+          </template>
+          <div x-show="!rlLibFiltered().length" class="text-xs text-gray-400 px-2 py-3">没有匹配的因子</div>
+        </div>
+        <div class="flex items-center justify-between px-4 py-2 border-t">
+          <span class="text-[11px] text-gray-500">已选 <b x-text="rlLibPick.length"></b> 个</span>
+          <div class="flex gap-2">
+            <button @click="rlLibClear()" class="h-7 px-2 text-xs border border-gray-200 rounded-md bg-white hover:bg-gray-50">清空</button>
+            <button @click="rlLibPickerOpen = false" class="h-7 px-2 text-xs border border-gray-200 rounded-md bg-white hover:bg-gray-50">取消</button>
+            <button @click="rlLibConfirm()" class="h-7 px-2 text-xs bg-blue-600 text-white rounded hover:bg-blue-700">确定</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 顺序子挖掘结果表 -->
+    <div x-show="(rlResult?.subruns || []).length > 1" class="bg-white rounded-lg p-4 shadow-sm">
+      <div class="flex items-center justify-between mb-1">
+        <h3 class="text-sm font-semibold text-gray-700">
+          顺序子挖掘（<span x-text="rlResult?.n_subruns || 0"></span> 轮）
+          <span class="text-[11px] font-normal text-gray-400 ml-1">每轮库 = 前几轮交付因子；第 2 轮起按需在残差收益上挖掘</span>
+        </h3>
+        <button @click="rlBatchSaveAndSynth()" class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700">入库并带入多因子</button>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead>
+            <tr class="text-left text-gray-500 border-b">
+              <th class="py-1 pr-2">轮次</th>
+              <th class="py-1 pr-2">步数</th>
+              <th class="py-1 pr-2">库条数</th>
+              <th class="py-1 pr-2">训练IC</th>
+              <th class="py-1 pr-2">测试IC</th>
+              <th class="py-1 pr-2">池内相关</th>
+              <th class="py-1 pr-2">表达式</th>
+              <th class="py-1 pr-2">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="(s, i) in (rlResult?.subruns || [])" :key="i">
+              <tr class="border-b hover:bg-gray-50">
+                <td class="py-1 pr-2" x-text="s.subrun"></td>
+                <td class="py-1 pr-2" x-text="s.steps"></td>
+                <td class="py-1 pr-2" x-text="s.library_size"></td>
+                <td class="py-1 pr-2" x-text="fmtNum(s.train_ic)"></td>
+                <td class="py-1 pr-2" x-text="fmtNum(s.test_ic)"></td>
+                <td class="py-1 pr-2" x-text="s.pool_div ? fmtNum(s.pool_div.mean_corr) : '-'"
+                    :title="'本轮因子池前 N 条的平均截面相关；越高说明该轮产出越同质'"></td>
+                <td class="py-1 pr-2 font-mono max-w-[320px] truncate" :title="s.expr" x-text="s.expr"></td>
+                <td class="py-1 pr-2">
+                  <button @click="rlSaveSubrun(s)" class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded">入库</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <div class="text-[10px] text-gray-400 mt-1">
+        提示: 多轮产出的因子彼此低相关, 组合使用的收益体现在"最差月"上; 入库后到「多因子」页面勾选并选择等权合成即可。
+      </div>
+    </div>
+
+    <!-- 组合评估: 多轮因子等权合成的测试段表现 -->
+    <div x-show="(rlResult?.combo_eval?.n_total || 0) > 1" class="bg-white rounded-lg p-4 shadow-sm">
+      <h3 class="text-sm font-semibold mb-1 text-gray-700">
+        组合评估
+        <span class="text-[11px] font-normal text-gray-400 ml-1">测试段、截面秩等权；多轮的价值主要体现在组合的下限</span>
+      </h3>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+        <div>
+          <div class="text-[11px] text-gray-500">因子数</div>
+          <div class="font-semibold" x-text="rlResult?.combo_eval?.n_total"></div>
+        </div>
+        <div>
+          <div class="text-[11px] text-gray-500">组合 IC</div>
+          <div class="font-semibold" x-text="fmtNum(rlResult?.combo_eval?.combo_ic)"></div>
+        </div>
+        <div>
+          <div class="text-[11px] text-gray-500">组合 ICIR</div>
+          <div class="font-semibold" x-text="fmtNum(rlResult?.combo_eval?.combo_icir)"></div>
+        </div>
+        <div x-show="rlResult?.combo_eval?.prev_ic != null">
+          <div class="text-[11px] text-gray-500">仅前几轮 IC</div>
+          <div class="text-gray-600" x-text="fmtNum(rlResult?.combo_eval?.prev_ic)"></div>
+        </div>
+      </div>
+      <div class="text-[10px] text-gray-400 mt-1">
+        对比"仅前几轮"与"加入本轮"：若组合 IC 没升、ICIR 没升，说明本轮产出与已有因子重复。
+      </div>
+    </div>
+
     <!-- 候选结果表 -->
     <div x-show="rlResult?.candidates?.length" class="bg-white rounded-lg p-4 shadow-sm">
       <h3 class="text-sm font-semibold mb-2 text-gray-700">候选因子</h3>
@@ -237,7 +459,7 @@
               <th class="py-1 pr-2">ICIR</th>
               <th class="py-1 pr-2">方向</th>
               <th class="py-1 pr-2">OOS</th>
-              <th class="py-1 pr-2">WF</th>
+              <th class="py-1 pr-2">测试段一致</th>
               <th class="py-1 pr-2">显著性</th>
               <th class="py-1 pr-2">操作</th>
             </tr>
@@ -249,8 +471,10 @@
                 <td class="py-1 pr-2" x-text="fmtNum(c.rank_ic)"></td>
                 <td class="py-1 pr-2" x-text="fmtNum(c.rank_ic_ir)"></td>
                 <td class="py-1 pr-2" x-text="c.direction === 1 ? '正向' : '反向'"></td>
-                <td class="py-1 pr-2" x-text="c.oos_ok ? '通过' : '未过'"></td>
-                <td class="py-1 pr-2" x-text="c.wf_ok != null ? (c.wf_ok ? '通过' : '未过') : '-'"></td>
+                <td class="py-1 pr-2" x-text="c.oos_ok ? '通过' : '未过'"
+                    :title="'test_rank_ic=' + (c.test_rank_ic != null ? c.test_rank_ic.toFixed(4) : 'NA')
+                            + '  t=' + (c.test_t != null ? c.test_t.toFixed(2) : 'NA')"></td>
+                <td class="py-1 pr-2" x-text="fmtSplit(c)" :title="'测试段内各窗口 IC: ' + ((c.split_fold_ics || []).join(', ') || '未评估')"></td>
                 <td class="py-1 pr-2" x-text="c.p_value != null ? c.p_value.toFixed(3) : '-'"></td>
                 <td class="py-1 pr-2">
                   <button @click="rlSaveOne(c)" class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded">入库</button>

@@ -2248,46 +2248,76 @@ def t_ts_TrendStrength(x, n=50):
 
 
 def _ts_hurst_full(win):
-    """win: [M, N, w] -> Hurst (R/S 法: log(R/S)/log(w), 映射到 [-1,1], 对齐引擎 _hurst)"""
+    """win: [M, N, w] -> Hurst (R/S 法: log(R/(S+eps)+eps)/log(w), 映射到 [-1,1], 对齐引擎 _hurst)"""
     t = _t()
+    eps = 1e-9
     w = win.shape[2]
     wmean = win.mean(dim=2)                      # NaN 传播
     centered = win - wmean.unsqueeze(2)
     cumdev = torch.cumsum(centered, dim=2)
     R = cumdev.max(dim=2).values - cumdev.min(dim=2).values
     S = torch.std(win, dim=2, unbiased=False)    # np.std 默认 ddof=0
-    h = torch.log(R / S) / float(np.log(w))
+    h = torch.log(R / (S + eps) + eps) / float(np.log(w))
     raw = 2.0 * h - 1.0
     # Python min/max 的 NaN 口径: min(1.0, nan) 返回 1.0 -> 窗口含 NaN 时结果恒 1.0
     # (对齐引擎 _hurst 的 max(-1.0, min(1.0, v)) 在 NaN 下的真实行为, torch.clamp 需显式还原)
     out = torch.where(torch.isnan(raw), torch.ones_like(raw), torch.clamp(raw, -1.0, 1.0))
-    out = torch.where((R < 1e-9) | (S < 1e-9), torch.zeros_like(out), out)
+    out = torch.where((R < eps) | (S < eps), torch.zeros_like(out), out)
     return out
 
 
 def t_ts_Hurst(x, n=50):
-    """Hurst 指数 (R/S法简化): 收益的 rolling(n, min_periods=2).apply(_hurst)"""
-    ret = t_ts_PctChange(x, 1)
-    n = max(2, min(int(n), ret.shape[0]))
-    return _rolling_map(ret, n, 2, _ts_hurst_full)
+    """Hurst 指数: 对数收益 + 左侧补零满窗 (对齐引擎 ts_Hurst, 2026-10-10)
+
+    引擎侧原实现用 min_periods=2 的部分窗口 + log(实际窗口长度), 会把预热期整段推成极值 +1
+    (实测 6.6% 的格子顶在 +1.0, 原版极值端占比 0); 此处与引擎同步改为:
+      - 输入对数收益 log(C[t]/(C[t-1]+eps))、首位补 0
+      - 左侧补 n-1 行零后做满窗, 所有窗口长度恒为 n (与其它因果算子的零填充口径一致)
+    详见 docs/RL主线-特征本地化偏差清单与量化对照.md 10.1
+    """
+    eps = 1e-9
+    n = max(2, min(int(n), x.shape[0]))
+    ret = torch.zeros_like(x)
+    if x.shape[0] > 1:
+        ret[1:] = torch.log(x[1:] / (x[:-1] + eps))
+    pad = torch.zeros(n - 1, x.shape[1], dtype=x.dtype, device=x.device)
+    padded = torch.cat([pad, ret], dim=0)
+    return _rolling_map(padded, n, n, _ts_hurst_full)[n - 1:]
 
 
-def _ts_fractal_dim_full(win):
-    """win: [M, N, w] -> 分形维: (max-min)/(mean_abs_diff*sqrt(w)), 映射到 [-1,1]"""
-    t = _t()
-    w = win.shape[2]
-    rng = win.max(dim=2).values - win.min(dim=2).values
-    mad = (win[:, :, 1:] - win[:, :, :-1]).abs().mean(dim=2)
-    frac = rng / (mad * float(np.sqrt(w)) + 1e-9)
-    raw = frac / 3.0 * 2.0 - 1.0
-    # 与 t_ts_Hurst 同款: 对齐引擎 _fd 的 Python min/max NaN 口径 (窗口含 NaN 结果恒 1.0)
-    return torch.where(torch.isnan(raw), torch.ones_like(raw), torch.clamp(raw, -1.0, 1.0))
+def _ts_range_full(win):
+    """win: [M, N, w] -> 窗口极差 max-min"""
+    return win.max(dim=2).values - win.min(dim=2).values
+
+
+def _ts_window_mean_full(win):
+    """win: [M, N, w] -> 窗口均值 (含左侧补零, 即除以窗口长度 w)"""
+    return win.mean(dim=2)
 
 
 def t_ts_FractalDim(x, n=30):
-    """分形维: close 的 rolling(n, min_periods=2).apply(_fd), 窗口含 NaN 结果 NaN"""
+    """分形维: close 与 |Δclose| 双窗口均左侧补零满窗 (对齐引擎 ts_FractalDim, 2026-10-10)
+
+    引擎侧原实现用 min_periods=2 的部分窗口 + sqrt(实际窗口长度), 预热期会被推成极值端
+    (与旧 ts_Hurst 同一类缺陷); 此处与引擎同步改为:
+      - close 窗口与 |Δclose| 窗口都左侧补 n-1 行零后做满窗 (窗口长度恒为 n)
+      - mad 用 |Δclose| 序列的 n 期均值 (原版口径), 非 close 窗口内 n-1 个内差的均值
+      - 窗口含 NaN 时结果为 NaN (由调用方 nan_to_num 清理, 与引擎/原版 _clean 一致),
+        不再沿用旧版"NaN 结果恒 1.0"的 Python min/max 伪口径
+    详见 docs/RL主线-特征本地化偏差清单与量化对照.md 10.3
+    """
+    eps = 1e-9
     n = max(2, min(int(n), x.shape[0]))
-    return _rolling_map(x, n, 2, _ts_fractal_dim_full)
+    absdiff = torch.zeros_like(x)
+    if x.shape[0] > 1:
+        absdiff[1:] = (x[1:] - x[:-1]).abs()
+    pad = torch.zeros(n - 1, x.shape[1], dtype=x.dtype, device=x.device)
+    px = torch.cat([pad, x], dim=0)
+    pdd = torch.cat([pad, absdiff], dim=0)
+    rng = _rolling_map(px, n, n, _ts_range_full)
+    mad = _rolling_map(pdd, n, n, _ts_window_mean_full)
+    frac = torch.clamp(rng / (mad * float(np.sqrt(n)) + eps), 0.0, 3.0)
+    return (frac / 3.0 * 2.0 - 1.0)[n - 1:]
 
 
 def _ts_ret_entropy_full(win):

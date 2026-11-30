@@ -41,30 +41,37 @@ class StackVM:
                 self.sign_restore_ids.add(tid)
 
     def execute(self, formula_tokens, feat_tensor):
-        """执行 token 序列, 返回因子张量 [N, T] 或 None (非法公式)"""
+        """执行 token 序列, 返回因子张量 [N, T] 或 None (非法公式)
+
+        与原版 AlphaMaster vm.execute 一致: 整个执行过程包在 try 内, 任何异常
+        (栈异常 / 形状异常) 都返回 None; 特征 token 越界同样返回 None。
+        算子自身未清理的 NaN/±inf 在此统一兜底为 (0, +1, -1)。
+        """
         stack = []
-        for token in formula_tokens:
-            if token < self.feat_offset:
-                # 特征 token: 压栈
-                stack.append(feat_tensor[:, token, :])  # [N, T]
-            elif token in self.op_map:
-                arity = self.arity_map[token]
-                if len(stack) < arity:
-                    return None  # 栈不足, 非法
-                args = [stack.pop() for _ in range(arity)]
-                args.reverse()  # 恢复原始顺序
-                try:
+        try:
+            for token in formula_tokens:
+                token = int(token)
+                if token < self.feat_offset:
+                    if token >= feat_tensor.shape[1]:
+                        return None
+                    stack.append(feat_tensor[:, token, :])  # [N, T]
+                elif token in self.op_map:
+                    arity = self.arity_map[token]
+                    if len(stack) < arity:
+                        return None  # 栈不足, 非法
+                    args = [stack.pop() for _ in range(arity)]
+                    args.reverse()  # 恢复原始顺序
                     res = self.op_map[token](*args)
-                except Exception:
+                    if torch.isnan(res).any() or torch.isinf(res).any():
+                        res = torch.nan_to_num(res, nan=0.0, posinf=1.0, neginf=-1.0)
+                    stack.append(res)
+                else:
                     return None
-                if torch.isnan(res).any() or torch.isinf(res).any():
-                    res = torch.nan_to_num(res, nan=0.0, posinf=1.0, neginf=-1.0)
-                stack.append(res)
-            else:
-                return None
-        if len(stack) == 1:
-            return self._normalize_output(stack[0])
-        return None
+            if len(stack) == 1:
+                return self._normalize_output(stack[0])
+            return None
+        except Exception:
+            return None
 
     def _normalize_output(self, x: torch.Tensor) -> torch.Tensor:
         """输出标准化: N>1 截面 zscore, N=1 滚动时序 zscore"""

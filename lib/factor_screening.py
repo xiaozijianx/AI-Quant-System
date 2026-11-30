@@ -129,16 +129,58 @@ def oos_recheck(candidate_exprs: List[str],
                 style_cfg: Optional[Dict[str, Any]] = None,
                 parsimony: float = 0.0,
                 use_gpu: bool = False,
-                fitness_mode: str = "rank_ic") -> List[Dict]:
-    """在测试段对 Top-N 候选做 OOS 复核 (报告训练/测试 IC 对比)
+                fitness_mode: str = "rank_ic",
+                min_test_ic: float = 0.03,
+                min_test_t: float = 2.0) -> List[Dict]:
+    """在测试段对 Top-N 候选做 OOS 复核 (报告测试段 IC)
 
-    返回 [{expr, train_rank_ic, test_rank_ic, oos_ok}]
+    返回 [{expr, test_rank_ic, test_rank_ic_ir, test_t, test_n_obs, oos_ok}]:
+        test_rank_ic:    测试段 RankIC 均值
+        test_rank_ic_ir: 测试段 RankIC IR (仅逐表达式路径提供; GPU 批量路径为 None)
+        test_t:          RankIC 的 t 值 (|IC| / SE)
+        test_n_obs:      非重叠 IC 观测数 (每 rebal_period 一次)
+        oos_ok:          是否"通过样本外复核": |IC| >= min_test_ic **且** |t| >= min_test_t
+                         (sign-agnostic, 方向由因子的 direction 字段表达)
+
     style_cfg: 阶段5.2 #6 多因子风格中性化配置 (与 evolve 同口径; None=仅市值/不中性化)
     fitness_mode: 阶段5.2 #9 适应度目标 (与 evolve 同口径, 默认 "rank_ic")
+    min_test_ic: IC 绝对值地板 (经济意义下限; 防止 T 极大时"极小的 IC 也算显著")
+    min_test_t:  t 值门槛, 默认 2.0 (约双侧 5%)
+
+    【P0-1 修复 2026-10-15】旧实现 oos_ok 只判"能否算出数"(`np.isfinite` / `fit is not None`),
+    与因子好坏无关 -> 候选表该列近乎**无条件通过**, 会误导入库决策。现改为真实门槛判据。
+    **若只想表达"该候选在样本外可评估", 请直接看 `test_rank_ic is not None`**。
+
+    【t 值判据 2026-10-19】原判据是固定 IC 门槛 (0.03)。但 IC 均值本身的标准误取决于
+    "股票数 N"与"IC 观测数 T" —— 固定门槛在不同长度的测试段上含义完全不同:
+    110 天测试段 SE≈0.028, 门槛 0.03 只相当于 **1.06 个标准误**(几乎无意义)。
+    现增加 t 判据: SE = 1/sqrt(N-1)/sqrt(T)，T 取**非重叠**观测数(每 rebal_period 一次),
+    与 backtest.py::oos_gate 用的是同一个结构式。这样门槛不随测试段长度漂移。
     """
     test_panel = trim_panel_to_dates(prices_panel, test_start, test_end)
     if len(test_panel) < 5:
         return []
+    # IC 均值的标准误结构量 (与 backtest.py::oos_gate 同式):
+    #   N = 截面股票数, T = 非重叠 IC 观测数 (range(min_warmup, n_dates-rebal, rebal) 的长度)
+    n_stocks = max(len(test_panel), 2)
+    n_dates = len(next(iter(test_panel.values())))
+    n_obs = max(1, len(range(int(min_warmup), n_dates - int(rebal_period), int(rebal_period))))
+    ic_se = 1.0 / np.sqrt(n_stocks - 1) / np.sqrt(n_obs)
+    # 有效观测太少时不给"通过/不通过"结论 (2026-10-20): 短测试段只报 IC/t/方向一致性,
+    # 避免把噪声当成结论, 也避免 0.03 的 IC 地板在 20 天窗口上等价于 t≈0.4 的伪门槛。
+    evaluable = n_obs >= 10
+
+    def _t_of(ic: float):
+        return float(ic) / ic_se
+
+    def _pos_ratio(res):
+        """逐日 IC 序列里为正的比例 (方向一致性)"""
+        rs = (res or {}).get("rank_ic_series") or []
+        vals = [r.get("ic") for r in rs if r.get("ic") is not None]
+        if not vals:
+            return None
+        return float(sum(1 for v in vals if v > 0) / len(vals))
+
     # GPU/新语义批量评估 (OOS 精评候选多, 与主循环 mean_rank_ic 口径一致; 市值/风格中性化可选)
     if use_gpu:
         try:
@@ -147,14 +189,23 @@ def oos_recheck(candidate_exprs: List[str],
                 candidate_exprs, test_panel,
                 rebal_period=rebal_period, mc_lookback=marketcap_proxy_lookback,
                 style_cfg=style_cfg, fitness_mode=fitness_mode,
-                ts_normalize_window=ts_normalize_window)
+                ts_normalize_window=ts_normalize_window,
+                min_warmup=min_warmup)
             out = []
             for expr, ic in zip(candidate_exprs, ics):
-                ok = bool(np.isfinite(ic))
+                finite = bool(np.isfinite(ic))
+                t_val = _t_of(ic) if finite else None
                 out.append({"expr": expr,
-                            "test_rank_ic": float(ic) if ok else None,
+                            "test_rank_ic": float(ic) if finite else None,
                             "test_rank_ic_ir": None,
-                            "oos_ok": ok})
+                            "test_t": round(t_val, 4) if t_val is not None else None,
+                            "test_n_obs": n_obs,
+                            "test_samples": None,
+                            "test_ic_positive_ratio": None,
+                            "oos_evaluable": bool(evaluable),
+                            "oos_ok": bool(evaluable and finite
+                                           and abs(float(ic)) >= min_test_ic
+                                           and abs(t_val) >= min_test_t)})
             return out
         except Exception:
             pass  # 失败回退逐表达式
@@ -165,14 +216,41 @@ def oos_recheck(candidate_exprs: List[str],
             rebal_period, min_warmup,
             ts_normalize_window, marketcap_proxy_lookback,
         )
-        fit = res is not None
+        ic = (res or {}).get("rank_ic_mean")
+        finite = ic is not None and bool(np.isfinite(ic))
+        t_val = _t_of(ic) if finite else None
         out.append({
             "expr": expr,
-            "test_rank_ic": (res or {}).get("rank_ic_mean"),
+            "test_rank_ic": ic,
             "test_rank_ic_ir": (res or {}).get("rank_ic_ir"),
-            "oos_ok": fit is not None,
+            "test_t": round(t_val, 4) if t_val is not None else None,
+            "test_n_obs": n_obs,
+            "test_samples": (res or {}).get("samples"),
+            "test_ic_positive_ratio": _pos_ratio(res),
+            "oos_evaluable": bool(evaluable),
+            "oos_ok": bool(evaluable and finite
+                           and abs(float(ic)) >= min_test_ic
+                           and abs(t_val) >= min_test_t),
         })
     return out
+
+
+def _extend_eval_panel(prices_panel: Dict[str, pd.DataFrame],
+                       seg_start: str, seg_end: str,
+                       pre_warmup_days: int) -> Tuple[Dict[str, pd.DataFrame], int]:
+    """把求值面板向前扩 pre_warmup_days 个交易日, 返回 (扩展后面板, 需丢弃的前置天数)
+
+    表达式必须在"含预热历史的整段"上求值: 切片太短时 robust 归一化会把整段压成 0
+    (见 factor_engine.ts_RobustNorm 的 warmup_mask, 它还会把窗口 w 截断到切片长度),
+    导致 IC 结构性为 0 —— 复核结论变成假阴性。
+    扩展后 IC 仍从 seg_start 起算, 所以丢弃天数 = 实际扩出来的天数。
+    """
+    first = next(iter(prices_panel))
+    idx = prices_panel[first].index
+    i0 = int(idx.searchsorted(pd.Timestamp(seg_start)))
+    ext0 = max(0, i0 - int(pre_warmup_days))
+    ext_start = str(pd.Timestamp(idx[ext0]).date())
+    return trim_panel_to_dates(prices_panel, ext_start, seg_end), i0 - ext0
 
 
 def walk_forward_recheck(candidate_exprs: List[str],
@@ -189,7 +267,8 @@ def walk_forward_recheck(candidate_exprs: List[str],
                          parsimony: float = 0.0,
                          min_test_ic: float = 0.03,
                          use_gpu: bool = False,
-                         fitness_mode: str = "rank_ic") -> List[Dict]:
+                         fitness_mode: str = "rank_ic",
+                         pre_warmup_days: int = 0) -> List[Dict]:
     """多段 walk-forward 重验证 (阶段3.1, OOS 复核增强)
 
     把 [start_date, end_date] 滚动切分为 n_folds 段, 每段内部再按
@@ -205,6 +284,10 @@ def walk_forward_recheck(candidate_exprs: List[str],
         wf_ok:        abs(mean_ic) >= min_test_ic 且 pass_ratio >= 0.5 (多数段通过才算稳健)
 
     fitness_mode: 阶段5.2 #9 适应度目标 (与 evolve 同口径, 默认 "rank_ic")
+    pre_warmup_days: 每个测试子段的求值面板向前扩多少交易日 (2026-10-18 新增)。
+        用于含 ts_RobustNorm 的公式 (RL 特征至少有 1 层 120 期归一化): 若只在
+        73 天的测试子段上求值, 归一化窗口会整段补零 -> IC 结构性为 0 -> wf_ok 恒 False。
+        扩展多少天, min_warmup 就同步丢多少天, 保证 IC 仍只落在测试子段上。
     """
     first = next(iter(prices_panel))
     idx = prices_panel[first].index
@@ -237,21 +320,22 @@ def walk_forward_recheck(candidate_exprs: List[str],
     if use_gpu:
         try:
             from lib.factor_gpu_evaluator import batch_mean_rank_ic_exprs
-            # 预收集各 fold 的测试面板
-            fold_panels: List[pd.DataFrame] = []
+            # 预收集各 fold 的求值面板 (向前多取 pre_warmup_days 天, 供表达式预热)
+            fold_panels: List[Tuple[Dict[str, pd.DataFrame], int]] = []
             for (_ts, _te, ss, ee) in folds:
-                test_panel = trim_panel_to_dates(prices_panel, ss, ee)
-                if len(test_panel) < 5:
+                seg_panel, warm = _extend_eval_panel(prices_panel, ss, ee, pre_warmup_days)
+                if len(seg_panel) < 5:
                     continue
-                fold_panels.append(test_panel)
+                fold_panels.append((seg_panel, warm))
             # 候选 -> fold_ics 累加器
             acc: Dict[str, Dict[str, list]] = {e: {"ics": [], "irs": []} for e in candidate_exprs}
-            for test_panel in fold_panels:
+            for seg_panel, warm in fold_panels:
                 ics = batch_mean_rank_ic_exprs(
-                    candidate_exprs, test_panel,
+                    candidate_exprs, seg_panel,
                     rebal_period=rebal_period, mc_lookback=marketcap_proxy_lookback,
                     style_cfg=style_cfg, fitness_mode=fitness_mode,
-                    ts_normalize_window=ts_normalize_window)
+                    ts_normalize_window=ts_normalize_window,
+                    min_warmup=warm + int(min_warmup))
                 for expr, ic in zip(candidate_exprs, ics):
                     if not np.isfinite(ic):
                         continue
@@ -286,17 +370,16 @@ def walk_forward_recheck(candidate_exprs: List[str],
         fold_ics: List[float] = []
         fold_irs: List[float] = []
         for (_ts, _te, ss, ee) in folds:
-            test_panel = trim_panel_to_dates(prices_panel, ss, ee)
-            if len(test_panel) < 5:
+            # 求值面板 = [测试子段起点前 pre_warmup_days, 测试子段终点];
+            # 丢弃天数 = 实际扩出来的天数 (IC 仍只落在测试子段上)
+            seg_panel, warm = _extend_eval_panel(prices_panel, ss, ee, pre_warmup_days)
+            if len(seg_panel) < 5:
                 continue
-            # 自适应降窗: 测试子段较短时降低 warmup, 保证有足够 IC 期
-            # (参考 resolve_ts_window 降窗模式; 否则短段 IC 全空导致 wf 无法判定)
-            fmw = min(min_warmup, max(20, len(test_panel) - rebal_period * 2))
             res = _screening_rank_ic_result(
-            expr, test_panel, test_panel,
-            rebal_period, fmw,
-            ts_normalize_window, marketcap_proxy_lookback,
-        )
+                expr, seg_panel, seg_panel,
+                rebal_period, warm + int(min_warmup),
+                ts_normalize_window, marketcap_proxy_lookback,
+            )
             ic = (res or {}).get("rank_ic_mean")
             ir = (res or {}).get("rank_ic_ir")
             if ic is None or not np.isfinite(ic):
@@ -324,6 +407,126 @@ def walk_forward_recheck(candidate_exprs: List[str],
             "wf_ok": bool(abs(mean_ic) >= min_test_ic and pass_ratio >= 0.5),
         })
     return out
+
+
+def test_segment_split_recheck(candidate_exprs: List[str],
+                               panel: Dict[str, pd.DataFrame],
+                               prices_panel: Dict[str, pd.DataFrame],
+                               start_date: str, end_date: str,
+                               n_windows: int = 2,
+                               rebal_period: int = 5,
+                               min_warmup: int = 0,
+                               ts_normalize_window: Optional[int] = None,
+                               marketcap_proxy_lookback: Optional[int] = None,
+                               style_cfg: Optional[Dict[str, Any]] = None,
+                               pre_warmup_days: int = 0,
+                               min_window_days: Optional[int] = None,
+                               use_gpu: bool = False,
+                               fitness_mode: str = "rank_ic") -> List[Dict]:
+    """测试段内分段一致性 (RL 收尾用, 2026-10-19 新增)
+
+    与 walk_forward_recheck 的区别（为什么不复用它）:
+      1. 它把 [start_date, end_date] 切成 n_windows 个**连续且互不重叠**的窗口,
+         每个窗口**整段**算 IC —— 不像 walk_forward_recheck 那样每段再丢前 70%。
+         那个 70% 是 GP 语义的"训练区", 在这里没有任何东西需要训练, 纯属浪费;
+         表达式需要的历史由 pre_warmup_days 从窗口**之外**向前扩出来。
+      2. 不做逐段硬门槛。55 天窗口只有 10 个 IC 观测 (SE≈0.041), 而 min_test_ic=0.03,
+         判不出显著性; 逐段"通过与否"会变成掷硬币。这里只报告
+         各窗口 IC / 是否同号 / 窗口天数, 供人判断稳定性。
+      3. 本函数的窗口完全落在"RL 选择回路没碰过的日子"里, 才是真正的样本外;
+         walk_forward_recheck 在整段研究区间上切, 大部分窗口落在训练期。
+
+    返回 [{expr, split_fold_ics, split_mean_ic, split_same_sign_ratio,
+           split_n_windows, split_window_days}]
+        split_fold_ics:        各窗口的 RankIC
+        split_mean_ic:         各窗口 RankIC 均值
+        split_same_sign_ratio: 与均值同号的窗口占比 (1.0 = 全部同号)
+        split_n_windows:       有效窗口数 (0 = 未评估)
+        split_window_days:     各窗口的交易日数
+    """
+    first = next(iter(prices_panel))
+    idx = prices_panel[first].index
+    keep = (idx >= pd.Timestamp(start_date)) & (idx <= pd.Timestamp(end_date))
+    seg_dates = idx[keep]
+    n_dates = len(seg_dates)
+    # 单个窗口的下限: 默认 max(持仓期*6, 20) —— 至少 6 个非重叠观测;
+    # 显式传 min_window_days 时按传入值 (允许"每窗 = 1 个持仓期", 只作方向一致性)。
+    min_days = (int(min_window_days) if min_window_days
+                else max(int(rebal_period) * 6, 20))
+    min_days = max(2, min_days)
+    max_windows = max(1, n_dates // min_days)
+    eff_windows = max(1, min(int(n_windows), max_windows))
+    if n_dates < min_days:
+        return []
+
+    edges = np.linspace(0, n_dates, eff_windows + 1).astype(int)
+    windows: List[Tuple[str, str, int]] = []
+    for i in range(eff_windows):
+        s, e = int(edges[i]), int(edges[i + 1])
+        if e - s < min_days:
+            continue
+        windows.append((str(seg_dates[s].date()), str(seg_dates[e - 1].date()), e - s))
+    if not windows:
+        return []
+
+    # 逐窗口构建求值面板: 向前扩 pre_warmup_days 仅供表达式预热, 不进 IC
+    evals: List[Tuple[Dict[str, pd.DataFrame], int]] = []
+    for (_ws, _we, _nd) in windows:
+        seg_panel, warm = _extend_eval_panel(prices_panel, _ws, _we, pre_warmup_days)
+        if len(seg_panel) < 5:
+            continue
+        evals.append((seg_panel, warm + int(min_warmup)))
+    if not evals:
+        return []
+
+    acc: Dict[str, List[Optional[float]]] = {e: [] for e in candidate_exprs}
+    if use_gpu:
+        try:
+            from lib.factor_gpu_evaluator import batch_mean_rank_ic_exprs
+            for seg_panel, warm in evals:
+                ics = batch_mean_rank_ic_exprs(
+                    candidate_exprs, seg_panel,
+                    rebal_period=rebal_period, mc_lookback=marketcap_proxy_lookback,
+                    style_cfg=style_cfg, fitness_mode=fitness_mode,
+                    ts_normalize_window=ts_normalize_window, min_warmup=warm)
+                for expr, ic in zip(candidate_exprs, ics):
+                    acc[expr].append(float(ic) if np.isfinite(ic) else None)
+        except Exception:
+            acc = {e: [] for e in candidate_exprs}
+    if not acc[candidate_exprs[0]]:
+        for seg_panel, warm in evals:
+            for expr in candidate_exprs:
+                res = _screening_rank_ic_result(
+                    expr, seg_panel, seg_panel,
+                    rebal_period, warm,
+                    ts_normalize_window, marketcap_proxy_lookback,
+                )
+                ic = (res or {}).get("rank_ic_mean")
+                acc[expr].append(float(ic) if (ic is not None and np.isfinite(ic)) else None)
+
+    out: List[Dict] = []
+    day_list = [nd for (_ws, _we, nd) in windows]
+    for expr in candidate_exprs:
+        ics = [x for x in acc.get(expr, []) if x is not None]
+        if not ics:
+            out.append({"expr": expr, "split_fold_ics": [], "split_mean_ic": None,
+                        "split_same_sign_ratio": None, "split_n_windows": 0,
+                        "split_window_days": day_list})
+            continue
+        mean_ic = float(np.mean(ics))
+        n_pos = sum(1 for x in ics if x > 0)
+        n_neg = sum(1 for x in ics if x < 0)
+        n_same = n_pos if mean_ic > 0 else (n_neg if mean_ic < 0 else max(n_pos, n_neg))
+        out.append({
+            "expr": expr,
+            "split_fold_ics": [round(x, 6) for x in ics],
+            "split_mean_ic": round(mean_ic, 6),
+            "split_same_sign_ratio": round(n_same / len(ics), 4),
+            "split_n_windows": len(ics),
+            "split_window_days": day_list,
+        })
+    return out
+
 
 # permutation_significance / dedup_by_corr 已迁移到 lib/factor_screening.py
 

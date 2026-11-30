@@ -13,7 +13,7 @@
 
 搜索空间内算子已全部 GPU 化; 仅 warm-start 注入的库内因子公式(字符串,
 tree=None)或库内公式含 GPU 未覆盖字段/算子时, 由调用方 fallback 到
-evaluate_expression 原路径 (见 factor_gp._eval_all)。
+evaluate_expression 原路径 (lib/factor_engine.py)。
 """
 from __future__ import annotations
 
@@ -575,7 +575,11 @@ def mean_rank_ic(factor: torch.Tensor,
     ic = batch_spearmanr(factor, target, mask)          # [T] 逐截面 RankIC
 
     if fitness_mode == "rank_icir":
-        # ICIR = mean(IC) / std(IC) (对齐 QuantGplearn rank_icir, 无偏)
+        # ICIR = mean(IC) / std(IC)：**有偏 std (ddof=0)** + 截断 ±100，
+        # 有意对齐 QuantGplearn rank_icir 原版口径（原版即 ddof=0）。
+        # 注意与展示指标 (本文件 L651 rank_ic_ir, 以及 RL 侧 backtest.py) 的 ddof=1 不同:
+        # 后者是系统本地统计口径 (pandas/numpy 惯例), 两者差 √(n/(n-1)) < 0.1%,
+        # 属"原版复刻口径 vs 本地统计口径"的**有意区分**, 见 docs 第 3.2 节"口径统一"。
         mean_ic = torch.nanmean(ic)
         std_ic = torch.sqrt(torch.nanmean((ic - mean_ic) ** 2))
         out = torch.clamp(mean_ic / (std_ic + EPS), -100.0, 100.0)
@@ -905,7 +909,8 @@ def batch_mean_rank_ic_exprs(exprs: List[str],
                              device: Optional[str] = None,
                              style_cfg: Optional[Dict[str, Any]] = None,
                              fitness_mode: str = "rank_ic",
-                             ts_normalize_window: Optional[int] = None) -> List[float]:
+                             ts_normalize_window: Optional[int] = None,
+                             min_warmup: int = 0) -> List[float]:
     """对一批表达式字符串, 用 evaluate_expression(pandas) 求因子面板,
     再按 QuantGplearn 语义 mean_rank_ic 计算适应度 (与主循环 GPU 求值器同口径)。
 
@@ -917,6 +922,8 @@ def batch_mean_rank_ic_exprs(exprs: List[str],
     fitness_mode: 阶段5.2 #9 适应度目标 ("rank_ic"默认 / "rank_icir" / "long_short_sharpe")
     ts_normalize_window: technical_ts 候选的时序标准化窗口; 仅对判定为 technical_ts
         的表达式应用 (GPU 滚动分位), technical 不加, 与 fitness_expr 按类型路由一致。
+    min_warmup: 丢弃面板开头 N 个交易日 (不进 IC)。用于"求值面板向前多取了预热历史"的场景:
+        表达式需要在含预热的整段上求值, 但 IC 只能从目标段起算。
     """
     from lib.factor_engine import evaluate_expression, _is_technical_ts_expression
     torch = _torch_mod()
@@ -925,6 +932,8 @@ def batch_mean_rank_ic_exprs(exprs: List[str],
     tp = TensorPanel.from_panel(panel, fields=_GPU_FIELDS, device=device)
     target = tp.future_returns(rebal_period)
     mask = tp._global_mask(tp.values)
+    if min_warmup > 0:
+        mask[:int(min_warmup)] = False
     mc = tp.marketcap_proxy(mc_lookback) if mc_lookback else None
     # 阶段5.2 #6: 多因子风格中性化 (优先于单市值)
     style = None

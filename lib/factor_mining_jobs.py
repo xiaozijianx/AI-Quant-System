@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-通用后台挖掘任务注册表 (GP / RL / LLM增强GP / 未来扩展)
+通用后台挖掘任务注册表 (RL / 未来扩展)
 
 设计目标:
   - 页面切换/关闭不杀后台线程 (线程独立);
   - 任意时刻、任意页面可查询当前任务状态/进度/结果 (重连/恢复);
   - 同 kind 新任务会替换旧任务 (旧结果仍由 factor_eval_result 持久化, 不丢失);
-  - 每个 kind 只保留最近一个任务 (单实例), 天然支持 GP 与 RL 并发 (不同 kind 互不影响)。
+  - 每个 kind 只保留最近一个任务 (单实例), 不同 kind 互不影响。
 """
 import threading
 import time
@@ -36,10 +36,33 @@ def start_job(kind: str) -> str:
             "result": None,
             "error": None,
             "history": [],
+            "stop_event": threading.Event(),  # 协作式停止标志 (挖掘循环每代检查)
             "started_at": time.time(),
             "updated_at": time.time(),
         }
         return instance_id
+
+
+def get_stop_event(kind: str) -> Optional[threading.Event]:
+    """获取当前任务的协作式停止标志 (挖掘线程每代检查, 置位后当前代跑完即收尾)"""
+    with _lock:
+        j = _jobs.get(kind)
+        return j.get("stop_event") if j else None
+
+
+def request_stop(kind: str) -> bool:
+    """请求停止任务: 置位停止标志并返回任务是否存在
+
+    置位后挖掘线程在下一个代边界自然收尾 (返回已完成代数的结果);
+    线程在 CUDA 层挂死等无法到达代边界的场景, 由调用方配合 clear_job 解锁页面。
+    """
+    with _lock:
+        j = _jobs.get(kind)
+        if not j:
+            return False
+        j["stop_event"].set()
+        j["updated_at"] = time.time()
+        return True
 
 
 def publish(kind: str, event: str, payload: Any, instance_id: Optional[str] = None) -> None:

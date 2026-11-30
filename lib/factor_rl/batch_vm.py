@@ -1,11 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-lib/factor_rl/batch_vm.py -- BatchStackVM 原型（优化版）
+lib/factor_rl/batch_vm.py -- BatchStackVM（批量执行 StackVM）
 
 目标：
-  - 在保持原 StackVM 语义不变的前提下，把多条公式批量放到 GPU 上执行；
+  - 在保持原 StackVM 语义不变的前提下，把多条公式批量执行；
   - 通过“按 token 步 + 按算子分组 + reshape”的方式，尽量复用原 ops.py 的实现；
-  - 当前为实验原型，不接入默认训练路径。
+  - 输出标准化交给 BatchOutputNormalizer，其口径与 StackVM._normalize_output 逐位一致。
+
+实测（192 条 x 8 token，feat[80,65,500]）：批量执行 CPU 约 0.95s vs 逐条 CPU 约 1.29s；
+GPU 约 9.4s（明显更慢，与 AlphaMaster 原版“小张量下 GPU 反而慢”的结论一致），
+故批量执行固定走 CPU（见 trainer.AlphaEngine.batch_device）。
 
 实现思路：
   - 维护一个 [B, max_stack, N, T] 的栈张量；
@@ -36,16 +40,13 @@ _ELEMENTWISE_OPS = {
 
 
 class BatchStackVM:
-    def __init__(self, neutralize: str | None = None, neutralizer_data: dict | None = None):
+    def __init__(self):
         self.vm = StackVM()
         self.feat_offset = self.vm.feat_offset
         self.op_map = self.vm.op_map
         self.arity_map = self.vm.arity_map
         self.token_names = FORMULA_VOCAB.token_names
-        self.output_norm = BatchOutputNormalizer(
-            neutralize=neutralize,
-            neutralizer_data=neutralizer_data or {},
-        )
+        self.output_norm = BatchOutputNormalizer()
         # 预计算 arity 数组，避免逐 token 用 Python 查询
         self.arity_array = torch.zeros(FORMULA_VOCAB.size, dtype=torch.long)
         for i, name in enumerate(FORMULA_VOCAB.operator_names):
@@ -65,64 +66,32 @@ class BatchStackVM:
         return res.reshape(-1, N, T)
 
     def _apply_cs(self, fn, tensors, N, T):
-        # [num,N,T] -> [N, num*T]
-        trans = [t.permute(1, 0, 2).reshape(N, -1) for t in tensors]
-        res = fn(*trans)
-        # [N, num*T] -> [num,N,T]
-        return res.reshape(N, -1, T).permute(1, 0, 2)
+        """截面算子：逐公式单独调用（张量形状保持 [N, T]，与逐条路径逐位一致）
+
+        注意：不能把 num 条公式拼成 [N, num*T] 一次性计算 —— torch 对不同列数的
+        tensor 会选择不同的约简内核，产生 ~1e-7 的浮点差异；该差异会被后续离散
+        算子（ts_ArgMin/ts_ArgMax/ts_Rank 的并列比较）放大成名次跳变（实测可达 2.3）。
+        逐公式调用可完全消除这一差异，代价仅是 num 次小张量调用。
+        """
+        num = tensors[0].shape[0]
+        outs = [fn(*[t[i] for t in tensors]) for i in range(num)]
+        return torch.stack(outs, dim=0)
 
     def _apply_single(self, tid: int, tensors, N, T):
         fn = self.op_map[tid]
         cat = self._category(tid)
         if cat == "ts":
-            return self._apply_ts(fn, tensors, N, T)
-        if cat == "cs":
-            return self._apply_cs(fn, tensors, N, T)
-        return fn(*tensors)
-
-    def _normalize_output_batch(self, out: torch.Tensor) -> torch.Tensor:
-        """批量输出标准化，等价于对每条公式分别调用 StackVM._normalize_output。
-
-        out: [B, N, T]
-        """
-        B, N, T = out.shape
-        # 全局常数判断：每条公式的 x.std() < 1e-6 时保留原值
-        # 用 [B] 维度的近似判断：先按公式计算全局 std
-        global_std = out.reshape(B, -1).std(dim=1)  # [B]
-        const_mask = global_std < 1e-6
-
-        if N > 1:
-            # 截面 zscore：每条公式独立，按时间步跨股票
-            mean = out.mean(dim=1, keepdim=True)          # [B,1,T]
-            std = out.std(dim=1, keepdim=True)             # [B,1,T] unbiased=True
-            std = std.clamp_min(1e-8)
-            z = (out - mean) / std
-            z = torch.clamp(z, -3.0, 3.0)
+            res = self._apply_ts(fn, tensors, N, T)
+        elif cat == "cs":
+            res = self._apply_cs(fn, tensors, N, T)
         else:
-            # N=1：滚动时序 zscore（窗口 500）
-            _ROLL_WINDOW = 500
-            x = out[:, 0, :]  # [B,T]
-            if T < _ROLL_WINDOW:
-                cnt = torch.arange(1, T + 1, device=out.device, dtype=out.dtype).view(1, T)
-                mean = x.cumsum(dim=1) / cnt
-                sq = (x * x).cumsum(dim=1) / cnt
-                var = (sq - mean * mean).clamp_min(0.0)
-                std = var.sqrt().clamp_min(1e-8)
-                z = (x - mean) / std
-                z = torch.clamp(z, -3.0, 3.0).unsqueeze(1)
-            else:
-                pad = torch.zeros(B, _ROLL_WINDOW - 1, device=out.device, dtype=out.dtype)
-                padded = torch.cat([pad, x], dim=1)
-                windows = padded.unfold(1, _ROLL_WINDOW, 1)  # [B,T,W]
-                ts_mean = windows.mean(dim=2)
-                ts_std = windows.std(dim=2).clamp_min(1e-8)
-                z = (x - ts_mean) / ts_std
-                warmup_mask = torch.arange(T, device=out.device) < (_ROLL_WINDOW - 1)
-                z[:, warmup_mask] = 0.0
-                z = torch.clamp(z, -3.0, 3.0).unsqueeze(1)
-        # 常数公式保持原值
-        z[const_mask] = out[const_mask]
-        return z
+            res = fn(*tensors)
+        # 与 StackVM.execute 完全一致的兜底网：算子自身未清理的 NaN/±inf 在此统一兜底。
+        # 逐条路径有这道网、批量路径原先没有，会导致「算子不设哨兵时两条路径分叉」，
+        # 必须补齐才能保证批量与逐条逐位一致。
+        if torch.isnan(res).any() or torch.isinf(res).any():
+            res = torch.nan_to_num(res, nan=0.0, posinf=1.0, neginf=-1.0)
+        return res
 
     def execute(self, formulas, feat_tensor):
         """批量执行多条公式。

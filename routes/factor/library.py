@@ -344,7 +344,13 @@ def save_custom_factor(body: Dict[str, Any] = Body(...)):
     base_id = body.get("base_id")
     if base_id is None:
         base_id = tags["base_id"]
-    factor_type = body.get("factor_type") or tags["factor_type"]
+    # factor_type 的语义是"因子结构"(basic 基础 / composite 复合), 与评价方式无关。
+    # 修复 (2026-10-12): 原先写成 `tags["factor_type"]`, 但该字段的实际语义是**评价方式**
+    # (financial/signal/technical_ts/technical), 导致自定义因子被错标成 technical ——
+    # 与库内既有 111 个 composite 复合因子不一致, 按 factor_type 过滤时会被漏掉。
+    # 现改为: 显式提供优先, 否则按复合因子处理 (能经本端点保存的都是"基类 + 算子"的组合式
+    # 因子, 与库内既有的入库口径 `factor_type="composite"` 一致)。
+    factor_type = body.get("factor_type") or "composite"
     # 评价方式标签: 用户显式提供优先, 未提供时用表达式推断值(technical/signal/financial)
     evaluation_type = body.get("evaluation_type") or tags["factor_type"]
 
@@ -372,6 +378,107 @@ def save_custom_factor(body: Dict[str, Any] = Body(...)):
             "evaluation_type": evaluation_type}
 
 
+
+
+@router.post("/dup_check")
+def dup_check(body: Dict[str, Any] = Body(...)):
+    """入库前查重: 候选表达式与因子库已有因子的最大逐日截面相关
+
+    为什么需要: 多因子组合的价值取决于彼此是否互补; 同一批技术特征挖出来的因子
+    天然高度相关 (实测同一窗口的不同挖掘结果普遍 0.55 打底), 不查重会把同一个
+    东西存成好几份, 组合时既不加分、还占权重。
+
+    body: {expression, pool_type, pool_ref, stock_codes, start_date, end_date,
+           rebal_period, top_n(默认 40, 只比最近更新的若干条)}
+    返回: {n_checked, max_abs_corr, top:[{factor_id, name, corr}]}
+    """
+    import numpy as np
+    import pandas as pd
+    from datetime import datetime
+
+    expr = (body.get("expression") or "").strip()
+    if not expr:
+        raise HTTPException(status_code=400, detail="expression 不能为空")
+    start_date = body.get("start_date") or "2023-01-01"
+    end_date = body.get("end_date") or datetime.now().strftime("%Y-%m-%d")
+    rebal_period = int(body.get("rebal_period") or 5)
+    top_n = max(1, int(body.get("top_n") or 40))
+
+    from lib.factor_evaluator import get_pool_stocks, get_active_stock_pool
+    from lib.backtest_data import load_daily_kline
+    from lib.factor_engine import evaluate_expression
+    from lib.factor_db import list_factors
+
+    stock_codes = [c for c in (body.get("stock_codes") or []) if c]
+    pool_type = body.get("pool_type") or ""
+    pool_ref = body.get("pool_ref") or ""
+    if stock_codes:
+        codes = stock_codes
+    elif pool_type and pool_type != "active" and pool_ref:
+        codes = get_pool_stocks(pool_type, pool_ref, n=80, min_days=200)
+    else:
+        codes = get_active_stock_pool(n=80, min_days=200)
+    if len(codes) < 10:
+        raise HTTPException(status_code=400, detail="有效股票数不足 (需>=10)")
+
+    # 预热 420 个自然日: 覆盖双层 robust 归一化 (2*(120-1)) 与最长 ts_*_60 窗口
+    pre_start = (pd.Timestamp(start_date) - pd.Timedelta(days=420)).strftime("%Y-%m-%d")
+    panel = {}
+    for c in codes:
+        df = load_daily_kline(c, pre_start, end_date, prefer="mysql")
+        if df is not None and len(df) > 130:
+            panel[c] = df
+    cs = [c for c in codes if c in panel]
+    if len(cs) < 10:
+        raise HTTPException(status_code=400, detail="行情数据不足, 无法查重")
+    union = set()
+    for c in cs:
+        union |= set(panel[c].index)
+    dates = sorted(d for d in union if d >= pd.Timestamp(start_date))
+    if len(dates) < 60:
+        raise HTTPException(status_code=400, detail=f"评估区间过短 ({len(dates)} 日)")
+
+    def _ranks(fv):
+        arr = fv.reindex(index=dates, columns=cs).values.T.astype(float)
+        out = np.full_like(arr, np.nan)
+        for j in range(arr.shape[1]):
+            col = arr[:, j]
+            ok = ~np.isnan(col)
+            n = int(ok.sum())
+            if n < 2:
+                continue
+            r = pd.Series(col[ok]).rank(method="average").values
+            out[ok, j] = (r - 1.0) / (n - 1.0)
+        return out
+
+    def _corr(ra, rb):
+        vals = []
+        for j in range(ra.shape[1]):
+            ok = ~np.isnan(ra[:, j]) & ~np.isnan(rb[:, j])
+            if ok.sum() < 10:
+                continue
+            x, y = ra[ok, j], rb[ok, j]
+            if x.std() < 1e-9 or y.std() < 1e-9:
+                continue
+            vals.append(float(np.corrcoef(x, y)[0, 1]))
+        return float(np.mean(vals)) if vals else 0.0
+
+    cand_rank = _ranks(evaluate_expression(expr, panel))
+    items = [x for x in list_factors() if (x.get("formula") or "").strip()]
+    items.sort(key=lambda x: str(x.get("updated_at") or ""), reverse=True)
+    matches = []
+    for it in items[:top_n]:
+        try:
+            r = _ranks(evaluate_expression(it["formula"], panel))
+        except Exception:
+            continue
+        matches.append({"factor_id": it.get("factor_id"), "name": it.get("name"),
+                        "corr": round(_corr(cand_rank, r), 4)})
+    matches.sort(key=lambda x: -abs(x["corr"]))
+    return {"n_checked": len(matches),
+            "max_abs_corr": abs(matches[0]["corr"]) if matches else 0.0,
+            "top": matches[:5],
+            "rebal_period": rebal_period}
 
 
 @router.post("/evaluation_type")

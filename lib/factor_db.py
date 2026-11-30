@@ -214,19 +214,6 @@ def init_tables():
     ALTER TABLE factor_package ADD COLUMN IF NOT EXISTS pca_model_path TEXT;
     ALTER TABLE factor_package ADD COLUMN IF NOT EXISTS portfolio_risk_snapshot JSONB;
     ALTER TABLE factor_package ADD COLUMN IF NOT EXISTS ts_normalize_window INT;
-
-    -- LLM 增强 GP 独立大模型配置表 (阶段6.2, 与 AI 助手 providers.yaml 完全隔离)
-    --   单行配置(id=1): api_key/base_url/model/temperature/max_tokens
-    --   只被 LLM 增强 GP 引擎读写, 不触碰 AI 助手的 provider 配置, 避免互相干扰
-    CREATE TABLE IF NOT EXISTS factor_llm_config (
-        id          SERIAL PRIMARY KEY,
-        api_key     TEXT NOT NULL,
-        base_url    TEXT NOT NULL DEFAULT 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-        model       VARCHAR(100) NOT NULL,
-        temperature FLOAT DEFAULT 0.7,
-        max_tokens  INT DEFAULT 2048,
-        updated_at  TIMESTAMP DEFAULT NOW()
-    );
     """
     conn = _get_conn()
     try:
@@ -235,74 +222,6 @@ def init_tables():
         conn.commit()
     finally:
         conn.close()
-
-
-# ============================================================
-# LLM 增强 GP 独立大模型配置 (阶段6.2)
-# 只被 lib/factor_llm_gp.py 读写, 与 AI 助手 provider 配置完全隔离
-# ============================================================
-
-def get_llm_config() -> Dict[str, Any]:
-    """读取 LLM 增强 GP 独立大模型配置 (单行 id=1; 未配置时返回空 dict)"""
-    sql = "SELECT api_key, base_url, model, temperature, max_tokens FROM factor_llm_config WHERE id = 1"
-    conn = _get_conn()
-    try:
-        cur = conn.cursor(cursor_factory=RealDictCursor)
-        cur.execute(sql)
-        row = cur.fetchone()
-        return dict(row) if row else {}
-    finally:
-        conn.close()
-
-
-def save_llm_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """保存 LLM 增强 GP 独立大模型配置 (UPSERT 单行 id=1)
-
-    api_key 传空串/掩码值时保留库内原值 (便于只改模型不动密钥)。
-    """
-    conn = _get_conn()
-    try:
-        cur = conn.cursor(cursor_factory=RealDictCursor)
-        # 取当前密钥 (掩码/空值时保留)
-        cur.execute("SELECT api_key, base_url, model, temperature, max_tokens FROM factor_llm_config WHERE id = 1")
-        cur_row = cur.fetchone()
-        old = dict(cur_row) if cur_row else {}
-        api_key = str(cfg.get("api_key") or "").strip()
-        if not api_key or "****" in api_key:
-            api_key = old.get("api_key") or api_key  # 掩码/空 → 保留原密钥
-        base_url = str(cfg.get("base_url") or old.get("base_url") or
-                       "https://dashscope.aliyuncs.com/compatible-mode/v1").strip()
-        model = str(cfg.get("model") or old.get("model") or "").strip()
-        temperature = float(cfg.get("temperature", old.get("temperature", 0.7)))
-        max_tokens = int(cfg.get("max_tokens", old.get("max_tokens", 2048)))
-        cur.execute(
-            """
-            INSERT INTO factor_llm_config (id, api_key, base_url, model, temperature, max_tokens, updated_at)
-            VALUES (1, %s, %s, %s, %s, %s, NOW())
-            ON CONFLICT (id) DO UPDATE SET
-                api_key = EXCLUDED.api_key,
-                base_url = EXCLUDED.base_url,
-                model = EXCLUDED.model,
-                temperature = EXCLUDED.temperature,
-                max_tokens = EXCLUDED.max_tokens,
-                updated_at = NOW()
-            """,
-            (api_key, base_url, model, temperature, max_tokens),
-        )
-        conn.commit()
-        return {"api_key": _mask_key(api_key), "base_url": base_url, "model": model,
-                "temperature": temperature, "max_tokens": max_tokens}
-    finally:
-        conn.close()
-
-
-def _mask_key(api_key: str) -> str:
-    """api_key 掩码: 仅保留尾 4 位 (避免前端明文常驻)"""
-    if not api_key:
-        return ""
-    if len(api_key) <= 8:
-        return "****" + api_key[-4:]
-    return api_key[:4] + "****" + api_key[-4:]
 
 
 # ============================================================

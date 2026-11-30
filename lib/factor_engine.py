@@ -407,10 +407,6 @@ def ts_RLScale(df: pd.DataFrame) -> pd.DataFrame:
     return _rl_unary(df, "_ts_scale")
 
 
-def ts_RLLog(df: pd.DataFrame) -> pd.DataFrame:
-    return _rl_unary(df, "_ts_log")
-
-
 def ts_RLDelta(df: pd.DataFrame, n: int) -> pd.DataFrame:
     return _rl_unary(df, "_ts_delta", n)
 
@@ -445,11 +441,6 @@ def cs_RankRL(df: pd.DataFrame) -> pd.DataFrame:
 def cs_ZscoreRL(df: pd.DataFrame) -> pd.DataFrame:
     from lib.factor_rl import ops as rl_ops
     return _rl_to_df(rl_ops.op_cs_zscore(_rl_to_tensor(df)), df)
-
-
-def cs_TransNormRL(df: pd.DataFrame) -> pd.DataFrame:
-    from lib.factor_rl import ops as rl_ops
-    return _rl_to_df(rl_ops.op_cs_transnorm(_rl_to_tensor(df)), df)
 
 
 def ts_Winsorize(df: pd.DataFrame, w: int = 20, lo: float = 0.05, hi: float = 0.95) -> pd.DataFrame:
@@ -705,32 +696,75 @@ def ts_ADLineSlope(open_df: pd.DataFrame, high_df: pd.DataFrame, low_df: pd.Data
 
 
 def ts_Hurst(close_df: pd.DataFrame, n: int = 50) -> pd.DataFrame:
-    """Hurst 指数 (R/S法简化): log(R/S)/log(n), 映射到[-1,1]"""
-    ret = close_df.pct_change()
+    """Hurst 指数 (R/S法简化): log(R/S)/log(n), 映射到[-1,1]
+
+    与原版 MT5FeatureEngineer._c_hurst_50 对齐 (2026-10-10):
+      - 输入用对数收益 log(C[t]/(C[t-1]+eps))、首位补 0 (原版口径, 而非简单收益)
+      - 窗口左侧补零后再做满窗 rolling, 与其它因果算子的"零填充窗口"口径一致:
+        预热期的分子/分母都按固定长度 n 计算 (log(n)), 不是部分窗口
+      - 退化窗口 (R 或 S 过小: 连续停牌 / 一字板 / 极低波动) 输出中性 0
+        (Hurst=0.5 即布朗运动), 而非极值 —— 原版的 P2-14 修复正是针对这一点
+
+    修复前的实现用 min_periods=2 的部分窗口 + log(实际窗口长度), 会把整个预热期
+    推成极值 +1 (实测 6.6% 的格子顶在 +1.0, 而原版极值端占比为 0), 见
+    docs/RL主线-特征本地化偏差清单与量化对照.md 10.1。
+    """
+    eps = 1e-9
+    n_rows, n_cols = close_df.shape
+    if n_rows == 0:
+        return close_df.copy()
+    close = close_df.to_numpy(dtype=np.float64)
+    ret = np.zeros_like(close)
+    ret[1:] = np.log(close[1:] / (close[:-1] + eps))   # 首位为 0, 与原版 cat([zeros(1), log diff]) 一致
+
     def _hurst(w):
-        if len(w) < 2:
-            return np.nan
         centered = w - w.mean()
         cumdev = np.cumsum(centered)
         R = cumdev.max() - cumdev.min()
-        S = np.std(w)
-        if R < 1e-9 or S < 1e-9:
-            return 0.0
-        h = np.log(R / S) / np.log(len(w))
-        return max(-1.0, min(1.0, 2 * h - 1))
-    return ret.rolling(n, min_periods=2).apply(_hurst, raw=True)
+        S = np.std(w)                                  # ddof=0, 与原版 centered.pow(2).mean().sqrt() 一致
+        if R < eps or S < eps:
+            return 0.0                                 # 退化 -> 中性 (2*0.5-1 = 0)
+        h = np.log(R / (S + eps) + eps) / np.log(n)
+        return max(-1.0, min(1.0, 2.0 * h - 1.0))
+
+    # 左侧补 n-1 行零 -> 满窗 rolling 的窗口即原版的零填充窗口; 结果向后错位 n-1 行
+    pad = pd.DataFrame(np.zeros((n - 1, n_cols), dtype=np.float64), columns=close_df.columns)
+    padded = pd.concat([pad, pd.DataFrame(ret, columns=close_df.columns)], ignore_index=True)
+    out = padded.rolling(n, min_periods=n).apply(_hurst, raw=True).iloc[n - 1:]
+    out.index = close_df.index
+    return out
 
 
 def ts_FractalDim(close_df: pd.DataFrame, n: int = 30) -> pd.DataFrame:
-    """分形维: (max-min)/(mean_abs_diff*sqrt(n)), 映射到[-1,1]"""
-    def _fd(w):
-        if len(w) < 2:
-            return np.nan
-        rng = w.max() - w.min()
-        mad = np.mean(np.abs(np.diff(w)))
-        frac = rng / (mad * np.sqrt(len(w)) + 1e-9)
-        return max(-1.0, min(1.0, frac / 3.0 * 2.0 - 1.0))
-    return close_df.rolling(n, min_periods=2).apply(_fd, raw=True)
+    """分形维: (max-min)/(mean_abs_diff*sqrt(n)), 映射到[-1,1]
+
+    与原版 MT5FeatureEngineer._c_fractal_dim_30 对齐 (2026-10-10):
+      - close 窗口与 |Δclose| 窗口**都左侧补零**后再做满窗 rolling, 窗口长度恒为 n
+        (原版 _rolling_max/min/mean 都是零填充口径, mad 除以 n 而非有效个数)
+      - mad 用 |Δclose| 序列的 n 期均值 (原版口径), 而不是 close 窗口内 n-1 个内差的均值
+      - frac 先 clamp 到 [0,3] 再线性映射到 [-1,1]
+
+    修复前用 min_periods=2 的部分窗口 + np.sqrt(实际窗口长度), 会把预热期推成极值端
+    (与旧 ts_Hurst 同一类缺陷), 见 docs/RL主线-特征本地化偏差清单与量化对照.md 10.3
+    """
+    eps = 1e-9
+    n_rows, n_cols = close_df.shape
+    if n_rows == 0:
+        return close_df.copy()
+    close = close_df.to_numpy(dtype=np.float64)
+    absdiff = np.zeros_like(close)
+    absdiff[1:] = np.abs(close[1:] - close[:-1])       # 相邻差绝对值, 首位为 0
+
+    # 左侧补 n-1 行零 -> 满窗 rolling 的窗口即原版的零填充窗口; 结果向后错位 n-1 行
+    pad = pd.DataFrame(np.zeros((n - 1, n_cols), dtype=np.float64), columns=close_df.columns)
+    pc = pd.concat([pad, pd.DataFrame(close, columns=close_df.columns)], ignore_index=True)
+    pdd = pd.concat([pad, pd.DataFrame(absdiff, columns=close_df.columns)], ignore_index=True)
+    rng = pc.rolling(n, min_periods=n).max() - pc.rolling(n, min_periods=n).min()
+    mad = pdd.rolling(n, min_periods=n).mean()
+    frac = (rng / (mad * np.sqrt(n) + eps)).clip(lower=0.0, upper=3.0)
+    out = (frac / 3.0 * 2.0 - 1.0).iloc[n - 1:]
+    out.index = close_df.index
+    return out
 
 
 def ts_RetEntropy(close_df: pd.DataFrame, n: int = 20) -> pd.DataFrame:
@@ -978,7 +1012,7 @@ def ts_Identity(df: pd.DataFrame) -> pd.DataFrame:
 
 # ============================================================
 # QuantGP 复刻缺失算子补充 (对应原版 GPU_SAFE_PANEL_FUNCTIONS)
-# 语义对齐 third_party/QuantGplearn/QuantGplearn/torch_functions.py 的同名算子,
+# 语义对齐原版 QuantGplearn torch_functions 的同名算子 (该依赖包已于 2026-11 下线),
 # 实现风格与本系统既有 ts_* 算子完全一致 (DataFrame(index=日期, columns=股票) + rolling + min_periods 预热);
 # 均为纯算子, 不进入 BASE_OPERATOR_MAP, 不新增基类记录与 factor_type 分类。
 # ============================================================
@@ -1099,21 +1133,161 @@ def ts_BOLL(df: pd.DataFrame, n: int, mult: float) -> pd.DataFrame:
     return mean + float(mult) * std
 
 
+def _gp_safe_div(a, b) -> pd.DataFrame:
+    """与 QuantGP GPU 版 t_div 逐元素一致的安全除法
+
+    分母数值为零(|b| <= 1e-6)时结果置 NaN(值未定义), 与 GPU 侧 t_div 保持同一判据
+    与同一兜底值。旧实现返回常量 1 会凭空造值: 大数量纲下的中间量(如除以 Amount≈1e9)
+    会整体落到 1e-6 之下而全部命中兜底, 导致因子塌缩成常数。改用 NaN 后与引擎中缀 '/'
+    (见 _SafeDF) 的除零语义一致, 且与量纲无关。
+    """
+    a = a if isinstance(a, pd.DataFrame) else (b * 0.0 + a)
+    b = b if isinstance(b, pd.DataFrame) else (a * 0.0 + b)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        arr = np.where(b.abs().to_numpy(dtype=float) > 1e-6,
+                       a.to_numpy(dtype=float) / b.to_numpy(dtype=float), np.nan)
+    arr = np.where(np.isfinite(arr), arr, np.nan)
+    return pd.DataFrame(arr, index=a.index, columns=a.columns)
+
+
+def div_gp(a, b):
+    """对齐 GPU t_div 的公开算子 (供 QuantGP 挖掘公式的 div 节点使用)
+
+    与引擎中缀 '/' 一致: 除零(分母数值为零)或结果非有限时置 NaN。
+    此处与 GPU t_div 保持同语义, 保证挖掘公式入库后可复现。
+    """
+    if not isinstance(a, pd.DataFrame) and not isinstance(b, pd.DataFrame):
+        if abs(b) > 1e-6:
+            v = a / b
+            return v if np.isfinite(v) else np.nan
+        return np.nan
+    return _gp_safe_div(a, b)
+
+
+def inv_gp(a):
+    """对齐 GPU t_inv 的公开算子 = |x|<=1e-6 或结果非有限时取 NaN (逐元素)
+
+    与 GPU 侧 t_inv 使用同一判据(绝对阈值 1e-6)与同一兜底值(NaN), 亦即与同侧
+    _gp_safe_div / div_gp 的除零语义一致(见上方 _gp_safe_div 说明)。一元倒数 1/x
+    没有分子可作参照, 故判据保持绝对阈值 1e-6 不变, 仅把兜底返回值由 0 改为 NaN;
+    旧实现取 0 会把"无定义的倒数"当成真实取值, 与 div 的 NaN 语义分叉。
+    """
+    if not isinstance(a, pd.DataFrame):
+        if abs(a) > 1e-6:
+            v = 1.0 / a
+            return v if np.isfinite(v) else np.nan
+        return np.nan
+    with np.errstate(divide="ignore", invalid="ignore"):
+        arr = np.where(a.abs().to_numpy(dtype=float) > 1e-6,
+                       1.0 / a.to_numpy(dtype=float), np.nan)
+    arr = np.where(np.isfinite(arr), arr, np.nan)
+    return pd.DataFrame(arr, index=a.index, columns=a.columns)
+
+
+def sqrt_gp(a):
+    """对齐 GPU t_sqrt 的公开算子 = sqrt(|x|) (无符号)
+
+    与引擎既有 sqrt (sign(x)*sqrt(|x|), 带符号) 是两个不同语义;
+    含负值输入的公式若用引擎 sqrt 会与挖掘时的 t_sqrt 分叉, 故单独命名。
+    """
+    if isinstance(a, pd.DataFrame):
+        return pd.DataFrame(np.sqrt(np.abs(a.to_numpy(dtype=float))),
+                            index=a.index, columns=a.columns)
+    return float(np.sqrt(abs(a)))
+
+
+def ts_ATR_GP(high_df: pd.DataFrame, low_df: pd.DataFrame, close_df: pd.DataFrame,
+              d1: int, d2: int) -> pd.DataFrame:
+    """原版 ts_atr 语义 (波幅扩展比率) = mean(TR(d1), d2) / Close
+
+    对应量化挖掘 GPU 版 t_ts_atr; 与引擎既有 ts_ATR(talib.ATR, 3~4参) 是两个不同指标,
+    新增独立命名以避免同名语义冲突。
+    """
+    d1 = int(d1)
+    d2 = int(d2)
+    high_max = high_df.rolling(d1, min_periods=1).max()
+    low_min = low_df.rolling(d1, min_periods=1).min()
+    prev_close = close_df.shift(d1)
+    tr = np.maximum(np.maximum((high_max - prev_close).abs(), (low_min - prev_close).abs()),
+                    high_max - low_min)
+    return _gp_safe_div(ts_Mean(tr, d2), close_df)
+
+
+def ts_RSI_GP(df: pd.DataFrame, n: int) -> pd.DataFrame:
+    """原版 ts_rsi 语义 = 100 - 100/(1 + 平均涨幅/平均跌幅) (简单滚动均值)
+
+    对应量化挖掘 GPU 版 t_ts_rsi; 与引擎既有 ts_RSI(talib.RSI, Wilder 平滑) 不同。
+    """
+    n = int(n)
+    diff = df - df.shift(1)
+    up = diff.clip(lower=0)
+    down = (-diff).clip(lower=0)
+    su = up.rolling(n, min_periods=1).mean()
+    sd = down.rolling(n, min_periods=1).mean()
+    rs = _gp_safe_div(su, sd)
+    return 100.0 - _gp_safe_div(pd.DataFrame(100.0, index=df.index, columns=df.columns), 1.0 + rs)
+
+
+def ts_ADX_GP(high_df: pd.DataFrame, low_df: pd.DataFrame, close_df: pd.DataFrame,
+              n: int) -> pd.DataFrame:
+    """原版 ts_adx 语义 (DM/ATR/DX 自研平滑, 无 final 平滑项)
+
+    对应量化挖掘 GPU 版 t_ts_adx; 与引擎既有 ts_ADX(talib.ADX) 不同。
+    """
+    n = int(n)
+    prev_close = close_df.shift(1)
+    tr = np.maximum(np.maximum((high_df - prev_close).abs(), (low_df - prev_close).abs()),
+                    (high_df - low_df).abs())
+    atr = ts_Mean(tr, n)
+    up = high_df - high_df.shift(1)
+    down = low_df.shift(1) - low_df
+    plus_dm = up.where((up > down) & (up > 0), 0.0)
+    minus_dm = down.where((down > up) & (down > 0), 0.0)
+    plus_di = _gp_safe_div(ts_Mean(plus_dm, n), atr)
+    minus_di = _gp_safe_div(ts_Mean(minus_dm, n), atr)
+    return _gp_safe_div(plus_di - minus_di, plus_di + minus_di).abs()
+
+
+def ts_MACD_GP(df: pd.DataFrame, d1: int, d2: int, d3: int) -> pd.DataFrame:
+    """原版 ts_macd 语义 = mean(mean(x,d1) - mean(x,d2), d3) (简单均值差再平滑)
+
+    对应量化挖掘 GPU 版 t_ts_macd; 与引擎既有 ts_MACD_DIF(talib.MACD, EMA12/26) 不同。
+    """
+    short_ma = ts_Mean(df, int(d1))
+    long_ma = ts_Mean(df, int(d2))
+    return ts_Mean(short_ma - long_ma, int(d3))
+
+
 # ============================================================
 # AlphaMaster 映射补充算子 (见 AlphaMaster特征算子与因子库映射方案.md 3.1)
 # 语义复刻 AlphaMaster ops.py, 适配本系统 DataFrame 面板 (index=日期, columns=股票代码)
 # ============================================================
 
 def ts_ArgMax(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """n期窗口内最大值的位置(归一化到[0,1], 0=最早, 1=最近)"""
-    return df.rolling(n, min_periods=1).apply(
-        lambda w: (np.argmax(w) / max(len(w) - 1, 1)) if len(w) > 0 else np.nan, raw=True)
+    """n期窗口内最大值的位置(归一化到[0,1], 0=最早, 1=最近)
+
+    窗口内 NaN 视为缺失并跳过, 全窗无有效值时返回 NaN —— 与挖掘侧 GPU t_ts_argmax
+    (把非有限值置 -inf 后取 argmax, 且按窗口长度 d-1 归一) 语义一致。
+    原实现直接 np.argmax: 窗口含 NaN 时 numpy 会把 NaN 判为最大并返回其位置,
+    与挖掘侧结果分叉(实测两路最大差达整个窗口跨度)。
+    """
+    def _f(w):
+        if not np.isfinite(w).any():
+            return np.nan
+        return float(np.nanargmax(w)) / max(len(w) - 1, 1)
+    return df.rolling(n, min_periods=1).apply(_f, raw=True)
 
 
 def ts_ArgMin(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """n期窗口内最小值的位置(归一化到[0,1], 0=最早, 1=最近)"""
-    return df.rolling(n, min_periods=1).apply(
-        lambda w: (np.argmin(w) / max(len(w) - 1, 1)) if len(w) > 0 else np.nan, raw=True)
+    """n期窗口内最小值的位置(归一化到[0,1], 0=最早, 1=最近)
+
+    同 ts_ArgMax: NaN 视为缺失跳过, 与 GPU t_ts_argmin 语义一致。
+    """
+    def _f(w):
+        if not np.isfinite(w).any():
+            return np.nan
+        return float(np.nanargmin(w)) / max(len(w) - 1, 1)
+    return df.rolling(n, min_periods=1).apply(_f, raw=True)
 
 
 def ts_Scale(df: pd.DataFrame) -> pd.DataFrame:
@@ -4737,6 +4911,14 @@ def _extract_dependency_bases(expr: str) -> list:
     for bid, (fn, _fields, _n) in BASE_OPERATOR_MAP.items():
         op_to_bases.setdefault(fn, []).append(bid)
 
+    # 新增的 GP 语义算子 (与原版挖掘一致, 与引擎既有同名算子异名同义) → 对应基类。
+    # BASE_OPERATOR_MAP 的键是基类, 无法为同一基类挂两个算子, 故用别名表补充反查,
+    # 使含 *_GP 因子的 base_id 与旧算子同样完整 (便于因子库页面按基类归并/展示)。
+    gp_op_to_base = {
+        "ts_RSI_GP": "rsi", "ts_ATR_GP": "atr",
+        "ts_ADX_GP": "adx", "ts_MACD_GP": "macd",
+    }
+
     try:
         tree = _ast.parse((expr or "").strip(), mode="eval")
     except SyntaxError:
@@ -4753,6 +4935,8 @@ def _extract_dependency_bases(expr: str) -> list:
                 bl = op_to_bases.get(nm)
                 if bl and len(set(bl)) == 1:
                     _add(bl[0])
+                elif nm in gp_op_to_base:
+                    _add(gp_op_to_base[nm])
         elif isinstance(node, _ast.Name):
             nm = node.id
             if nm in BASE_OPERATOR_MAP:
@@ -5332,12 +5516,14 @@ _SAFE_FUNCTIONS = {
     # 原有cs_*截面算子
     "cs_Rank", "cs_Mean", "cs_Demean", "cs_Zscore", "cs_TransNorm",
     "cs_Scale", "cs_MinMaxScale", "cs_Winsorize",
-    "cs_RankRL", "cs_ZscoreRL", "cs_TransNormRL",
+    "cs_RankRL", "cs_ZscoreRL",
     # 新增财务数据引用
     "FN", "fin_Delay",
     # AlphaMaster 映射补充算子 (非 ts_* 前缀, 需手动登记, 见 AlphaMaster特征算子与因子库映射方案.md 3.1)
     "sign", "gate", "jump", "max3", "power", "signed_log", "sqrt", "log",
     "clip", "sigmoid", "sigmoid_squash", "tanh_squash", "if_gt", "winsorize",
+    # QuantGP 挖掘公式的 GPU 语义算术 (与 t_div/t_inv/t_sqrt 对齐, 供翻译链路使用)
+    "div_gp", "inv_gp", "sqrt_gp",
 }
 # 自动登记所有 ts_* / ta_* 函数 (含动态生成的 ta_CDL*)
 _SAFE_FUNCTIONS.update(
