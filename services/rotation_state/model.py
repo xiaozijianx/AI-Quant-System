@@ -12,19 +12,8 @@ ENTITY_TOPIC = "topic"
 CALC_STRICT = "strict"
 CALC_LOOSE = "loose"
 
-# 生命周期阶段 (英文键入库, 中文文案在前端/接口层展示)
-STAGES = [
-    {"key": "ice",     "label": "冰点",   "class": "stage-ice",     "priority": 0},
-    {"key": "ebb",     "label": "退潮",   "class": "stage-ebb",     "priority": 1},
-    {"key": "diverge", "label": "分歧",   "class": "stage-diverge", "priority": 2},
-    {"key": "climax",  "label": "高潮",   "class": "stage-climax",  "priority": 3},
-    {"key": "start",   "label": "启动",   "class": "stage-start",   "priority": 4},
-    {"key": "ferment", "label": "发酵",   "class": "stage-ferment", "priority": 5},
-    {"key": "advance", "label": "主升",   "class": "stage-advance", "priority": 6},
-]
-STAGE_LABELS = {s["key"]: s["label"] for s in STAGES}
-STAGE_CLASS = {s["key"]: s["class"] for s in STAGES}
-STAGE_PRIORITY = {s["key"]: s["priority"] for s in STAGES}
+# 状态词表不在这里: 11 档唯一定义见 services/rotation_state/stage_vocab.py
+# (2026-11-30 P0 删除六阶段人工词表)。
 
 # 首版风险标记 (后续可扩展拥挤度/资金流)
 RISK_LABELS = {

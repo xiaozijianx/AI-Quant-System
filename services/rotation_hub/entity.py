@@ -12,10 +12,8 @@ import pandas as pd
 from services.rotation.rotation_core import execute_query
 from services.rotation.rotation_store import CONCEPT_STORE
 from services.rotation.table_router import rotation_table, state_table
-from services.rotation_state.model import STAGE_LABELS
+from services.rotation_state import stage_vocab as V
 from services.rotation_state.tag_era import era_of, note_for
-from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
-from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
 from services.rotation_state.store import get_detail, load_entity_history
 from services.rotation_state.state_roles import (HMM_UP, ebb_prob, in_role,
                                                  start_prob)
@@ -35,12 +33,9 @@ from .structure import TABLE as STRUCTURE_TABLE
 from .strength_direction import compute as strength_direction
 from .utils import clean_dict, f, i, normalize_rotation, normalize_state
 
-# P4-2(2026-11-26): 11 档口径。顺序与中文名取 stage_hmm, 不维护第二份枚举;
-# HMM_MAIN 导入时定版, 主口径切回 6 档时 11 档字段整组不出现。
-HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
-# stage_hmm 的两张表按 state_id 编号, 页面用英文键, 这里翻一次
-HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
-HMM_MAIN = True
+# 11 档词表统一取自 services.rotation_state.stage_vocab（2026-11-30 P0）。
+HMM_ORDER = V.STAGE_ORDER
+HMM_LABELS = V.STAGE_LABELS
 
 def _dist11(raw: Any) -> Dict[str, Optional[float]]:
     """jsonb 概率分布转展示字典; 缺列返回空字典, 调用方回退 6 档列。"""
@@ -56,7 +51,7 @@ def _prior_cached(end: str) -> Dict[str, Any]:
 def _label_of(stage: str) -> str:
     """阶段键转展示名: 11 档优先, 回落到 6 档, 都没有就原样返回."""
     key = str(stage or "")
-    return (HMM_LABELS.get(key) if HMM_MAIN else None) or STAGE_LABELS.get(key, key)
+    return V.label_of(key)
 
 def _switch_target(dist: Dict[str, Optional[float]],
                    current: str) -> Optional[Dict[str, Any]]:
@@ -250,7 +245,7 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
         v2_stage = str(v2_rows[0]["stage"])
         detail["stage"] = v2_stage
         detail["stage_label"] = ("未识别" if v2_stage == "unknown"
-                                 else (HMM_LABELS if HMM_MAIN else STAGE_LABELS)
+                                 else (HMM_LABELS)
                                  .get(v2_stage, v2_stage))
         detail["stage_days"] = v2_rows[0]["stage_days"]
     # Q5a 强度方向: 统一分自身 3 日变化, 只做展示
@@ -382,100 +377,100 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
         # P4-2(2026-11-26): 11 档主口径。状态卡由 sync_hmm_card / sync_q2_hmm 每日写入:
         # current_state_hmm=当日档位, p_next1_hmm/p_next3_hmm=Q2 模型分布,
         # p_next*_hmm_prior=转移先验(佐证)。6 档字段整体改名保留作对照, 前端契约不变。
-        if HMM_MAIN:
-            hmm_state = str(c.get("current_state_hmm") or "")
-            d1 = _dist11(c.get("p_next1_hmm"))
-            d3 = _dist11(c.get("p_next3_hmm"))
-            if hmm_state and (d1 or d3):
-                detail["stage"] = hmm_state
-                detail["stage_label"] = HMM_LABELS.get(hmm_state, hmm_state)
-                # 11 档每档一个 CSS class(与前端色板同色相); 不覆盖会留着 6 档的投影类,
-                # 页面就会把"低位启动"画成发酵的绿(2026-11-27 修)
-                detail["stage_class"] = (f"stage-{hmm_state}"
-                                         if hmm_state in HMM_LABELS else "stage-na")
-                detail["stage_days"] = i(c.get("state_days_hmm"))
-                # 状态说明也要换成 11 档那句(含当日证据), 否则标签是"低位启动"、
-                # 说明还在讲六档"结构未确认"的规则, 读起来自相矛盾。
+        hmm_state = str(c.get("current_state_hmm") or "")
+        d1 = _dist11(c.get("p_next1_hmm"))
+        d3 = _dist11(c.get("p_next3_hmm"))
+        if hmm_state and (d1 or d3):
+            detail["stage"] = hmm_state
+            detail["stage_label"] = HMM_LABELS.get(hmm_state, hmm_state)
+            # 11 档每档一个 CSS class(与前端色板同色相); 不覆盖会留着 6 档的投影类,
+            # 页面就会把"低位启动"画成发酵的绿(2026-11-27 修)
+            detail["stage_class"] = (f"stage-{hmm_state}"
+                                     if hmm_state in HMM_LABELS else "stage-na")
+            detail["stage_days"] = i(c.get("state_days_hmm"))
+            # 状态说明也要换成 11 档那句(含当日证据), 否则标签是"低位启动"、
+            # 说明还在讲六档"结构未确认"的规则, 读起来自相矛盾。
+            try:
+                rr = execute_query(
+                    """SELECT stage_reason FROM trade_rotation_state_stage_v2
+                       WHERE trade_date = %s AND entity_type = %s
+                         AND entity_key = %s AND state_version = %s""",
+                    (actual_date, entity_type, entity_key, STATE_VERSION))
+            except Exception:
+                rr = None
+            if rr and rr[0].get("stage_reason"):
+                detail["stage_reason"] = rr[0]["stage_reason"]
+            detail["state_hmm"] = hmm_state
+            detail["state_hmm_label"] = HMM_LABELS.get(hmm_state, hmm_state)
+            detail["state_prob_hmm"] = f(c.get("state_prob_hmm"))
+            if d1:
+                detail["p_next1_dist"] = {k: f(v) for k, v in d1.items()}
+                stay = d1.get(hmm_state)
+                # 换档风险 = 1 - 留档概率; 11 档切换率 32%, 0.3 以上就值得看
+                # Q7 截面增量影子(2026-11-29): 同档位内"未来 10 日上行迁移"概率,
+                # 描述层, 不预测涨跌; 高位静档区分度不足, 前端按档展示。
+                from services.rotation_state.q7x import in_sample as _q7x_in_sample
+                detail["up10_xsec"] = f(c.get("p_up10_xsec"))
+                detail["up10_xsec_in_sample"] = (
+                    _q7x_in_sample(actual_date)
+                    if c.get("p_up10_xsec") is not None else None)
                 try:
-                    rr = execute_query(
-                        """SELECT stage_reason FROM trade_rotation_state_stage_v2
-                           WHERE trade_date = %s AND entity_type = %s
-                             AND entity_key = %s AND state_version = %s""",
-                        (actual_date, entity_type, entity_key, STATE_VERSION))
+                    from services.rotation_eval.three_axis import _hmm_up10 as _up10_src
+                    _base = {str(k): round(float(v), 4)
+                             for k, v in _up10_src().items()}.get(str(stage_now or ""))
                 except Exception:
-                    rr = None
-                if rr and rr[0].get("stage_reason"):
-                    detail["stage_reason"] = rr[0]["stage_reason"]
-                detail["state_hmm"] = hmm_state
-                detail["state_hmm_label"] = HMM_LABELS.get(hmm_state, hmm_state)
-                detail["state_prob_hmm"] = f(c.get("state_prob_hmm"))
-                if d1:
-                    detail["p_next1_dist"] = {k: f(v) for k, v in d1.items()}
-                    stay = d1.get(hmm_state)
-                    # 换档风险 = 1 - 留档概率; 11 档切换率 32%, 0.3 以上就值得看
-                    # Q7 截面增量影子(2026-11-29): 同档位内"未来 10 日上行迁移"概率,
-                    # 描述层, 不预测涨跌; 高位静档区分度不足, 前端按档展示。
-                    from services.rotation_state.q7x import in_sample as _q7x_in_sample
-                    detail["up10_xsec"] = f(c.get("p_up10_xsec"))
-                    detail["up10_xsec_in_sample"] = (
-                        _q7x_in_sample(actual_date)
-                        if c.get("p_up10_xsec") is not None else None)
+                    _base = None
+                detail["up10_stage"] = _base
+                detail["up10_gap"] = (
+                    round(float(c.get("p_up10_xsec")) - _base, 4)
+                    if (_base is not None and c.get("p_up10_xsec") is not None)
+                    else None)
+                # 档内分位: 档位结构分是常数, 截面分的唯一增量就是"档内排序"
+                detail["up10_rank_in_stage"] = None
+                detail["up10_flag"] = None
+                if c.get("p_up10_xsec") is not None and stage_now:
                     try:
-                        from services.rotation_eval.three_axis import _hmm_up10 as _up10_src
-                        _base = {str(k): round(float(v), 4)
-                                 for k, v in _up10_src().items()}.get(str(stage_now or ""))
+                        # 注意: 不能用 execute_query 的本地名, 否则整个函数都会把它当局部变量
+                        from services.rotation.rotation_core import execute_query as _peer_query
+                        peers = _peer_query(
+                            "SELECT p_up10_xsec FROM rotation_state_card_daily "
+                            "WHERE trade_date = %s AND current_state_hmm = %s "
+                            "AND p_up10_xsec IS NOT NULL ORDER BY p_up10_xsec",
+                            (actual_date, str(stage_now)))
+                        vals = [float(r["p_up10_xsec"]) for r in peers]
+                        if len(vals) > 1:
+                            import bisect
+                            mine = float(c.get("p_up10_xsec"))
+                            idx = bisect.bisect_right(vals, mine) - 1
+                            rank = max(0.0, min(1.0, idx / (len(vals) - 1)))
+                            detail["up10_rank_in_stage"] = round(rank, 4)
+                            detail["up10_flag"] = ("stronger" if rank >= 0.8 else
+                                                   "weaker" if rank <= 0.2 else None)
                     except Exception:
-                        _base = None
-                    detail["up10_stage"] = _base
-                    detail["up10_gap"] = (
-                        round(float(c.get("p_up10_xsec")) - _base, 4)
-                        if (_base is not None and c.get("p_up10_xsec") is not None)
-                        else None)
-                    # 档内分位: 档位结构分是常数, 截面分的唯一增量就是"档内排序"
-                    detail["up10_rank_in_stage"] = None
-                    detail["up10_flag"] = None
-                    if c.get("p_up10_xsec") is not None and stage_now:
-                        try:
-                            # 注意: 不能用 execute_query 的本地名, 否则整个函数都会把它当局部变量
-                            from services.rotation.rotation_core import execute_query as _peer_query
-                            peers = _peer_query(
-                                "SELECT p_up10_xsec FROM rotation_state_card_daily "
-                                "WHERE trade_date = %s AND current_state_hmm = %s "
-                                "AND p_up10_xsec IS NOT NULL ORDER BY p_up10_xsec",
-                                (actual_date, str(stage_now)))
-                            vals = [float(r["p_up10_xsec"]) for r in peers]
-                            if len(vals) > 1:
-                                import bisect
-                                mine = float(c.get("p_up10_xsec"))
-                                idx = bisect.bisect_right(vals, mine) - 1
-                                rank = max(0.0, min(1.0, idx / (len(vals) - 1)))
-                                detail["up10_rank_in_stage"] = round(rank, 4)
-                                detail["up10_flag"] = ("stronger" if rank >= 0.8 else
-                                                       "weaker" if rank <= 0.2 else None)
-                        except Exception:
-                            pass
-                    detail["flip_risk"] = (round(1 - float(stay), 4)
-                                           if stay is not None else None)
-                    detail["next1_switch"] = _switch_target(d1, hmm_state)
-                if d3:
-                    detail["p_next3_dist"] = {k: f(v) for k, v in d3.items()}
-                    detail["next3_switch"] = _switch_target(d3, hmm_state)
-                prior3 = _dist11(c.get("p_next3_hmm_prior"))
-                if prior3:
-                    detail["prior3_dist"] = {k: round(float(v), 4)
-                                             for k, v in prior3.items()
-                                             if v is not None}
-                    # 11 档下"佐证"这一栏应该是转移先验, 不是 v2 模型残值:
-                    # 用与状态卡同一套 start_prob/ebb_prob, 避免两处各算一套。
-                    try:
-                        sp, _tg = start_prob(prior3, hmm_state)
-                        ep, _tw = ebb_prob(prior3, hmm_state)
-                    except Exception:
-                        sp, ep = None, None
-                    detail["p_start_next3_prior"] = (
-                        round(float(sp), 4) if sp is not None else None)
-                    detail["p_ebb_10d_prior"] = (
-                        round(float(ep), 4) if ep is not None else None)
+                        pass
+                detail["flip_risk"] = (round(1 - float(stay), 4)
+                                       if stay is not None else None)
+                detail["next1_switch"] = _switch_target(d1, hmm_state)
+            if d3:
+                detail["p_next3_dist"] = {k: f(v) for k, v in d3.items()}
+                detail["next3_switch"] = _switch_target(d3, hmm_state)
+            prior3 = _dist11(c.get("p_next3_hmm_prior"))
+            if prior3:
+                detail["prior3_dist"] = {k: round(float(v), 4)
+                                         for k, v in prior3.items()
+                                         if v is not None}
+                # 11 档下"佐证"这一栏应该是转移先验, 不是 v2 模型残值:
+                # 用与状态卡同一套 start_prob/ebb_prob, 避免两处各算一套。
+                try:
+                    sp, _tg = start_prob(prior3, hmm_state)
+                    ep, _tw = ebb_prob(prior3, hmm_state)
+                except Exception:
+                    sp, ep = None, None
+                detail["p_start_next3_prior"] = (
+                    round(float(sp), 4) if sp is not None else None)
+                detail["p_ebb_10d_prior"] = (
+                    round(float(ep), 4) if ep is not None else None)
+
     # Q4c 佐证(2026-11-14): 波动+拥挤复合分桶的历史命中率, 只落长表
     # Q4c 主口径字段: 按注册表解析, 避免主口径切 V2 后详情仍读 V1
     vc_rows = execute_query(
@@ -759,7 +754,7 @@ def _build_row_answers(detail: Dict[str, Any],
     stage = str(detail.get("stage") or "")
     stage_label = detail.get("stage_label") or "-"
     stage_days = detail.get("stage_days")
-    help_map = ROW_ANSWER_HELP_HMM if HMM_MAIN else ROW_ANSWER_HELP
+    help_map = ROW_ANSWER_HELP_HMM
     out: List[Dict[str, Any]] = []
 
     def add(q: str, label: str, answer: str, status: Any,

@@ -15,10 +15,7 @@ from services.rotation.table_router import rotation_table, state_table
 from services.rotation_eval.risk_score_report import build_risk_score_report
 from services.rotation_ml.serving import attach_ml_signal
 from services.rotation_state.compute import compute_market_sentiment
-from services.rotation_state.model import STAGES as _STAGE_DEFS
-from services.rotation_state.model import STAGE_LABELS, STAGE_PRIORITY
-from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
-from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
+from services.rotation_state import stage_vocab as V
 from services.rotation_state.store import (
     get_latest_date as state_latest_date,
     load_snapshot,
@@ -72,38 +69,16 @@ _SUMMARY_FIELDS = (
     # 否则前端拿不到图例会退回内置 6 档, 11 档的筛选条就只剩"冰点"还有计数(2026-11-27 修)。
     "state_mode", "stage_legend",
 )
-_TABLE_FIELDS = (
-    "concept_code", "concept_name", "unified_rank",
-    "stage", "stage_label", "stage_class", "stage_days",
-    "stage_raw",
-    "stage_score_pct", "stage_score_n",
-    "day_strength", "day_strength_tier", "day_strength_label",
-    "burst_quality_label",
-    "unified_score", "strength_direction",
-    "trend_state_class", "trend_state_label",
-    "breadth_up_pct", "breadth_ma20_pct",
-    "leader_name", "leader_board",
-    "axis_o_pct", "axis_o_source", "axis_r_pct", "risk_labels", "axis_tag",
-    # 变化与预测: 实体快照统一进主表, 第三段只留聚合与事件流
-    "prev_stage_label", "change_kind",
-    "ignition_tier", "ignition_core_ret5", "ignition_continuation",
-    "start_next3", "start_next3_status",
-    "start_next3_v2",
-    "ebb_10d", "ebb_10d_status", "ebb_10d_v2", "ebb_10d_note",
-    "drawdown_5d", "drawdown_5d_status", "drawdown_5d_v1",
-    "burst_3d", "burst_3d_status", "burst_3d_v2",
-    "next3_top_stage", "next3_top_label", "next3_top_prob",
-    "next3_top_v2_label", "next3_top_v2_prob", "next3_dist",
-    "climax_next3", "watch_pct", "events", "events_n", "events_text",
-    # 2026-11-29 Q7 截面影子: 同档位内未来 10 日上行迁移概率(描述层)
-    "up10_xsec", "up10_xsec_in_sample", "up10_stage", "up10_gap",
-    "summary_text",
-    "up10_rank_in_stage", "up10_flag",
-)
 _SECTION3_FIELDS = (
     # 实体变化/预测已并入主表, 第三段只保留当日启动计数、近 5 日事件流与版本对照
     "ignition_observations", "shadow_events", "shadow_v3",
 )
+
+# 主表不再手工维护"允许字段"白名单(2026-11-30 P0): 白名单曾两次让真实字段静默消失
+# (summary_text / ebb_10d_note)。现在按行返回, 只剔除内部字段(以下划线开头)。
+# 新增字段只要进了行字典就一定到前端, 不会再出现"库里有值、接口没有"的哑字段。
+def _public_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in row.items() if not k.startswith("_")}
 
 def _top_rows(rows: List[Dict[str, Any]], key: str, n: int = 6,
               secondary: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -148,9 +123,7 @@ def compact_overview(data: Dict[str, Any], section: Optional[str]) -> Dict[str, 
         return base
     if section == "table":
         rows = data.get("market_table") or []
-        base["market_table"] = [
-            {key: row.get(key) for key in _TABLE_FIELDS} for row in rows
-        ]
+        base["market_table"] = [_public_row(row) for row in rows]
         return base
     if section == "section3":
         for key in _SECTION3_FIELDS:
@@ -159,14 +132,9 @@ def compact_overview(data: Dict[str, Any], section: Optional[str]) -> Dict[str, 
         return base
     return data
 
-# 状态卡 p_next3_* 的六类阶段键, 顺序与状态枚举一致
-STAGES = tuple(s["key"] for s in _STAGE_DEFS)
-# P4-2(2026-11-26): 11 档口径。顺序与中文名都取 stage_hmm, 这里不再维护第二份枚举;
-# HMM_MAIN 在导入时定版(与 versions.MAIN 同源), 主口径切回 6 档时整组字段自动置空。
-HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
-# stage_hmm 的两张表是按 state_id 编号的, 页面用英文键取值, 这里翻一次
-HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
-HMM_MAIN = True
+# 11 档词表统一取自 services.rotation_state.stage_vocab（2026-11-30 P0）。
+HMM_ORDER = V.STAGE_ORDER
+HMM_LABELS = V.STAGE_LABELS
 # B1 复合状态展示顺序: 结构生命周期在前, 趋势确认分支紧跟同结构
 def _dist_from(raw: Any, order: tuple) -> Dict[str, Any]:
     """jsonb 概率分布转展示字典; 缺列或空值时返回空字典, 由调用方回退到 6 档定宽列.
@@ -305,9 +273,7 @@ def build_conclusion(market: Dict[str, Any], strong: List[Dict[str, Any]],
         t2 = ignition.get("t2_count") or 0
         names = "、".join(x["concept_name"] for x in ignition["items"][:3])
         lines.append(f"启动确认：T1 {t1} 个 / T2 {t2} 个（{names}），仅观察不生成指令。")
-    watch = [x for x in ferment if (in_role(x.get("stage") or "", "start")
-                                    if HMM_MAIN
-                                    else x.get("stage") in ("start", "ferment"))]
+    watch = [x for x in ferment if (in_role(x.get("stage") or "", "start"))]
     if watch:
         names = "、".join(x["concept_name"] for x in watch[:3])
         lines.append(f"观察：{names} 仍处于启动/发酵阶段，关注明日能否继续扩散。")
@@ -338,8 +304,7 @@ def _start_read(ev: Dict[str, Any], stage: str = "") -> Any:
     if not grade:
         return None, None, None
     # 已在高位时启动信号是"滞后确认": 用状态角色判定, 11 档下写死 6 档名会永远不成立
-    direction = ("reverse" if (in_role(stage, "hot") if HMM_MAIN
-                               else stage in ("advance", "climax"))
+    direction = ("reverse" if (in_role(stage, "hot"))
                  else "support")
     base = "启动滞后" if direction == "reverse" else {
         "strong": "强启动", "deep": "深低位"}.get(str(grade), "普通启动")
@@ -439,10 +404,9 @@ def _market_table(rotation: List[Dict[str, Any]],
             top_prob = valid_next3[top_stage]
         else:
             top_stage, top_prob = None, None
-        top_label = ((HMM_LABELS if HMM_MAIN else STAGE_LABELS)
-                     .get(str(top_stage), top_stage))
+        top_label = HMM_LABELS.get(top_stage, top_stage)
         # 11 档: 次日留档概率直接给"可能换档"的风险值, 页面不解释状态名也能用
-        hmm_state = str(c.get("current_state_hmm") or "") if HMM_MAIN else ""
+        hmm_state = str(c.get("current_state_hmm") or "")
         hmm_stay = hmm_next1.get(hmm_state) if hmm_state else None
         hmm_flip = (round(1 - float(hmm_stay), 4)
                     if hmm_stay is not None else None)
@@ -450,16 +414,16 @@ def _market_table(rotation: List[Dict[str, Any]],
         # (p_next3_hmm_prior)。两者同口径、同问题、不同机制, 才能算"加强可靠性";
         # 拿 B1/v2 的值来当佐证是把两个问题并排展示(2026-11-27 修)。
         start_prior3 = ebb_prior3 = None
-        if HMM_MAIN:
-            prior3 = _dist_from(c.get("p_next3_hmm_prior"), HMM_ORDER)
-            if prior3:
-                try:
-                    sp, _st = start_prob(prior3, hmm_state)
-                    ep, _et = ebb_prob(prior3, hmm_state)
-                    start_prior3 = None if sp is None else round(float(sp), 4)
-                    ebb_prior3 = None if ep is None else round(float(ep), 4)
-                except Exception:
-                    start_prior3 = ebb_prior3 = None
+        prior3 = _dist_from(c.get("p_next3_hmm_prior"), HMM_ORDER)
+        if prior3:
+            try:
+                sp, _st = start_prob(prior3, hmm_state)
+                ep, _et = ebb_prob(prior3, hmm_state)
+                start_prior3 = None if sp is None else round(float(sp), 4)
+                ebb_prior3 = None if ep is None else round(float(ep), 4)
+            except Exception:
+                start_prior3 = ebb_prior3 = None
+
         start_next3_v = f(c.get("p_start_next3_primary"))
         start_next3_status_v = c.get("start_next3_status")
         ebb_10d_v = f(c.get("p_ebb_10d_primary"))
@@ -469,7 +433,7 @@ def _market_table(rotation: List[Dict[str, Any]],
         # 11 档下"退潮"只对处在高位/中止档的概念有定义: 低位概念没有高位可退,
         # 这一列会是空的。给出原因文案, 免得整列 "--" 被当成数据坏了。
         ebb_10d_note_v = ""
-        if HMM_MAIN and ebb_10d_v is None:
+        if ebb_10d_v is None:
             ebb_10d_note_v = "当前无高位可退潮"
         out.append({
             "concept_code": code,
@@ -480,13 +444,12 @@ def _market_table(rotation: List[Dict[str, Any]],
             "stage": s.get("stage"),
             # 11 档: stage 来自 stage_v2(hmm11 版), 但 normalize_state 的中文名表只有
             # 6 档, 这里统一用 stage_hmm 的名字重写, 避免页面显示英文键
-            "stage_label": (HMM_LABELS.get(str(s.get("stage")), s.get("stage"))
-                            if HMM_MAIN else item.get("stage_label")),
+            "stage_label": (HMM_LABELS.get(str(s.get("stage")), s.get("stage"))),
             # 11 档每档有自己的浅底深字样式(前端 templates/rotation_hub.html 里定义);
             # 6 档仍是原来的 stage-xxx 类, 前端两套都能吃。
             "stage_class": (f"stage-{s.get('stage')}"
-                            if HMM_MAIN and str(s.get("stage")) in HMM_LABELS
-                            else ("stage-na" if HMM_MAIN else None)),
+                            if str(s.get("stage")) in HMM_LABELS
+                            else ("stage-na")),
             "stage_raw": s.get("stage_raw"),
             "stage_days": i(s.get("stage_days")),
             "day_strength": ds["score"],
@@ -510,8 +473,7 @@ def _market_table(rotation: List[Dict[str, Any]],
             # 11 档: 佐证 = 转移先验(同口径同问题, 不同机制); 6 档沿用 v2 对照
             "start_next3_prior": start_prior3,
             # 佐证口径: 11 档 = 转移先验(同口径同问题); B1 = v2 模型对照
-            "start_next3_v2": (start_prior3 if HMM_MAIN
-                               else f(c.get("p_start_next3_primary"))),
+            "start_next3_v2": (start_prior3),
             "start_state": c.get("start_state"),
             "start_grade": ((c.get("start_evidence") or {}).get("e1_grade")
                             if isinstance(c.get("start_evidence"), dict) else None),
@@ -523,8 +485,7 @@ def _market_table(rotation: List[Dict[str, Any]],
             "ebb_10d_p5": f(c.get("p_ebb_10d")),
             "ebb_10d_prior": ebb_prior3,
             # 11 档佐证 = 转移先验; B1 主口径下 = v2 模型, 两个口径都能各看各的
-            "ebb_10d_v2": (ebb_prior3 if HMM_MAIN
-                           else f(c.get("p_ebb_10d_primary"))),
+            "ebb_10d_v2": (ebb_prior3),
             "ebb_10d_status": ebb_10d_status_v,
             "ebb_10d_note": ebb_10d_note_v,
             "ebb_20d": f(c.get("p_ebb_20d")),
@@ -540,30 +501,28 @@ def _market_table(rotation: List[Dict[str, Any]],
             "next3_top_label": top_label,
             "next3_top_prob": top_prob,
             "next3_top_v2_label": (
-                ((HMM_LABELS.get(str(max(prior3, key=prior3.get)))
+                (HMM_LABELS.get(str(max(prior3, key=prior3.get)))
                   or str(max(prior3, key=prior3.get)))
-                 if prior3 else None) if HMM_MAIN
-                else STAGE_LABELS.get(str(v2_top_stage), v2_top_stage)),
+                 if prior3 else None),
             "next3_top_v2_prob": (prior3.get(max(prior3, key=prior3.get))
-                                  if HMM_MAIN and prior3 else v2_top_prob),
+                                  if prior3 else v2_top_prob),
             "next3_dist": next3,
             # P4-2(2026-11-26): 11 档行内字段。未切 hmm 时整组为空, 页面无需分支;
             # flip_risk 是"次日留档概率"的补数, 比看 11 个概率更直观。
             "state_hmm": hmm_state or None,
             "state_hmm_label": (HMM_LABELS.get(hmm_state) if hmm_state else None),
-            "state_hmm_days": (i(c.get("state_days_hmm")) if HMM_MAIN else None),
+            "state_hmm_days": (i(c.get("state_days_hmm"))),
             "next1_dist": (hmm_next1 or None),
             "flip_risk": hmm_flip,
             # Q7 截面增量(影子, 2026-11-29): 同档位内"未来 10 日上行迁移"的概率。
             # 只做描述, 不预测涨跌; 高位静档该值区分度低于 0.5, 页面上按档展示。
-            "up10_xsec": (f(c.get("p_up10_xsec")) if HMM_MAIN else None),
+            "up10_xsec": (f(c.get("p_up10_xsec"))),
             "up10_xsec_in_sample": (_q7x_in_sample(str(s.get("trade_date"))[:10])
-                                    if (HMM_MAIN and c.get("p_up10_xsec") is not None)
+                                    if c.get("p_up10_xsec") is not None
                                     else None),
-            "up10_stage": (_up10_map.get(str(s.get("stage") or ""))
-                           if HMM_MAIN else None),
+            "up10_stage": (_up10_map.get(str(s.get("stage") or ""))),
             "up10_gap": ((round(float(c.get("p_up10_xsec")) - _up10_map[str(s.get("stage"))], 4))
-                         if (HMM_MAIN and c.get("p_up10_xsec") is not None
+                         if (c.get("p_up10_xsec") is not None
                              and str(s.get("stage") or "") in _up10_map) else None),
             # 卡片摘要(11 档文案): 列表"摘要"列直接展示, 6 档时代由 base 六档阶段拼出,
             # 单一口径后由 state_card.compute_day 按 11 档重写。
@@ -762,12 +721,9 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
 
     # 发酵榜 = 已启动但还没走强的档; 退潮榜 = 弱势链。
     # 11 档口径下写死 6 档键会让两个榜单恒为空, 改由状态角色给出成员。
-    if HMM_MAIN:
-        active_stages = role_members("start")
-        weak_stages = role_members("weak")
-    else:
-        active_stages = ("start", "ferment", "advance")
-        weak_stages = ("ebb", "ice")
+    active_stages = role_members("start")
+    weak_stages = role_members("weak")
+
     ferment_raw = [
         r for r in state_rows
         if (r.get("stage") in active_stages) and str(r["entity_key"]) in rotation_by_code
@@ -912,7 +868,7 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
             1 for r in state_rows
             if (struct_day.get(str(r["entity_key"])) or {}).get(
                 "limit_up_count", i(r.get("limit_up_count"))) > 0),
-        "stage_counts": {(HMM_LABELS if HMM_MAIN else STAGE_LABELS).get(k, k): v
+        "stage_counts": {(HMM_LABELS).get(k, k): v
                          for k, v in stage_counts.items()},
     }
 
@@ -1037,11 +993,11 @@ def _build_overview(trade_date: str, fast: bool = False) -> Dict[str, Any]:
         # 6 档模式下不出现 stage_legend 这个键, 前端继续用自己那份配色, 行为不变。
         # state_mode 两种模式都给: 前端要用它决定"状态条/详情"按哪套维度展示。
         "state_mode": STATE_MAIN,
-        **({"stage_legend": _stage_legend()} if HMM_MAIN else {}),
+        **({"stage_legend": _stage_legend()}),
         "strong": strong,
         "ferment": ferment,
         "ebb": ebb,
-        "ebb_note": "" if ebb else ("当前无高位可退潮" if HMM_MAIN else ""),
+        "ebb_note": "" if ebb else ("当前无高位可退潮"),
         "risk": risk,
         "suspected_start": state_card_lists.get("suspected_start", []),
         "climax_risk": state_card_lists.get("climax_risk", []),

@@ -14,21 +14,11 @@ import pandas as pd
 
 from . import dataset as ds
 from . import metrics as mt
-from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
-from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS_BY_IDX
+from services.rotation_state import stage_vocab as V
 
-STAGE_LABELS = {
-    "advance": "主升",
-    "ferment": "发酵",
-    "start": "启动",
-    "climax": "高潮",
-    "diverge": "分歧",
-    "ebb": "退潮",
-    "ice": "冰点",
-}
-
-# 11 档: stage_v2 里就是英文键, 直接映射到中文, 不走六档那张表。
-HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS_BY_IDX[k] for k in _HMM_KEYS}
+# 11 档词表统一取自 services.rotation_state.stage_vocab（2026-11-30 P0）。
+STAGE_LABELS = V.STAGE_LABELS
+HMM_LABELS = V.STAGE_LABELS
 
 
 def _stage_label(group: Any) -> Any:

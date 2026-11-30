@@ -10,9 +10,7 @@ import pandas as pd
 from services.rotation.rotation_core import execute_query
 from services.rotation.rotation_store import CONCEPT_STORE
 from services.rotation.table_router import rotation_table
-from services.rotation_state.model import STAGE_LABELS, STAGE_PRIORITY
-from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
-from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
+from services.rotation_state import stage_vocab as V
 from services.rotation_state.versions import HMM_VERSION
 from services.rotation_state.store import (
     get_available_dates,
@@ -34,8 +32,7 @@ from .utils import (
     stage_priority,
 )
 
-HMM_MAIN = True
-HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
+HMM_LABELS = V.STAGE_LABELS
 
 def _universe_counts(dates: List[str]) -> Dict[str, int]:
     if not dates:
@@ -53,7 +50,7 @@ def _universe_counts(dates: List[str]) -> Dict[str, int]:
 
 def _hmm_state_map(dates: List[str]) -> Dict[tuple, Dict[str, Any]]:
     """读取 11 档状态: 主口径切到 hmm11 时, 矩阵阶段取状态表的 hmm11 版本."""
-    if not dates or not HMM_MAIN:
+    if not dates:
         return {}
     rows = execute_query(
         """

@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from services.rotation_state.model import METRICS, RISK_LABELS, STAGES
+from services.rotation_state import stage_vocab as V
+from services.rotation_state.model import METRICS, RISK_LABELS
 
 VIEWS: List[Dict[str, Any]] = [
     {
@@ -40,7 +41,8 @@ VIEWS: List[Dict[str, Any]] = [
 def get_registry() -> Dict[str, Any]:
     return {
         "views": VIEWS,
-        "stages": STAGES,
+        # 11 档英文键（页面自带配色，这里只给键名，不再下发六档的中文/样式表）
+        "stages": list(V.STAGE_ORDER),
         "metrics": METRICS,
         "risk_labels": RISK_LABELS,
     }

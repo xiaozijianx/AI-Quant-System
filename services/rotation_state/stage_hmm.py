@@ -17,17 +17,10 @@ from services.rotation.table_router import stage_table
 
 STAGE_VERSION = "hmm11"
 
-# 11 档英文键供程序判断, 中文名与 hmm_state.STATE_NAMES_11 一致
-STAGE_KEYS = {
-    0: "ice", 1: "low_shift", 2: "low_start", 3: "mid_shrink",
-    4: "mid_diverge", 5: "mid_limit", 6: "advance", 7: "climax",
-    8: "high_stall", 9: "high_flat", 10: "high_spike",
-}
-STAGE_LABELS = {
-    0: "冰点", 1: "低位异动", 2: "低位启动", 3: "中位缩量",
-    4: "中位分歧", 5: "中位涨停", 6: "主升", 7: "高潮",
-    8: "高位滞涨", 9: "高位横盘", 10: "高位冲高",
-}
+# 11 档词表唯一定义在 stage_vocab; 这里保留 int 索引的旧名给"落库/拟合"层用
+# (stage_id 写的是 0..10, 与英文键同序, 2026-11-30 P0 去重)。
+from .stage_vocab import STAGE_KEYS  # noqa: E402
+from .stage_vocab import STAGE_LABELS_BY_IDX as STAGE_LABELS  # noqa: E402
 # 换种子不变率, 实测 2026-11-25 (seed 52 vs 99, 147268 行)
 STAGE_STABILITY = {
     0: 0.954, 1: 0.957, 2: 0.621, 3: 0.915, 4: 0.854, 5: 0.399,

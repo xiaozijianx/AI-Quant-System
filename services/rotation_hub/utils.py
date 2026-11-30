@@ -8,44 +8,32 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 from services.rotation.rotation_core import PHASE_DESC
-from services.rotation_state.model import (
-    RISK_LABELS,
-    STAGE_CLASS,
-    STAGE_LABELS,
-    STAGE_PRIORITY,
-)
-from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
-from services.rotation_state.stage_hmm import STAGE_LABELS as _HMM_LABELS
+from services.rotation_state import stage_vocab as V
+from services.rotation_state.model import RISK_LABELS
 
-# 11 档口径: 档名/样式/排序都按 11 档给, 每档有自己的 CSS class(见 templates/rotation_hub.html)。
-HMM_MAIN = True
-HMM_ORDER = tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS))
-HMM_LABELS = {_HMM_KEYS[k]: _HMM_LABELS[k] for k in _HMM_KEYS}
-HMM_PRIORITY = {k: n for n, k in enumerate(HMM_ORDER)}
+# 11 档词表唯一定义在 services.rotation_state.stage_vocab;
+# 这里保留 HMM_ORDER/HMM_LABELS/HMM_PRIORITY 三个旧名供 hub 内其它模块 import。
+HMM_ORDER = V.STAGE_ORDER
+HMM_LABELS = V.STAGE_LABELS
+HMM_PRIORITY = V.STAGE_PRIORITY
 
 
 def _label_of(stage: str) -> str:
-    if HMM_MAIN:
-        return HMM_LABELS.get(stage, stage)
-    return STAGE_LABELS.get(stage, stage)
+    return V.label_of(stage)
 
 
 def _class_of(stage: str) -> str:
-    # 11 档: 每档有自己的浅底深字样式(与前端色板同色相), 不再投影到 6 档,
+    # 每档一个浅底深字样式(与前端色板同色相), 不再投影到 6 档:
     # 否则"低位异动"会穿发酵的绿、"高位横盘"会穿高潮的红, 同一颜色两种语义。
-    if HMM_MAIN:
-        return f"stage-{stage}" if stage in HMM_LABELS else "stage-na"
-    return STAGE_CLASS.get(stage, "stage-diverge")
+    return V.class_of(stage)
 
 
 def _priority_of(stage: str) -> int:
-    if HMM_MAIN:
-        return HMM_PRIORITY.get(stage, -1)
-    return STAGE_PRIORITY.get(stage, 0)
+    return V.priority_of(stage)
 
 
 def stage_priority(stage: str) -> int:
-    """对外暴露的档位排序权重（6 档 / 11 档自适应）。"""
+    """对外暴露的档位排序权重（11 档自然顺序）。"""
     return _priority_of(str(stage or ""))
 
 

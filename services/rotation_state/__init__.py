@@ -10,6 +10,8 @@ from .model import (  # noqa: F401
     ENTITY_TOPIC,
     METRICS,
     RISK_LABELS,
+)
+from .stage_vocab import (  # noqa: F401
     STAGE_CLASS,
     STAGE_LABELS,
     STAGE_PRIORITY,

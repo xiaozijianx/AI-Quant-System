@@ -35,7 +35,6 @@ from services.rotation.table_router import rotation_table, state_table
 from .model import (
     CALC_STRICT,
     ENTITY_CONCEPT,
-    STAGE_LABELS,
 )
 
 # 计算回看缓冲: 取前 15 个自然日, 保证拿到上一交易日
@@ -697,5 +696,4 @@ __all__ = [
     "get_concept_dates",
     "compute_history",
     "compute_market_sentiment",
-    "STAGE_LABELS",
 ]

@@ -22,7 +22,7 @@ from sklearn.metrics import roc_auc_score
 from sklearn.preprocessing import StandardScaler
 
 from services.rotation.rotation_core import execute_query, get_connection
-from services.rotation_state.stage_hmm import STAGE_KEYS as _HMM_KEYS
+from services.rotation_state import stage_vocab as V
 from services.rotation_state.versions import MAIN as STATE_VERSION
 
 from .train import MODEL_ROOT
@@ -45,7 +45,7 @@ PURGE = 3
 RAW_MICRO = ["touch_n", "seal_n", "lhb_n"]
 MICRO = ["touch_n", "seal_n", "lhb_n_lag1"]
 # stage_hmm.STAGE_KEYS 是按 int 编号的 dict, 页面/特征要英文键, 这里翻一次.
-STAGES = (tuple(_HMM_KEYS[k] for k in sorted(_HMM_KEYS)))
+STAGES = V.STAGE_ORDER
 TIERS = ("burst", "rising", "steady", "fading", "dormant")
 
 
