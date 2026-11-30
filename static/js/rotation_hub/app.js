@@ -1487,6 +1487,25 @@
         this.marketPage = 0;
       },
 
+      // 机会 O: 当前口径下 = 该档位未来 10 日上行迁移概率(结构)。
+      // 存储值缺失的历史日(旧事件口径, 多数为空)按当前档位重算, 保证同一列含义一致。
+      oPct(r) {
+        if (!r) return null;
+        const stored = (r.axis_o_pct !== undefined && r.axis_o_pct !== null)
+          ? r.axis_o_pct
+          : ((r.opportunity_pct !== undefined && r.opportunity_pct !== null) ? r.opportunity_pct : null);
+        if (stored !== null) return stored;
+        return (r.up10_stage !== undefined && r.up10_stage !== null) ? r.up10_stage : null;
+      },
+
+      oSourceText(r) {
+        if (!r) return '-';
+        const stored = (r.axis_o_pct !== undefined && r.axis_o_pct !== null) ? r.axis_o_pct
+          : ((r.opportunity_pct !== undefined && r.opportunity_pct !== null) ? r.opportunity_pct : null);
+        if (stored !== null) return '结构(存储)';
+        return (r.up10_stage !== null && r.up10_stage !== undefined) ? '结构(按档重算)' : '-';
+      },
+
       marketStageCount(stage) {
         return (this.overview.market_table || [])
           .filter(r => r.stage === stage).length;

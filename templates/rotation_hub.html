@@ -1031,13 +1031,12 @@
                                     :title="'风险标签按严重度排序：' + riskReasonText(r)"
                                     x-text="riskReasonText(r)"></td>
                                 <td class="hub-num border-l border-gray-100"
-                                    :title="true
-                                        ? ('结构机会 ' + fmtPct(r.axis_o_pct, 0) + ' = 该档位未来 10 日走高到更强档的转移概率（绝对概率，不是分位）')
-                                        : (r.axis_o_pct == null ? '无 E1/T1T2 事件，机会为空' : ('事件机会 ' + fmtPct(r.axis_o_pct, 0) + '；来源 ' + oppSourceLabel(r.axis_o_source)))"
-                                    :class="true
-                                        ? (r.axis_o_pct != null && r.axis_o_pct >= 0.60 ? 'text-red-700 font-semibold' : '')
-                                        : (r.axis_o_pct == null ? 'text-gray-300' : (r.axis_o_pct >= 0.8 ? 'text-red-700 font-semibold' : ''))">
-                                    <span x-text="r.axis_o_pct == null ? '-' : (r.axis_o_source === 'none' ? '无' : fmtPct(r.axis_o_pct, 0))"></span>
+                                    :title="oPct(r) == null
+                                        ? '无机会数据'
+                                        : ('结构机会 ' + fmtPct(oPct(r), 0) + ' = 该档位未来 10 日走高到更强档的转移概率（绝对概率，不是分位）'
+                                           + (oSourceText(r) === '结构(按档重算)' ? '；该日无存储值，按当前档位重算（同档取值相同）' : ''))"
+                                    :class="(oPct(r) != null && oPct(r) >= 0.60) ? 'text-red-700 font-semibold' : ''">
+                                    <span x-text="oPct(r) == null ? '-' : fmtPct(oPct(r), 0)"></span>
                                 </td>
                                 <td class="border-l border-gray-100">
                                     <span class="text-[10px]"
@@ -3014,7 +3013,7 @@
                     <span class="text-[10px] text-gray-500" x-text="tagReason(detail?.detail?.decision_tag)"></span>
                     <span class="text-[10px] text-gray-300">|</span>
                     <span class="text-[10px] text-gray-500"
-                          x-text="'机会 O ' + (detail?.detail?.opportunity_source === 'none' ? '无事件' : fmtPct(detail?.detail?.opportunity_pct, 0))
+                          x-text="'机会 O ' + (oPct(detail?.detail) == null ? '-' : fmtPct(oPct(detail?.detail), 0))
                                  + ' · 强度 S ' + fmtPct(detail?.detail?.strength_pct, 0)
                                  + ' · 风险 R ' + fmtPct(detail?.detail?.risk_pct, 0)
                                  + ' · ' + (detail?.detail?.stage_label || '-')
@@ -3159,7 +3158,7 @@
                 <div class="grid grid-cols-2 md:grid-cols-3 gap-x-4">
                     <div class="hub-kv"><span class="k">组合判断</span><span class="v"><span x-text="detail?.detail?.decision_tag || '-'"></span><span class="ml-1 text-[10px] text-gray-400" :title="detail?.detail?.tag_era_note || ''" x-text="detail?.detail?.tag_era ? ('·' + detail.detail.tag_era.key) : ''"></span></span></div>
                     <div class="hub-kv"><span class="k">标签口径</span><span class="v text-[11px] text-gray-500" x-text="detail?.detail?.tag_era_note || '-'"></span></div>
-                    <div class="hub-kv"><span class="k">机会 O / 来源</span><span class="v" x-text="(detail?.detail?.opportunity_source === 'none' ? '无事件' : (detail?.detail?.opportunity_pct == null ? '-' : fmtPct(detail.detail.opportunity_pct, 0))) + ' / ' + (detail?.detail?.opportunity_source || '-')"></span></div>
+                    <div class="hub-kv"><span class="k">机会 O / 来源</span><span class="v" x-text="(oPct(detail?.detail) == null ? '-' : fmtPct(oPct(detail?.detail), 0)) + ' / ' + oSourceText(detail?.detail)"></span></div>
                     <div class="hub-kv"><span class="k">风险 R / 原因</span><span class="v" x-text="(detail?.detail?.risk_pct == null ? '-' : fmtPct(detail.detail.risk_pct, 0)) + ' / ' + ((detail?.detail?.risk_labels || []).join('、') || '-')"></span></div>
                     <div class="hub-kv"><span class="k">当期启动 / 读法</span><span class="v" x-text="fmtPct(detail?.detail?.p_start_now, 0) + ' / ' + (detail?.detail?.start_read || '-')"></span></div>
                     <div class="hub-kv"><span class="k" x-text="'未来启动 / 转移先验'"></span><span class="v" x-text="fmtPct(detail?.detail?.p_start_next3, 0) + ' / ' + fmtPct(detail?.detail?.p_start_next3_prior, 0)"></span></div>
