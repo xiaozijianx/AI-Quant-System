@@ -258,6 +258,13 @@ def rank_industries_with_phase(level: int = 2,
     if not panel:
         return pd.DataFrame()
 
+    # 成分股少于 5 支的板块由单股波动主导, 不具备平均化特性, 不参与基准与排名
+    # (与板块轮动页面口径一致, 按当日 stock_count 判断)
+    panel = {name: df for name, df in panel.items()
+             if int(df["stock_count"].iloc[-1]) >= 5}
+    if not panel:
+        return pd.DataFrame()
+
     bench = build_market_benchmark(panel)
     if bench.empty:
         return pd.DataFrame()
