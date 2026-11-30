@@ -425,10 +425,9 @@ def history(days: int = 30) -> List[Dict[str, Any]]:
 
 def _opportunity_structure(dfw: pd.DataFrame, st_all: pd.DataFrame) -> Dict[str, Any]:
     """机会轴实时复算 + 结构口径(参考项) + 可识别性判定。"""
-    # 机会轴必须**按当前定义实时复算**: rotation_score_daily.opportunity_pct 在
-    # 2026-11 之前写的是旧定义(截面排名, 均值 0.06~0.08), 与当前概率定义相关性≈0;
-    # 直接拿历史列做验收等于在验一个已经退役的口径。风险/强度两轴经抽样核对
-    # 与当前定义逐日相关系数 1.0, 继续读历史列。
+    # 机会轴按当前定义实时复算: 2026-11 之前这里写的是旧事件口径(截面排名, 均值 0.06~0.08),
+    # 与当前概率定义相关性≈0; 2026-11-30 已把 2026-01-26 起的历史行全量回填为结构口径,
+    # 但仍保留实时复算(不依赖存储值), 并用 stored_vs_current 监控两者是否再次漂移。
     drift: Optional[float] = None
     try:
         from services.rotation_state.signals import hmm_up10 as _hmm_up10
@@ -735,8 +734,8 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
         "distinct_values": opp_distinct,
         "stored_vs_current": {
             "corr": drift,
-            "note": "rotation_score_daily.opportunity_pct 旧定义(2026-11 前为截面排名)与当前概率定义的相关性; "
-                    "验收一律用当前定义实时复算, 历史列只作漂移参照",
+            "note": "存储的 opportunity_pct 与当前结构定义(up10[档位])的一致性; "
+                    "2026-11-30 已回填历史, 正常情况下应接近 1, 明显偏低说明又写入/留下了旧口径",
         },
         "windows": {k: v["opportunity_diff"] for k, v in windows.items()},
         "windows_positive": f"{opp_w_ok}/{n_w}",
@@ -764,18 +763,14 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
             and risk_ci[0] is not None and risk_ci[0] >= 0.5) else "observed",
     }
 
-    # 标签代次: decision_tag 的词表随 Q8 改版换过 4 代(tag_era.TAG_ERAS), 旧代次的
-    # "机会观察"等标签现行代码已不产出。跨代次混算等于拿旧口径验收新系统, 所以
-    # tag_stats 只统计当前代次(era4)的行, 并在返回值里标明覆盖区间。
-    from services.rotation_state.tag_era import era_of
-    era_now = era_of(str(all_dates[-1])[:10])["key"]
-    era_rows = df[df["d"].map(lambda d: era_of(str(d)[:10])["key"]) == era_now]
+    # 标签口径: decision_tag 的词表随 Q8 改版换过 4 代, 但 2026-11-30 已把
+    # rotation_score_daily 历史行的 decision_tag 全量按当前口径回填, 因此这里
+    # 不再按日期过滤代次, 直接对全窗口统计。
     tag_stats: Dict[str, Any] = {}
-    for tag, g in era_rows[era_rows["tag"].notna()].groupby("tag"):
+    for tag, g in df[df["tag"].notna()].groupby("tag"):
         tag_stats[str(tag)] = {"n": int(len(g)),
                                "mean_excess": round(float(g["excess5"].mean() * 100), 3)}
-    tag_stats["_tag_era"] = era_now
-    tag_stats["_tag_era_rows"] = int(len(era_rows))
+    tag_stats["_tag_rows"] = int(len(df))
     tag_stats["_strength_top10"] = {"n": strength_n,
                                     "mean_excess": None if strength_mean is None
                                     else round(strength_mean, 3)}

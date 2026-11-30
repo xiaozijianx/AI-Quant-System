@@ -65,6 +65,10 @@ def hmm_up10() -> Dict[str, float]:
 
     from/to 在 transition 表里存的是 int 编号(0..10), 必须先经 STAGE_KEYS
     折成英文档名, 否则 rank 比较会静默失配(踩过)。
+
+    11 档全部显式给值: 最高档(climax)上方没有更强档, 结构上恒为 0.0。
+    以前这里只放"有上扬转移的档", climax 靠 dict 默认值 0 兜底, 读代码
+    时会误以为是"数据缺失"(2026-11-30 修)。
     """
     global _HMM_UP10_CACHE
     if _HMM_UP10_CACHE is not None:
@@ -76,7 +80,7 @@ def hmm_up10() -> Dict[str, float]:
         FROM trade_rotation_state_transition
         WHERE state_version = %s AND horizon = %s
         """, (STATE_VERSION, HMM_OPP_HORIZON))
-    acc: Dict[str, float] = {}
+    acc: Dict[str, float] = {s: 0.0 for s in HMM_LADDER}
     for r in rows:
         try:
             fs = STAGE_KEYS.get(int(r["from_stage"]))

@@ -1034,6 +1034,7 @@
                                     :title="oPct(r) == null
                                         ? '无机会数据'
                                         : ('结构机会 ' + fmtPct(oPct(r), 0) + ' = 该档位未来 10 日走高到更强档的转移概率（绝对概率，不是分位）'
+                                           + (r.stage === 'climax' ? '；最高档上方没有更强档，结构上恒为 0' : '')
                                            + (oSourceText(r) === '结构(按档重算)' ? '；该日无存储值，按当前档位重算（同档取值相同）' : ''))"
                                     :class="(oPct(r) != null && oPct(r) >= 0.60) ? 'text-red-700 font-semibold' : ''">
                                     <span x-text="oPct(r) == null ? '-' : fmtPct(oPct(r), 0)"></span>
@@ -3156,8 +3157,7 @@
             <details class="hub-fold" open>
                 <summary><span>风险与预测</span><span class="text-[10px] text-gray-400">主口径 / 佐证并列</span></summary>
                 <div class="grid grid-cols-2 md:grid-cols-3 gap-x-4">
-                    <div class="hub-kv"><span class="k">组合判断</span><span class="v"><span x-text="detail?.detail?.decision_tag || '-'"></span><span class="ml-1 text-[10px] text-gray-400" :title="detail?.detail?.tag_era_note || ''" x-text="detail?.detail?.tag_era ? ('·' + detail.detail.tag_era.key) : ''"></span></span></div>
-                    <div class="hub-kv"><span class="k">标签口径</span><span class="v text-[11px] text-gray-500" x-text="detail?.detail?.tag_era_note || '-'"></span></div>
+                    <div class="hub-kv"><span class="k">组合判断</span><span class="v"><span x-text="detail?.detail?.decision_tag || '-'"></span></span></div>
                     <div class="hub-kv"><span class="k">机会 O / 来源</span><span class="v" x-text="(oPct(detail?.detail) == null ? '-' : fmtPct(oPct(detail?.detail), 0)) + ' / ' + oSourceText(detail?.detail)"></span></div>
                     <div class="hub-kv"><span class="k">风险 R / 原因</span><span class="v" x-text="(detail?.detail?.risk_pct == null ? '-' : fmtPct(detail.detail.risk_pct, 0)) + ' / ' + ((detail?.detail?.risk_labels || []).join('、') || '-')"></span></div>
                     <div class="hub-kv"><span class="k">当期启动 / 读法</span><span class="v" x-text="fmtPct(detail?.detail?.p_start_now, 0) + ' / ' + (detail?.detail?.start_read || '-')"></span></div>

@@ -291,7 +291,7 @@ def compute_day(date: str) -> List[Dict[str, Any]]:
             "risk_pct": None if r_pct is None else round(r_pct, 6),
             "risk_status": r_status,
             "decision_tag": _tag(s_pct, o_pct, r_pct, o_status, o_src),
-            # 列名里的 "v2" 指第二代判定算法, 不是词表代次; 代次见 rotation_state.tag_era
+            # 列名里的 "v2" 指第二代判定算法, 不是词表代次; 词表已统一为当前一套
             "decision_tag_v2": _hmm_tag(o_pct, r_pct),
             "tag_version": "v2",
             "detail": {"is_backfilled": bool(first_node and date < first_node),

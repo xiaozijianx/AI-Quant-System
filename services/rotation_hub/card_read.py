@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """状态卡读取层: 概览列表与详情抽屉的数据组装(P1-7 从 state_card 抽出)。
 
-只读, 不参与 compute_day; 依赖 execute_query / 卡片表名 / 11 档词表 / 标签代次。
+只读, 不参与 compute_day; 依赖 execute_query / 卡片表名 / 11 档词表。
 """
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any, Dict, List, Optional
 from services.rotation.rotation_core import execute_query
 from services.rotation_state.stage_vocab import STAGE_LADDER as HMM_LADDER
 from services.rotation_state.stage_vocab import label_of as _vocab_label
-from services.rotation_state.tag_era import era_of as _tag_era_of
 from services.rotation_state.versions import MAIN as STATE_VERSION
 
 from .card_store import OUT_TABLE
@@ -58,7 +57,6 @@ def load_overview_lists(date: str, limit: int = 8) -> Dict[str, Any]:
                 "current_stage": stage,
                 "stage_label": _label(stage),
                 "stage_days": r.get("stage_days"),
-                "tag_era": _tag_era_of(r.get("trade_date") or date),
                 "p_start_now": None if r.get("p_start_now") is None else float(r["p_start_now"]),
                 "p_start_next3": None if r.get("p_start_next3") is None else float(r["p_start_next3"]),
                 "p_start_now_primary": (None if r.get("p_start_now_primary") is None

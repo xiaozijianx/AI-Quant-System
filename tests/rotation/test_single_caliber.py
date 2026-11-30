@@ -79,21 +79,20 @@ class TestVersionAndStages(unittest.TestCase):
         self.assertIsNone(sr.rank_of("ferment"))
 
 
-class TestTagEra(unittest.TestCase):
-    def test_four_eras(self):
-        from services.rotation_state import tag_era as te
-        self.assertEqual(len(te.describe()), 4)
-        self.assertEqual(te.era_of("2026-03-02")["key"], "era1")
-        self.assertEqual(te.era_of("2026-07-15")["key"], "era2")
-        self.assertEqual(te.era_of("2026-10-20")["key"], "era3")
-        self.assertEqual(te.era_of("2026-11-27")["key"], "era4")
-        self.assertTrue(te.era_of("2026-11-27")["current"])
-        self.assertEqual(te.era_of("2020-01-01")["key"], "unknown")
+class TestTagVocabulary(unittest.TestCase):
+    """decision_tag 只有一套当前词表; 历史上的多代标注已随 2026-11-30 回填消失."""
 
-    def test_note_mentions_era(self):
-        from services.rotation_state.tag_era import note_for
-        self.assertIn("era4", note_for("2026-11-27"))
-        self.assertIn("era3", note_for("2026-10-20"))
+    def test_tag_era_module_removed(self):
+        import importlib
+        with self.assertRaises(ModuleNotFoundError):
+            importlib.import_module("services.rotation_state.tag_era")
+
+    def test_current_tag_vocabulary(self):
+        from services.rotation_eval.three_axis import _hmm_tag
+        # 极端输入下也只应产出当前 5 类标签之一
+        allowed = {"强势机会", "机会", "高风险", "谨慎", "中性观察"}
+        for s, r in ((0.0, 0.0), (0.5, 0.5), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)):
+            self.assertIn(_hmm_tag(s, r), allowed)
 
 
 class TestLegacyIdentifiersGone(unittest.TestCase):

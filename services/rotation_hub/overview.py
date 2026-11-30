@@ -505,7 +505,7 @@ def _market_table(rotation: List[Dict[str, Any]],
                   or str(max(prior3, key=prior3.get)))
                  if prior3 else None),
             "next3_top_v2_prob": (prior3.get(max(prior3, key=prior3.get))
-                                  if prior3 else v2_top_prob),
+                                  if prior3 else None),
             "next3_dist": next3,
             # P4-2(2026-11-26): 11 档行内字段。未切 hmm 时整组为空, 页面无需分支;
             # flip_risk 是"次日留档概率"的补数, 比看 11 个概率更直观。

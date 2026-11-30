@@ -42,7 +42,6 @@ from services.rotation_state.state_roles import opp_gate_sources as _opp_gate_so
 from .card_hmm import backfill_hmm_card, sync_hmm_card, sync_q2_hmm  # noqa: F401
 from services.rotation_state.state_roles import opp_watch_sources as _opp_watch_sources
 from services.rotation_state.versions import HMM_VERSION, MAIN as STATE_VERSION
-from services.rotation_state.tag_era import era_of as _tag_era_of
 # Q1 的事件佐证在 11 档下要用"事件靶子表"把事件翻译成档位(6 档时是写死的发酵/退潮)
 from services.rotation_eval.eval_scope import event_target  # noqa: E402
 
