@@ -257,6 +257,10 @@ def run_steps(start: str, end: str, event_start: str,
             out["aborted"] = "成员快照未更新或滞后, 停止后续计算"
             print("[ABORT] 成员快照未更新或滞后, 停止后续计算", flush=True)
             return out
+        # 板块成员快照(共享基础设施, 供板块广度等子系统读)之前没人写, 停在 11-11。
+        # 它只允许快照最新交易日(历史成员不可回填), 所以补算时失败不算错。
+        from services.rotation_state.membership import snapshot_sector_members
+        _do("sector_members", lambda: snapshot_sector_members(end))
 
     if "micro_features" in steps:
         # 结构/质量依赖 attempt 与龙虎微观; attempt 缺日时先兜底补齐

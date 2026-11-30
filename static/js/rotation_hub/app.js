@@ -245,6 +245,9 @@
       overviewMoreOpen: false,
       opsOpen: false,
       evalTab: 'health',
+      // 离线指标重算: 单并发后台任务, 页面 3 秒轮询一次
+      maint: null,
+      maintTimer: null,
       rowHealthData: null,
       rowHealthLoading: false,
       rowHealthError: '',
@@ -684,9 +687,66 @@
         if (!this.eventsData && !this.eventsLoading) this.loadEvents();
         if (!this.threeAxisData && !this.threeAxisLoading) this.loadThreeAxis();
         if (!this.statePriorData && !this.statePriorLoading) this.loadStatePrior();
+        if (!this.maint) this.loadMaint();
         if (!this.startEvalData && !this.startEvalLoading) this.loadStartEval();
         if (!this.riskBreakdownData && !this.riskBreakdownLoading) this.loadRiskBreakdown();
         if (!this.evalData && !this.evalLoading) this.loadEvaluation();
+      },
+
+      // ---------------- 离线指标重算 ----------------
+
+      async loadMaint() {
+        try {
+          const r = await fetch('/api/rotation-hub/evaluation/maintenance');
+          const res = await r.json();
+          this.maint = res;
+          if (res && res.running) this._scheduleMaintPoll();
+        } catch (e) {
+          this.maint = { ok: false, message: String(e) };
+        }
+      },
+
+      async runMaint(target) {
+        if (this.maint && this.maint.running) return;
+        try {
+          const r = await fetch('/api/rotation-hub/evaluation/maintenance/run?target='
+            + encodeURIComponent(target || 'reports_all'), { method: 'POST' });
+          const res = await r.json();
+          if (!res.ok && !res.running) {
+            this.maint = Object.assign({}, this.maint || {}, { message: res.message });
+            return;
+          }
+          this.maint = Object.assign({}, this.maint || {}, res, { tail: [] });
+          this._scheduleMaintPoll();
+        } catch (e) {
+          this.maint = Object.assign({}, this.maint || {}, { message: String(e) });
+        }
+      },
+
+      _scheduleMaintPoll() {
+        if (this.maintTimer) return;
+        this.maintTimer = setTimeout(async () => {
+          this.maintTimer = null;
+          await this.loadMaint();
+          if (this.maint && this.maint.running) this._scheduleMaintPoll();
+        }, 3000);
+      },
+
+      // 重算状态的一句话文案: 运行中/完成/失败, 都带时间与耗时
+      maintText() {
+        const m = this.maint;
+        if (!m) return '未加载';
+        if (m.running) {
+          const tail = (m.tail && m.tail.length) ? m.tail[m.tail.length - 1] : '';
+          return '运行中 ' + (m.started_at || '') + (tail ? ' · ' + tail : '');
+        }
+        if (m.finished_at) {
+          const flag = m.success ? '已完成' : '已结束(rc=' + m.returncode + ')';
+          return flag + ' ' + m.finished_at + ' · ' + (m.elapsed || 0) + 's';
+        }
+        const a = m.artifacts || {};
+        const parts = Object.keys(a).slice(0, 3).map(k => k + ' ' + a[k]);
+        return parts.length ? '产物：' + parts.join(' · ') : '尚未跑过';
       },
 
       // ---------------- M4 评估 ----------------

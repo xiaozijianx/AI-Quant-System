@@ -1424,8 +1424,18 @@
                     ? '这些块随每日采集更新，反映系统当前在输出什么'
                     : '这些块是按需重算的静态评估件，不随每日采集自动更新；页面运行数据基准日 ' + (overview.date || '-') + '，各块实际区间以块内日期为准'"></div>
             <div x-show="evalTab === 'research'"
-                 class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-2">
-                研究档案为离线快照：只有“事件评估”接口自带 as_of，其余块的结论日期以块内文字为准，不要当作当日结论。
+                 class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-2 flex flex-wrap items-center gap-2">
+                <span class="flex-1 min-w-[15rem]">研究档案为离线快照：只有“事件评估”接口自带 as_of，其余块的结论日期以块内文字为准，不要当作当日结论。</span>
+                <span class="text-[10px] text-amber-800/80" x-text="maintText()"></span>
+                <button type="button" x-show="!maint?.running"
+                        class="px-2 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-100"
+                        @click="runMaint('reports_all')">重算全部</button>
+                <button type="button" x-show="!maint?.running"
+                        class="px-2 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-100"
+                        @click="runMaint('row_health')">只算行级体检</button>
+                <button type="button" x-show="!maint?.running"
+                        class="px-2 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-100"
+                        @click="runMaint('event_model')">只算事件模型</button>
             </div>
         </div>
         <div class="hub-section-head" x-show="evalTab === 'research'">

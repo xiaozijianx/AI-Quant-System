@@ -524,3 +524,17 @@ def evaluation_weights(
                                             train_ratio=train_ratio, force=force))
     except Exception as e:
         return _clean_nan({"ok": False, "message": f"{type(e).__name__}: {e}"})
+
+
+@router.get("/evaluation/maintenance")
+def evaluation_maintenance():
+    """离线指标重算状态(页面每 3 秒轮询)."""
+    from services.rotation_eval import maintenance
+    return maintenance.status()
+
+
+@router.post("/evaluation/maintenance/run")
+def evaluation_maintenance_run(target: str = Query("reports_all")):
+    """启动离线指标重算(单并发后台线程), target 见 maintenance.TARGETS."""
+    from services.rotation_eval import maintenance
+    return maintenance.start(target)
