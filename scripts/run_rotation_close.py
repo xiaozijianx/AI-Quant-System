@@ -399,6 +399,16 @@ def run_steps(start: str, end: str, event_start: str,
             return {"ok": bool(rec.get("ok")), "record": rec, "status": st}
         _do("observation", _observation)
 
+    if "state_prior" in steps:
+        # 转移先验卡读 data/r5_2_state_prior_eval.json(离线快照)。生成只要 10 秒左右,
+        # 放进日更链路, 免得这张卡的数字停在最后一次手动重算的日期。
+        from services.rotation_eval import state_prior_eval
+        def _state_prior():
+            payload = state_prior_eval.evaluate(end=end)
+            path = state_prior_eval.save_report(payload)
+            return {"ok": True, "rows": payload.get("rows"), "path": path}
+        _do("state_prior", _state_prior)
+
     if "acceptance" in steps:
         # 每日验收快照: 20 日滚动窗口的 A/B/C/D 四段指标 + 本次链路耗时/步骤状态。
         # 单独落一张表, 页面读它看趋势; 失败不影响主链路成败。
@@ -440,8 +450,8 @@ def main():
     parser.add_argument("--catchup-days", type=int, default=30,
                         help="漏跑后自动补齐的最大交易日数")
     parser.add_argument("--event-days", type=int, default=30, help="事件重算交易日数")
-    parser.add_argument("--steps", default="members,micro_features,chain,hmm,events,ignition,event_bridge,row_evidence,market_xsec,three_axis,state_card,q7x,q5c_shadow,q5c_primary,catchup,observation,acceptance",
-                        help="逗号分隔, 可选 members/micro_features/chain/state_v2/hmm/events/ignition/event_bridge/row_evidence/market_xsec/ml/three_axis/p5/stage/state_card/q5c_shadow/q5c_primary/b1/catchup/observation")
+    parser.add_argument("--steps", default="members,micro_features,chain,hmm,events,ignition,event_bridge,row_evidence,market_xsec,three_axis,state_card,q7x,q5c_shadow,q5c_primary,catchup,observation,state_prior,acceptance",
+                        help="逗号分隔, 可选 members/micro_features/chain/hmm/events/ignition/event_bridge/row_evidence/market_xsec/three_axis/structure/state_card/q7x/burst_quality/q5c_shadow/q5c_primary/catchup/observation/state_prior/acceptance")
     args = parser.parse_args()
 
     end = args.end or _latest_trade_date()

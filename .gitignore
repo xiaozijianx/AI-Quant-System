@@ -34,3 +34,8 @@ outputs/live/real_pnl_history.json
 # records 目录实测已 150MB；回看的 K 线旁车快照同样在 records/frames 下。
 services/pa_analysis/records/
 services/pa_analysis/records_616/
+
+# ---- 临时脚本与一次性分析产物（不入库） ----
+# .tmp/ 是排查与拆分时的临时脚本/快照（probe/patch/audit/smoke 等），
+# 页面与日更链路不得依赖它；生产用的生成器一律放 scripts/ 并挂进链路。
+.tmp/

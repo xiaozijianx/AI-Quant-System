@@ -232,6 +232,7 @@ def job_rotation_close():
         ("q5c_shadow", lambda: _run_q5c_shadow()),
         ("q5c_primary", lambda: _run_q5c_primary()),
         ("observation", lambda: _run_observation()),
+        ("state_prior", lambda: _run_state_prior()),
         ("acceptance", lambda: _run_acceptance()),
     ]
     for name, fn in steps:
@@ -313,6 +314,17 @@ def _run_observation():
         return {"ok": False, "message": "状态卡为空"}
     from services.rotation_eval.observation import record_day
     return record_day(end)
+
+
+def _run_state_prior():
+    """转移先验卡的离线快照(约 10 秒), 跟着日更刷新, 免得页面停在旧日期."""
+    end = _latest_card_end()
+    if not end:
+        return {"ok": False, "message": "状态卡为空"}
+    from services.rotation_eval import state_prior_eval
+    payload = state_prior_eval.evaluate(end=end)
+    path = state_prior_eval.save_report(payload)
+    return {"ok": True, "rows": payload.get("rows"), "path": path}
 
 
 def _run_acceptance():
