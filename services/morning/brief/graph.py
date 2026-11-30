@@ -22,7 +22,7 @@
 数据为 PostgreSQL AI-Quant；连接见项目根 .env 中 WUCAI_SQL_*。
 个股 K 线来自 trade_stock_daily（前复权，含换手率 turnover_rate；与因子库生成/评价口径一致，
 等权与因子包两条选股路径统一同源），板块指数来自 trade_sector_daily。
-概念指数来自 concept_daily_full。
+概念指数来自生产口径（`concept_index_table()`，当前为 `corrected_v3`；回滚可切 civ1/raw）。
 
 命令行（CASE-AI 项目根目录）: python -m morning_brief.graph
 """
@@ -57,6 +57,7 @@ class MorningState(TypedDict, total=False):
     # === 中间产出 ===
     industry_rank: list
     concept_industry_rank: list
+    concept_ebb_events: list
     industry_picked_stocks: list
     concept_picked_stocks: list
     stock_pool: list
@@ -119,7 +120,7 @@ def industry_node(state: dict) -> dict:
 
 def concept_industry_node(state: dict) -> dict:
     print("\n" + "=" * 70)
-    print("  [节点 1b] concept_industry_node -- 概念板块强度 + 一二阶导拐点")
+    print("  [节点 1b] concept_industry_node -- 概念统一分 + 生命周期阶段")
     print("=" * 70)
 
     from .lib.concept_rotation_runner import rank_concepts_with_phase
@@ -136,11 +137,13 @@ def concept_industry_node(state: dict) -> dict:
                 "rank":         int(row["composite_rank"]),
                 "score":        round(float(row["composite_score"]), 3),
                 "raw_score":    round(float(row["score"]), 3),
-                "MOM_10":       round(float(row["MOM_10"]) * 100, 2),
-                "RS_20":        round(float(row["RS_20"]) * 100, 2),
+                "MOM_10":       round(float(row["MOM_10"]), 2),
+                "RS_20":        round(float(row["RS_20"]), 2),
                 "VOL_R":        round(float(row["VOL_RATIO"]), 2),
                 "phase":        row.get("phase", "neutral"),
                 "phase_desc":   row.get("phase_desc", "中性"),
+                "lifecycle_stage": row.get("lifecycle_stage"),
+                "confidence":   round(float(row.get("confidence", 0)), 1),
                 "ROC_20":       round(float(row.get("ROC_20", 0)), 2),
                 "members":      int(row["member_count"]),
             })
@@ -150,15 +153,30 @@ def concept_industry_node(state: dict) -> dict:
     print(f"  Top {len(rank_list)} 概念:")
     for r in rank_list:
         print(f"    [{r['rank']:>2}] {r['concept_name']:<20s} "
-              f"score={r['score']:+.2f} ({r['phase_desc']:<6s})  "
-              f"MOM10={r['MOM_10']:+5.2f}%  RS20={r['RS_20']:+5.2f}%  "
-              f"ROC20={r['ROC_20']:+5.2f}%")
+              f"统一分={r['score']:.2f} ({r['phase_desc']})  "
+              f"MOM10Z={r['MOM_10']:+.2f}  RS20Z={r['RS_20']:+.2f}  "
+              f"ROC20={r['ROC_20']:+.2f}%")
 
     return {
         "concept_industry_rank": rank_list,
+        "concept_ebb_events": _load_concept_ebb_events(),
         "messages": [{"role": "concept", "time": datetime.now().strftime("%H:%M:%S"),
                       "content": f"Top {len(rank_list)} 概念: " + ", ".join(r["concept_name"] for r in rank_list)}],
     }
+
+
+def _load_concept_ebb_events() -> list:
+    """晨会退潮提示: 最近一个轮动交易日的 B3 事件; 失败时返回空."""
+    try:
+        from services.rotation.rotation_core import execute_query
+        from services.rotation.table_router import rotation_table
+        from services.rotation_hub.events import load_recent_ebb_events
+        rows = execute_query(
+            f"SELECT MAX(trade_date) AS d FROM {rotation_table()}")
+        end = str(rows[0]["d"])[:10] if rows and rows[0]["d"] else None
+        return load_recent_ebb_events(end_date=end, days=1)
+    except Exception:
+        return []
 
 
 # ============================================================
@@ -495,6 +513,7 @@ def report_node(state: dict) -> dict:
     today_str = datetime.now().strftime("%Y-%m-%d %A")
     industries = state.get("industry_rank", [])
     concepts = state.get("concept_industry_rank", [])
+    ebb_events = state.get("concept_ebb_events", [])
     industry_picked = state.get("industry_picked_stocks", [])
     concept_picked = state.get("concept_picked_stocks", [])
 
@@ -533,15 +552,19 @@ def report_node(state: dict) -> dict:
 
     # --- 概念部分 ---
     if concepts:
-        md_lines += ["", f"## Top {len(concepts)} 强势概念板块", ""]
-        md_lines.append("| Rank | 概念 | 综合分 | 拐点信号 | 10日动量 | 20日相对强度 | 20日ROC |")
-        md_lines.append("|------|------|--------|----------|----------|--------------|---------|")
+        md_lines += ["", f"## Top {len(concepts)} 概念统一排名", ""]
+        md_lines.append("| Rank | 概念 | 统一分 | 趋势/阶段 | 10日动量Z | 20日相对强度Z | 20日ROC |")
+        md_lines.append("|------|------|--------|----------|-----------|---------------|---------|")
         for r in concepts:
             md_lines.append(
-                f"| {r['rank']} | **{r['concept_name']}** | {r['score']:+.2f} | "
+                f"| {r['rank']} | **{r['concept_name']}** | {r['score']:.2f} | "
                 f"{r.get('phase_desc', '中性')} | "
-                f"{r['MOM_10']:+.2f}% | {r['RS_20']:+.2f}% | {r.get('ROC_20', 0):+.2f}% |"
+                f"{r['MOM_10']:+.2f} | {r['RS_20']:+.2f} | {r.get('ROC_20', 0):+.2f}% |"
             )
+
+    if ebb_events:
+        names = "、".join(r["concept_name"] for r in ebb_events[:3])
+        md_lines += ["", f"- 昨日退潮：{len(ebb_events)} 个概念（{names}）"]
 
     if concept_picked:
         md_lines += ["", f"### 概念视角选中标的 ({len(concept_picked)} 只)", ""]

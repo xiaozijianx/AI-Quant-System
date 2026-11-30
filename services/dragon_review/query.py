@@ -490,67 +490,35 @@ def _get_sector_daily_stats(dates: List[str]) -> Dict[str, List[Dict]]:
 def _get_concept_daily_stats(dates: List[str]) -> Dict[str, List[Dict]]:
     """取概念每日聚合统计。返回 {date: [stats, ...]}。
 
-    优先读预计算表 dragon_concept_score_raw（已含 amount_per_stock / amount_ratio），
-    缺失日期回退到源表 concept_daily_full 实时计算，保证全概念涨幅对比的完整性。
+    统一读生产概念指数表, 人均成交额与环比在该函数内实时计算,
+    保证天梯的概念涨幅对比与轮动中心使用同一口径。
     """
     if not dates:
         return {}
-    start_date, end_date = min(dates), max(dates)
+    from services.rotation.rotation_core import concept_index_table
 
-    # 先读预计算表（含人均成交额与环比，无需再算）
-    precomputed = execute_query(
-        """
-        SELECT trade_date, concept_code, concept_name, close_idx, limit_up_count,
-               stock_count, change_pct, amount_per_stock, amount_ratio
-        FROM dragon_concept_score_raw
+    start_date, end_date = min(dates), max(dates)
+    rows = execute_query(
+        f"""
+        SELECT trade_date, concept_code, concept_name, close_idx, limit_up,
+               stock_count, change_pct, total_amount
+        FROM {concept_index_table()}
         WHERE trade_date >= %s AND trade_date <= %s
         """,
         (start_date, end_date),
     )
     result: Dict[str, List[Dict]] = defaultdict(list)
-    covered_dates: Set[str] = set()
-    for r in precomputed:
-        d = str(r["trade_date"])
-        covered_dates.add(d)
-        result[d].append({
+    for r in rows:
+        result[str(r["trade_date"])].append({
             "name": r["concept_name"],
             "code": r["concept_code"],
-            "limit_up_count": int(r["limit_up_count"] or 0),
+            "limit_up_count": int(r["limit_up"] or 0),
             "stock_count": int(r["stock_count"] or 0),
             "change_pct": _to_float(r["change_pct"]) or 0.0,
+            "total_amount": _to_float(r["total_amount"]) or 0.0,
             "close_idx": _to_float(r["close_idx"]) or 100.0,
-            "amount_per_stock": _to_float(r["amount_per_stock"]) or 0.0,
-            "amount_ratio": _to_float(r["amount_ratio"]) or 1.0,
         })
-
-    # 预计算表缺失的日期，从源表实时计算补齐
-    missing_dates = [d for d in dates if d not in covered_dates]
-    if missing_dates:
-        m_start, m_end = min(missing_dates), max(missing_dates)
-        rows = execute_query(
-            """
-            SELECT trade_date, concept_code, concept_name, change_pct, stock_count,
-                   limit_up, total_amount, close_idx
-            FROM concept_daily_full
-            WHERE trade_date >= %s AND trade_date <= %s
-            """,
-            (m_start, m_end),
-        )
-        fallback: Dict[str, List[Dict]] = defaultdict(list)
-        for r in rows:
-            fallback[str(r["trade_date"])].append({
-                "name": r["concept_name"],
-                "code": r["concept_code"],
-                "limit_up_count": int(r["limit_up"] or 0),
-                "stock_count": int(r["stock_count"] or 0),
-                "change_pct": _to_float(r["change_pct"]) or 0.0,
-                "total_amount": _to_float(r["total_amount"]) or 0.0,
-                "close_idx": _to_float(r["close_idx"]) or 100.0,
-            })
-        _compute_amount_ratio(fallback)
-        for d, items in fallback.items():
-            result[d] = items
-
+    _compute_amount_ratio(result)
     return dict(result)
 
 
@@ -621,7 +589,7 @@ def _get_concept_scores(
 ) -> Tuple[Dict[str, List[Dict]], Dict[Tuple[str, str], int], Dict[Tuple[str, str], float]]:
     """
     基于复合打分取每日概念龙头，带硬门槛过滤。
-    直接使用 concept_daily_full 的全量数据，不再依赖 dragon_concept_board_rank 兜底。
+    直接使用生产概念指数表的全量数据，不再依赖 dragon_concept_board_rank 兜底。
     返回: (leaders_by_date, rank_history, close_history)
     """
     if not dates:
