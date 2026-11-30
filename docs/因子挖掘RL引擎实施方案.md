@@ -2,7 +2,8 @@
 
 > 版本：v2（2026-08-18）
 > 状态：待评审（前置依赖已就绪）
-> 对应主线设计：`因子挖掘页面设计方案.md` 阶段 6.1（其他引擎，独立子页备选）
+> 对应主线设计：`archive/gp/因子挖掘页面设计方案.md` 阶段 6.1（其他引擎，独立子页备选；GP 系已于 2026-11 下线，该设计文档已归档）
+> 备注（2026-11）：GP 自动生成 / LLM 增强 GP / QuantGP 复刻三条路线已从系统下线（子页、路由、lib、依赖包均已删除），本方案是因子挖掘页现存的唯一挖掘引擎；文中涉及 GP 的对比表述仅作历史背景保留。
 > 定位：与 GP 主线（阶段 1~5）、LLM 增强 GP（阶段 6.2，已落地）**互不并列**的独立引擎，独立子 Tab，不修改现有 GP / LLM-GP 子 Tab 行为。
 > 方案来源：AlphaMaster（github.com/rosemarycox5334-debug/AlphaMaster，AGPL-3.0）——基于深度神经网络强化学习的量化因子挖掘中心。
 > 复刻原则：**深度复刻 AlphaMaster 的核心算法与工程机制**（REINFORCE 策略梯度 + Looped Transformer 自回归生成 + 约束采样 + StackVM 执行 + 多目标奖励 + Elite Replay + 熵坍塌重启 + checkpoint 断点续训）。本地设施仅在**语义等价**时复用（表达式求值 / GPU 整树求值 / 截面 IC 评价 / 三段分段 / 去冗余 / 入库），不等价则按 AlphaMaster 原样实现。
@@ -75,7 +76,10 @@
 #### 1.2.3 词表（model_core/vocab.py）
 
 - token id 分段：特征 [0, F-1]，算子 [F, F+O-1]，`operator_offset = feature_count`；
-- `VOCAB_VERSION = "v" + sha256("\n".join(token_names)).hexdigest()[:12]`（确定性派生）；
+- `VOCAB_VERSION = "v" + sha256("\n".join(token_names) + "\n#feature_semantics\n" + FEATURE_SEMANTICS_SIGNATURE).hexdigest()[:12]`（确定性派生）；
+- **特征语义签名**（2026-10-09 增补）：`features.FEATURE_SEMANTICS_SIGNATURE` 逐特征记录
+  归一化口径（norm / clean）与表达式原文。token 名称不变、但特征取值口径变化时版本号同样变化 ——
+  否则旧 checkpoint 会"通过校验"却按旧特征通道续训；
 - 版本不匹配抛 `VocabVersionMismatchError`，拒绝加载旧 checkpoint / 策略文件。
 
 #### 1.2.4 StackVM 执行器（model_core/vm.py）
@@ -292,7 +296,9 @@ lib/backtest_data.py              ← 复用：load_daily_kline（数据源）
 token id 分段：
   [0, F-1]        特征 token（F 个）
   [F, F+O-1]      算子 token（O 个）
-VOCAB_VERSION = "v" + sha256("\n".join(token_names)).hexdigest()[:12]
+VOCAB_VERSION = "v" + sha256("\n".join(token_names)
+                            + "\n#feature_semantics\n"
+                            + FEATURE_SEMANTICS_SIGNATURE).hexdigest()[:12]
 ```
 
 **特征 token 派生**（适配本系统，遵循"基础因子/复合因子/基类"设计，详见 [AlphaMaster特征算子与因子库映射方案.md](./AlphaMaster特征算子与因子库映射方案.md)）：
