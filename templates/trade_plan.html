@@ -37,6 +37,9 @@
             </template>
         </div>
         <div class="flex items-center gap-2">
+            <a :href="'/pa-analysis?symbol=' + encodeURIComponent(code) + '&timeframe=1d&bars=100&from=trade_plan'"
+               target="_blank" class="btn btn-secondary btn-sm"
+               title="用价格行为分析看这只票的日线结构">价格行为</a>
             <a :href="'/live/' + (planType === 'live' ? 'real' : 'sim')" class="btn btn-secondary btn-sm">返回监控</a>
             <template x-if="exists && !editing">
                 <button type="button" class="btn btn-primary btn-sm" @click="editing = true">编辑</button>
