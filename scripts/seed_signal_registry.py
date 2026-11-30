@@ -77,7 +77,7 @@ SIGNALS = [
       "plain": "只报 2.5% 的样本; 报会变 1,301 条中 71.3% 真变, 真变后去向 96.7% 对上; 稀疏高精, 作短期确认",
       "note": "1 日视野独立定档, 不可与 3 日主口径直接比较"}),
     ("q2_prior_stage_3d", "Q2", "prior", "stage_distribution", 3, "probability", "validated", False,
-     "trade_rotation_state_stage_v2", "h3", {"state_version": "state_v2"}, "R5.2",
+     "trade_rotation_state_stage", "h3", {"state_version": "state_v2"}, "R5.2",
      {"role": "佐证", "data_mode": "v2",
       "audit": "53,016 行: top1 0.648, log_loss 1.136, Brier 0.531; 各阶段 AUC 0.768-0.862",
       "plain": "报会变 7,908 条中 48.1% 真变, 真变后去向 44.4% 对上; 明显弱于主口径, 只作历史规律对照",

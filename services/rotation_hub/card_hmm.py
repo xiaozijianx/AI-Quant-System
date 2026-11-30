@@ -6,13 +6,19 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import json
+from datetime import date as _date, timedelta as _td
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from psycopg2.extras import Json
+from psycopg2.extras import Json, execute_values
 
 from services.rotation.rotation_core import execute_query, get_connection
+from services.rotation_state import stage_vocab as V
+from services.rotation_state.signals import _bucket
+
+HMM_KEYS = V.STAGE_KEYS
 
 # ---------------------------------------------------------------------------
 # P3: HMM 11 档通道(影子口径). 只读 trade_rotation_state_hmm, 只写 *_hmm 列,
@@ -21,6 +27,13 @@ from services.rotation.rotation_core import execute_query, get_connection
 HMM_TABLE = "trade_rotation_state_hmm"
 HMM_PRIOR_START = "2025-01-13"   # 与 hmm_state.SAMPLE_START 一致
 HMM_PRIOR_MIN_N = 20             # 桶内样本不足时退化到"档位", 再退化到全局
+
+
+def _ensure_table() -> None:
+    """卡片表建表/补列(延迟导入, 避免 card_store 的旧接口 re-export 形成环)."""
+    from .card_store import ensure_table
+    ensure_table()
+
 
 
 def _hmm_cum(start: str = HMM_PRIOR_START, end: str = "") -> Dict[str, Any]:
@@ -113,7 +126,7 @@ def sync_hmm_card(date: str,
     这里只写 p_next1_hmm_prior/p_next3_hmm_prior —— 转移先验是佐证口径,
     与模型预测分开存, 否则"模型说会去哪"和"历史同类怎么走"分不开。
     """
-    ensure_table()
+    _ensure_table()
     cum = cum if cum is not None else _hmm_cum(end=date)
     if not cum:
         return {"ok": False, "reason": "no hmm history", "rows": 0, "date": date}
@@ -169,7 +182,7 @@ def sync_q2_hmm(date: str, m1: Optional[Dict[str, Any]] = None,
     缺省时现场对 [date-10, date] 预测(路径特征需要前几日, 单日窗口会缺特征)。
     与 sync_hmm_card 的分工: 这里写模型预测, 那里写转移先验, 两者不互相覆盖。
     """
-    ensure_table()
+    _ensure_table()
     if m1 is None or m3 is None:
         from services.rotation_ml.state_model import predict_range
         from datetime import date as _date, timedelta as _td
@@ -214,7 +227,7 @@ def backfill_hmm_card(start: str = "", end: str = "") -> Dict[str, Any]:
     累计计数是 cumsum, cum[t-1] 只依赖 <= t-1 的样本, 所以一份建到 end 的
     cum 可以安全地给所有历史日复用。
     """
-    ensure_table()
+    _ensure_table()
     if not end:
         row = execute_query(
             "SELECT MAX(trade_date)::text AS d FROM rotation_state_card_daily")[0]

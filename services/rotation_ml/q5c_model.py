@@ -54,7 +54,7 @@ def _load_panel(start: str, end: str) -> pd.DataFrame:
         f"""
         SELECT trade_date::text AS trade_date, entity_key AS concept_code,
                stage, stage_days
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s
         """, (start, end))
@@ -436,7 +436,7 @@ def predict_range(start: str, end: str,
     rows = execute_query(
         f"""
         SELECT DISTINCT trade_date::text AS d
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s ORDER BY d
         """, (start, end))
@@ -592,7 +592,7 @@ def sync_range(start: str, end: str,
     version = str(row["model_version"])
     dates = [str(r["trade_date"])[:10] for r in execute_query(
         f"""
-        SELECT DISTINCT trade_date FROM trade_rotation_state_stage_v2
+        SELECT DISTINCT trade_date FROM trade_rotation_state_stage
         WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s ORDER BY trade_date
         """, (start, end))]

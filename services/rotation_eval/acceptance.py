@@ -82,7 +82,7 @@ def _gaps(days: List[str], end: str) -> Dict[str, Any]:
                  "FROM trade_rotation_state_hmm WHERE entity_type='concept' "
                  "AND trade_date BETWEEN %s AND %s", span),
         "11档状态": ("SELECT DISTINCT trade_date::text AS d "
-                  "FROM trade_rotation_state_stage_v2 WHERE entity_type='concept' "
+                  "FROM trade_rotation_state_stage WHERE entity_type='concept' "
                   "AND state_version=%s AND trade_date BETWEEN %s AND %s",
                   (STATE_VERSION, start, end)),
         "卡片Q1Q2": ("SELECT DISTINCT trade_date::text AS d FROM "
@@ -109,7 +109,7 @@ def _gaps(days: List[str], end: str) -> Dict[str, Any]:
             # Q4b 是条件信号: 当天没有任何概念处在"高位可退潮"的档位时, 全市场都为空,
             # 这是正确结果而不是链路缺口(否则每个空仓日都会被记成"Q4b 缺数据")。
             elig = _dates_of(
-                "SELECT DISTINCT trade_date::text AS d FROM trade_rotation_state_stage_v2 "
+                "SELECT DISTINCT trade_date::text AS d FROM trade_rotation_state_stage "
                 "WHERE entity_type='concept' AND state_version=%s "
                 "AND trade_date BETWEEN %s AND %s AND stage IN "
                 "('mid_limit','advance','climax','high_stall','high_flat','high_spike')",

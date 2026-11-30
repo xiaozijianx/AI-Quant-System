@@ -26,7 +26,7 @@ from services.rotation.member_canon import load_member_sets  # noqa: E402
 def _load_dates(start: str, end: str):
     rows = execute_query(
         """
-        SELECT DISTINCT trade_date::text AS d FROM trade_rotation_state_stage_v2
+        SELECT DISTINCT trade_date::text AS d FROM trade_rotation_state_stage
         WHERE state_version = 'state_v2' AND trade_date BETWEEN %s AND %s
         ORDER BY d
         """, (start, end))

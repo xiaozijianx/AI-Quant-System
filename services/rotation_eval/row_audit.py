@@ -25,7 +25,7 @@ from services.rotation_eval.eval_scope import (  # noqa: E402
 )
 from services.rotation_hub.structure import TABLE as STRUCTURE_TABLE
 
-STATE_TABLE = "trade_rotation_state_stage_v2"
+STATE_TABLE = "trade_rotation_state_stage"
 EVENT_TABLE = "rotation_event_label"
 # 迁移目标 -> 可接受的预警事件; 与 events_v2 同口径。
 # 11 档(P2-0 样本外验证版)由 eval_scope 给出, 六档原表保留在那边。

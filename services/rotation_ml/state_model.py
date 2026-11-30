@@ -103,7 +103,7 @@ def prepare_frame(start: str, end: str) -> pd.DataFrame:
                v.stage_pending AS stage_pending,
                v.stage_days AS stage_days, s.confidence
         FROM {state_table()} s
-        JOIN trade_rotation_state_stage_v2 v
+        JOIN trade_rotation_state_stage v
           ON v.trade_date = s.trade_date AND v.entity_key = s.entity_key
          AND v.state_version = '{STATE_VERSION}' AND v.entity_type = 'concept'
         WHERE s.entity_type = 'concept' AND s.trade_date BETWEEN %s AND %s

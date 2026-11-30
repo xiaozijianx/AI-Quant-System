@@ -7,7 +7,7 @@ HMM 11 档（位置 x 行为）。2026-11-28 用户决定「旧的不要了，�
 前后端都只要一套口径」，因此本模块不再读环境变量、不再有回滚开关：
 
 - 状态读取唯一入口：``v_rotation_state_current``（见 table_router.state_table）；
-- 状态版本唯一值：``hmm11``（trade_rotation_state_stage_v2.state_version）；
+- 状态版本唯一值：``hmm11``（trade_rotation_state_stage.state_version）；
 - 旧版本（state_b1 / state_v2）的代码与数据已删除，回滚只能 checkout 历史提交。
 
 2026-11-30 结构清理：``is_hmm()`` / ``is_six_stage()`` / ``b1_main_enabled()``

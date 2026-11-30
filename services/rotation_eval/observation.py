@@ -159,7 +159,7 @@ def _evaluate_hmm(st: Dict[str, Any]) -> Dict[str, Any]:
     lab = execute_query(
         """
         SELECT trade_date, entity_key AS concept_code, stage
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = %s
           AND entity_type = 'concept'
           AND trade_date BETWEEN %s::date AND (%s::date + INTERVAL '10 day')

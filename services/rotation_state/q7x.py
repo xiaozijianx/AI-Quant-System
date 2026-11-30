@@ -55,7 +55,7 @@ def _features_frame(start: str, end: str) -> pd.DataFrame:
         """
         SELECT trade_date::text AS d, entity_key AS concept_code, stage,
                stage_days AS st_days
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = %s AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s
         """, (STATE_VERSION, start, end)))

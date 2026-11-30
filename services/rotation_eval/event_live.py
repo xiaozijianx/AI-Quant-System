@@ -36,7 +36,7 @@ def _load_state(start: str, end: str) -> pd.DataFrame:
     rows = execute_query(
         """
         SELECT trade_date::text AS trade_date, entity_key AS concept_code, stage
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = %s AND trade_date BETWEEN %s AND %s
         ORDER BY entity_key, trade_date
         """, (state_version(), start, end))
@@ -102,7 +102,7 @@ def build_event_live(start: str = "", end: str = "", days: int = 60) -> Dict[str
     ver_st = state_version()
     if not end:
         row = execute_query(
-            "SELECT MAX(trade_date)::text AS d FROM trade_rotation_state_stage_v2 "
+            "SELECT MAX(trade_date)::text AS d FROM trade_rotation_state_stage "
             "WHERE state_version = %s", (ver_st,))
         end = row[0]["d"] if row else ""
     if not end:
@@ -111,7 +111,7 @@ def build_event_live(start: str = "", end: str = "", days: int = 60) -> Dict[str
         rows = execute_query(
             """
             SELECT DISTINCT trade_date::text AS d
-            FROM trade_rotation_state_stage_v2
+            FROM trade_rotation_state_stage
             WHERE state_version = %s AND trade_date <= %s
             ORDER BY d DESC LIMIT %s
             """, (ver_st, end, days))
@@ -124,7 +124,7 @@ def build_event_live(start: str = "", end: str = "", days: int = 60) -> Dict[str
         """
         SELECT MIN(d)::text AS need FROM (
           SELECT DISTINCT trade_date::text AS d
-          FROM trade_rotation_state_stage_v2
+          FROM trade_rotation_state_stage
           WHERE state_version = %s AND trade_date > %s
           ORDER BY d LIMIT %s) t
         """, (ver_st, end, INCREMENT_DAYS))

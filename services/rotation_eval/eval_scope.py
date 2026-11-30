@@ -81,9 +81,9 @@ def state_version() -> str:
 def stage_source() -> Tuple[str, str]:
     """JOIN 状态表时用哪张表 + 哪个 state_version。
 
-    单一口径: `trade_rotation_state_stage_v2` 的 hmm11 版本, 与主链路同源。
+    单一口径: `trade_rotation_state_stage` 的 hmm11 版本, 与主链路同源。
     """
-    return "trade_rotation_state_stage_v2", STATE_VERSION
+    return "trade_rotation_state_stage", STATE_VERSION
 
 
 def state_source(alias: str = "s") -> str:
@@ -94,7 +94,7 @@ def state_source(alias: str = "s") -> str:
     六档: 仍是人工规则 base 表。
     """
     table, ver = stage_source()
-    if table == "trade_rotation_state_stage_v2":
+    if table == "trade_rotation_state_stage":
         return (
             f"trade_rotation_state_base {alias} JOIN ("
             f"SELECT trade_date, entity_type, entity_key, stage, stage_days "
@@ -109,7 +109,7 @@ def state_source(alias: str = "s") -> str:
 def stage_expr(alias: str = "s") -> str:
     """状态列在 FROM 之后该写 s.stage 还是 sv.stage（配合 state_source）。"""
     table, _ = stage_source()
-    return "sv.stage" if table == "trade_rotation_state_stage_v2" else f"{alias}.stage"
+    return "sv.stage" if table == "trade_rotation_state_stage" else f"{alias}.stage"
 
 
 def event_version() -> str:

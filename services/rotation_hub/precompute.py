@@ -98,7 +98,7 @@ def build_prior(start: str, end: str) -> Dict[str, Any]:
     rows = execute_query(
         f"""
         SELECT trade_date, entity_key AS concept_code, stage, stage_days
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s
         ORDER BY entity_key, trade_date
@@ -153,7 +153,7 @@ def build_prior_series(start: str, end: str) -> Dict[str, Dict[str, Any]]:
     rows = execute_query(
         f"""
         SELECT trade_date, entity_key AS concept_code, stage, stage_days
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s
         ORDER BY entity_key, trade_date
@@ -485,7 +485,7 @@ def build_q5c_series(start: str, end: str) -> Dict[str, Dict[str, Any]]:
                COALESCE(v.stage, s.stage) AS stage,
                COALESCE(v.stage_days, s.stage_days) AS stage_days
         FROM {state_table()} s
-        LEFT JOIN trade_rotation_state_stage_v2 v
+        LEFT JOIN trade_rotation_state_stage v
           ON v.trade_date = s.trade_date AND v.entity_key = s.entity_key
          AND v.state_version = '{STATE_VERSION}' AND v.entity_type = 'concept'
         WHERE s.entity_type = 'concept' AND s.trade_date BETWEEN %s AND %s

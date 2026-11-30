@@ -150,7 +150,7 @@ def _load_states(start: str, end: str) -> pd.DataFrame:
                b.leader_code, b.leader_name, b.leader_board,
                b.amount_ratio, b.data_quality
         FROM {state_table()} b
-        JOIN trade_rotation_state_stage_v2 s
+        JOIN trade_rotation_state_stage s
           ON s.trade_date = b.trade_date
          AND s.entity_type = b.entity_type
          AND s.entity_key = b.entity_key

@@ -58,7 +58,7 @@ STARTED = _role_members("started")
 # ============================================================
 def _latest_date() -> str:
     rows = execute_query(
-        "SELECT MAX(trade_date)::text AS d FROM trade_rotation_state_stage_v2 "
+        "SELECT MAX(trade_date)::text AS d FROM trade_rotation_state_stage "
         "WHERE state_version = %s", (STATE_VERSION,))
     return str(rows[0]["d"])[:10] if rows and rows[0]["d"] else FULL_START
 
@@ -68,7 +68,7 @@ def _load_panel(start: str, end: str) -> pd.DataFrame:
     rows = execute_query(
         """
         SELECT trade_date::text AS trade_date, entity_key AS concept_code, stage
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = %s AND trade_date BETWEEN %s AND %s
         ORDER BY entity_key, trade_date
         """, (STATE_VERSION, start, end))

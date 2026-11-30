@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """L1 状态落表: 把 HMM 11 档写入阶段表.
 
-复用 trade_rotation_state_stage_v2, 用 state_version='hmm11' 隔离,
+复用 trade_rotation_state_stage, 用 state_version='hmm11' 隔离,
 不改生产链路。产出 stage / stage_label / stage_reason / stage_days / evidence,
 其中 evidence 携带后验概率、稳定性、风险标记与关键特征快照。
 """

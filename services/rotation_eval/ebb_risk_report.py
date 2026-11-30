@@ -55,7 +55,7 @@ def build_ebb_risk_report(date: Optional[str] = None, top_n: int = 15) -> Dict[s
         LEFT JOIN {state_table()} s
           ON s.trade_date = p.trade_date AND s.entity_key = p.concept_code
          AND s.entity_type = 'concept'
-        LEFT JOIN trade_rotation_state_stage_v2 sv
+        LEFT JOIN trade_rotation_state_stage sv
           ON sv.trade_date = p.trade_date AND sv.entity_key = p.concept_code
          AND sv.entity_type = 'concept' AND sv.state_version = %s
         WHERE p.trade_date = %s AND p.model_version = %s AND p.horizon = 10

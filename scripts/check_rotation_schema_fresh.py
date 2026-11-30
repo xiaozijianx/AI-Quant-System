@@ -27,7 +27,7 @@ SQL_DIR = ROOT / "scripts" / "sql"
 
 FILES = [
     "rotation_state_schema.sql",
-    "rotation_state_stage_v2_schema.sql",
+    "rotation_state_stage_schema.sql",
     "rotation_state_view.sql",
     "rotation_state_card_schema.sql",
     "rotation_signal_schema.sql",

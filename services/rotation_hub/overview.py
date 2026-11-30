@@ -646,7 +646,7 @@ def _apply_v2_stage(state_rows: List[Dict[str, Any]], trade_date: str) -> None:
     rows = execute_query(
         f"""
         SELECT entity_key, stage, stage_raw, stage_days
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND trade_date = %s
         """, (trade_date,))

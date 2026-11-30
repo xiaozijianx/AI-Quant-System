@@ -56,7 +56,7 @@ def _hmm_state_map(dates: List[str]) -> Dict[tuple, Dict[str, Any]]:
         """
         SELECT trade_date::text AS d, entity_key AS concept_code,
                stage, stage_days, stage_label
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = %s AND entity_type = 'concept'
           AND trade_date IN %s
         """,

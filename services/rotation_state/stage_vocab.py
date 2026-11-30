@@ -4,7 +4,7 @@
 单一口径（2026-11-28 起）后，全系统只有 HMM 11 档状态：
 
 - 六阶段人工定义（ice/ebb/diverge/ferment/advance/climax）与 B1 复合标签已删除；
-- 落库仍在 ``trade_rotation_state_stage_v2``（历史表名），版本列 ``state_version='hmm11'``；
+- 落库仍在 ``trade_rotation_state_stage``（历史表名），版本列 ``state_version='hmm11'``；
 - ``stage_hmm.py`` 里的 ``STAGE_KEYS`` / ``STAGE_LABELS`` 是按 state_id(0..10) 编号的
   历史落库格式，保留用于拟合与落表；页面/接口/评估一律用本模块的英文键，
   避免每个模块各写一遍 ``{int_key: english}`` 的翻译。

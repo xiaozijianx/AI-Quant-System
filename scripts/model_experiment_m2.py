@@ -45,7 +45,7 @@ def _panel(start: str, end: str) -> pd.DataFrame:
         """
         SELECT trade_date::text AS trade_date, entity_key AS concept_code,
                stage, stage_days
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = 'state_v2' AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s
         """, (start, end))

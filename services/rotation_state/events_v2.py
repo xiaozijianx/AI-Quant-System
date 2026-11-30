@@ -223,7 +223,7 @@ def _state_map(start: str, end: str, version: str) -> Dict[Tuple[str, str], str]
     rows = execute_query(
         """
         SELECT trade_date::text AS d, entity_key, stage
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = %s AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s
         """, (HMM_STATE_VERSION, start, end))

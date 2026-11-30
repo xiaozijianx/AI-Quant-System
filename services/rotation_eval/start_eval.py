@@ -33,7 +33,7 @@ def _load(start: str, end: str) -> pd.DataFrame:
     rows = execute_query(
         f"""
         SELECT trade_date, entity_key AS concept_code, stage
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s
         ORDER BY entity_key, trade_date
@@ -129,7 +129,7 @@ def _latest_date() -> str:
         SELECT MIN(d) AS d FROM (
           SELECT MAX(trade_date) AS d FROM rotation_state_card_daily
           UNION ALL
-          SELECT MAX(trade_date) AS d FROM trade_rotation_state_stage_v2
+          SELECT MAX(trade_date) AS d FROM trade_rotation_state_stage
            WHERE state_version = %s
         ) t
         """, (STATE_VERSION,))

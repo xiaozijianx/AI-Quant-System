@@ -238,7 +238,7 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
     # 0 阶段接线: 详情阶段以 state_v2(v4) 为准, 结构列已按 E(t) 覆盖
     v2_rows = execute_query(
         f"""
-        SELECT stage, stage_days FROM trade_rotation_state_stage_v2
+        SELECT stage, stage_days FROM trade_rotation_state_stage
         WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
           AND entity_key = %s AND trade_date = %s
         """, (entity_key, actual_date))
@@ -394,7 +394,7 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
             # 说明还在讲六档"结构未确认"的规则, 读起来自相矛盾。
             try:
                 rr = execute_query(
-                    """SELECT stage_reason FROM trade_rotation_state_stage_v2
+                    """SELECT stage_reason FROM trade_rotation_state_stage
                        WHERE trade_date = %s AND entity_type = %s
                          AND entity_key = %s AND state_version = %s""",
                     (actual_date, entity_type, entity_key, STATE_VERSION))
@@ -495,7 +495,7 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
     # Q9: 前一交易日档位(11 档), 详情里显示"昨日 → 今日"
     prev_rows = execute_query(
         f"""
-        SELECT stage FROM trade_rotation_state_stage_v2
+        SELECT stage FROM trade_rotation_state_stage
         WHERE state_version = '{STATE_VERSION}' AND entity_key = %s
           AND entity_type = 'concept' AND trade_date < %s
         ORDER BY trade_date DESC LIMIT 1

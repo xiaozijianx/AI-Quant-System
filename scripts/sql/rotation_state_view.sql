@@ -3,7 +3,7 @@
 -- 背景：trade_rotation_state_base 历史上自带人工规则六档（stage/stage_reason/stage_days），
 -- 由 lifecycle.apply_lifecycle 每日写入。2026-11-28 起统一为 HMM 11 档单一口径：
 --   * base 只承载"事实特征"，不再写 stage 三列（新行为 NULL/0）；
---   * 状态一律取 trade_rotation_state_stage_v2（state_version='hmm11'）；
+--   * 状态一律取 trade_rotation_state_stage（state_version='hmm11'）；
 --   * 所有原先读 base.stage 的代码统一改读本视图，列名保持不变，无需改 SQL 结构。
 --
 -- 说明：2025-01-13 之前 base 有 2024 年预热期数据，但 hmm11 状态从 2025-01-13 起才有，
@@ -46,7 +46,7 @@ SELECT
     b.confidence,
     b.inputs
 FROM trade_rotation_state_base b
-JOIN trade_rotation_state_stage_v2 v
+JOIN trade_rotation_state_stage v
   ON v.trade_date = b.trade_date
  AND v.entity_type = b.entity_type
  AND v.entity_key = b.entity_key

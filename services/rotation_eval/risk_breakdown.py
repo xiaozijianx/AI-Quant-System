@@ -31,7 +31,7 @@ def _base(start: str, end: str) -> pd.DataFrame:
     stage_rows = execute_query(
         f"""
         SELECT trade_date, entity_key AS concept_code, stage
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = '{state_version()}' AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s
         ORDER BY entity_key, trade_date

@@ -126,7 +126,7 @@ def _load_opportunity_hmm(date: str) -> pd.DataFrame:
     rows = execute_query(
         """
         SELECT entity_key AS concept_code, stage
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = %s AND entity_type = 'concept' AND trade_date = %s
         """, (STATE_VERSION, date))
     df = pd.DataFrame.from_records(rows)

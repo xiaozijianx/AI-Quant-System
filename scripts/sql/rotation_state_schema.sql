@@ -3,7 +3,7 @@
 -- 历史：本表原名 trade_rotation_state_daily，随"状态→HMM 11 档"改造改名为
 --       trade_rotation_state_base；2026-11-28 的单一口径改造又 DROP 掉
 --       stage / stage_reason / stage_days 三列。
---       现在本表只存"事实特征"，状态一律取 trade_rotation_state_stage_v2
+--       现在本表只存"事实特征"，状态一律取 trade_rotation_state_stage
 --       （state_version='hmm11'）；对外通过视图 v_rotation_state_current 读取，
 --       视图保留 stage / stage_reason / stage_days 三个列名以兼容旧 SQL。
 --

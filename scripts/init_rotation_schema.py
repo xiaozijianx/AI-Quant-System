@@ -16,7 +16,7 @@
 顺序很重要：
 
 1. ``trade_rotation_state_base``        事实特征表（不存 stage）
-2. ``trade_rotation_state_stage_v2``    11 档状态（state_version='hmm11'）
+2. ``trade_rotation_state_stage``    11 档状态（state_version='hmm11'）
 3. ``v_rotation_state_current``         视图，依赖 1+2（INNER JOIN）
 4. 其余派生表（卡片/事件/分数/模型/验收…）
 5. 只在代码里懒建的表（hmm 拟合结果、转移统计）通过各模块 ``ensure_table()`` 兜底
@@ -36,7 +36,7 @@ SQL_DIR = ROOT / "scripts" / "sql"
 # (说明, SQL 文件)；顺序即执行顺序，视图必须排在 base + stage_v2 之后。
 SQL_FILES = [
     ("事实特征表", "rotation_state_schema.sql"),
-    ("11 档状态表", "rotation_state_stage_v2_schema.sql"),
+    ("11 档状态表", "rotation_state_stage_schema.sql"),
     ("状态读取视图", "rotation_state_view.sql"),
     ("状态卡", "rotation_state_card_schema.sql"),
     ("信号长表", "rotation_signal_schema.sql"),
@@ -63,7 +63,7 @@ PY_ENSURE = [
 # --check 检查项：表/视图名 -> 中文说明
 EXPECTED = [
     ("trade_rotation_state_base", "事实特征表"),
-    ("trade_rotation_state_stage_v2", "11 档状态表"),
+    ("trade_rotation_state_stage", "11 档状态表"),
     ("v_rotation_state_current", "状态读取视图"),
     ("rotation_state_card_daily", "状态卡"),
     ("rotation_signal_daily", "信号长表"),
@@ -184,7 +184,7 @@ def check(quiet: bool = False) -> list:
                 vers = _one(
                     cur,
                     "SELECT string_agg(DISTINCT state_version, ',' ORDER BY state_version) "
-                    "FROM trade_rotation_state_stage_v2")
+                    "FROM trade_rotation_state_stage")
                 if not quiet:
                     print(f"  [INFO] stage_v2 版本: {vers}")
                 if vers and vers != "hmm11":

@@ -58,7 +58,7 @@ def compute_risk_frame(date: str) -> pd.DataFrame:
                s.inputs->>'breadth_pct' AS breadth_pct,
                s.inputs->>'break_pct' AS break_pct
         FROM {state_table()} s
-        LEFT JOIN trade_rotation_state_stage_v2 sv
+        LEFT JOIN trade_rotation_state_stage sv
           ON sv.trade_date = s.trade_date AND sv.entity_key = s.entity_key
          AND sv.entity_type = s.entity_type AND sv.state_version = %s
         WHERE s.trade_date = %s AND s.entity_type = 'concept'

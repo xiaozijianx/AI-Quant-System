@@ -100,7 +100,7 @@ SOURCE_QUERIES = {
         "COUNT(DISTINCT trade_date) AS days FROM dragon_daily_hotspot", (), False),
     "state_v2": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "
-        "COUNT(DISTINCT trade_date) AS days FROM trade_rotation_state_stage_v2 "
+        "COUNT(DISTINCT trade_date) AS days FROM trade_rotation_state_stage "
         "WHERE state_version = %s", (STATE_VERSION,), True),
     "event_label": (
         "SELECT MIN(trade_date) AS earliest, MAX(trade_date) AS latest, "

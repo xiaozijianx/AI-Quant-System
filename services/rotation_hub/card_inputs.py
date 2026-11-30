@@ -49,10 +49,10 @@ def _load_parts(date: str) -> Dict[str, Any]:
                v2e.evidence AS v2_evidence_aux,
                (v.stage IS NOT NULL) AS has_v2
         FROM {state_table()} s
-        LEFT JOIN trade_rotation_state_stage_v2 v
+        LEFT JOIN trade_rotation_state_stage v
           ON v.trade_date = s.trade_date AND v.entity_key = s.entity_key
          AND v.state_version = '{STATE_VERSION}' AND v.entity_type = 'concept'
-        LEFT JOIN trade_rotation_state_stage_v2 v2e
+        LEFT JOIN trade_rotation_state_stage v2e
           ON v2e.trade_date = s.trade_date AND v2e.entity_key = s.entity_key
          AND v2e.state_version = 'state_v2' AND v2e.entity_type = 'concept'
         WHERE s.trade_date = %s AND s.entity_type = 'concept'

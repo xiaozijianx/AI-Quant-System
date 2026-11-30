@@ -203,7 +203,7 @@ def _load_stages(dates: List[str]) -> pd.DataFrame:
     return pd.DataFrame(execute_query(
         """
         SELECT trade_date::text AS d, entity_key AS concept_code, stage
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = %s AND entity_type = 'concept'
           AND trade_date BETWEEN %s AND %s
         """, (STATE_VERSION, dates[0], dates[-1])))

@@ -38,4 +38,4 @@ def state_write_table() -> str:
 
 def stage_table() -> str:
     """state_v2 阶段标签层表名（hmm11 状态落在这里）."""
-    return "trade_rotation_state_stage_v2"
+    return "trade_rotation_state_stage"

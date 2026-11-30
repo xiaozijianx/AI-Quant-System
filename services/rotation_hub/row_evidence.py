@@ -105,7 +105,7 @@ def _ensure_registry_once() -> None:
 def _stages(date: str) -> Dict[str, str]:
     rows = execute_query(
         f"""
-        SELECT entity_key, stage FROM trade_rotation_state_stage_v2
+        SELECT entity_key, stage FROM trade_rotation_state_stage
         WHERE trade_date = %s AND state_version = '{STATE_VERSION}'
           AND entity_type = 'concept'
         """, (date,))

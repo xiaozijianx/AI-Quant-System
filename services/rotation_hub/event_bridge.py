@@ -54,7 +54,7 @@ def _load_ppos(date: str) -> Dict[str, Optional[float]]:
     rows = execute_query(
         f"""
         SELECT entity_key, evidence
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE trade_date = %s AND state_version = '{STATE_VERSION}'
           AND entity_type = 'concept'
         """, (date,))

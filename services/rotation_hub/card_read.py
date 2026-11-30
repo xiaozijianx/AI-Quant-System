@@ -117,25 +117,25 @@ def load_overview_lists(date: str, limit: int = 8) -> Dict[str, Any]:
             f"""
             WITH cur AS (
                 SELECT entity_key AS concept_code, entity_name, stage, stage_days
-                FROM trade_rotation_state_stage_v2
+                FROM trade_rotation_state_stage
                 WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
                   AND trade_date = %s
             ), prev AS (
                 SELECT entity_key AS concept_code, stage
-                FROM trade_rotation_state_stage_v2
+                FROM trade_rotation_state_stage
                 WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
                   AND trade_date = (
-                    SELECT MAX(trade_date) FROM trade_rotation_state_stage_v2
+                    SELECT MAX(trade_date) FROM trade_rotation_state_stage
                     WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
                       AND trade_date < %s
                 )
             ), d5 AS (
                 SELECT entity_key AS concept_code, stage
-                FROM trade_rotation_state_stage_v2
+                FROM trade_rotation_state_stage
                 WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
                   AND trade_date = (
                     SELECT trade_date FROM (
-                        SELECT DISTINCT trade_date FROM trade_rotation_state_stage_v2
+                        SELECT DISTINCT trade_date FROM trade_rotation_state_stage
                         WHERE state_version = '{STATE_VERSION}' AND entity_type = 'concept'
                           AND trade_date < %s
                         ORDER BY trade_date DESC OFFSET 4 LIMIT 1

@@ -53,7 +53,7 @@ def _load_states(start: str, end: str) -> pd.DataFrame:
     rows = execute_query(
         """
         SELECT trade_date::text AS trade_date, entity_key AS concept_code, stage
-        FROM trade_rotation_state_stage_v2
+        FROM trade_rotation_state_stage
         WHERE state_version = 'state_v2' AND trade_date BETWEEN %s AND %s
         ORDER BY entity_key, trade_date
         """, (start, end))
