@@ -900,11 +900,13 @@ details pre {
   background: #fff;
   flex-shrink: 0;
 }
-.ai-sidebar-select {
+.ai-sidebar .provider-picker {
   flex: 1; min-width: 0;
+}
+.ai-sidebar .provider-picker-btn {
+  width: 100%; min-width: 0; max-width: none;
   padding: 4px 6px; font-size: 12px;
-  border: 1px solid var(--gray-200); border-radius: 5px;
-  background: #fff; color: var(--gray-700);
+  border-color: var(--gray-200); color: var(--gray-700);
 }
 .ai-sidebar-mode-btn {
   padding: 4px 10px; font-size: 12px; font-weight: 500;

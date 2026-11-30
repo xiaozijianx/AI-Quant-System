@@ -535,8 +535,10 @@ class AgentRuntimeConfig:
     model_options: dict[str, Any] = field(default_factory=dict)
     tool_policies: dict[str, dict[str, Any]] = field(default_factory=dict)
     message_model_info: dict[str, str] | None = None
-    max_tool_result_chars: int = 16000
-    context_window_tokens: int = 65536
+    # 单条工具结果字符上限 — 对标 Cline DEFAULT_MAX_TOOL_RESULT_CHARS (8000)
+    # 超限时做中间截断（标记计入预算），并把全文存入会话级工具结果缓存，
+    # 末尾附缓存 URI 提示，模型可用 read_files 读回省略的中间内容
+    max_tool_result_chars: int = 8000
     # Phase 19: 工具审批开关 — 对标 Cline autoApprove
     auto_approve: bool = False
     # 工具执行默认超时（毫秒），None 或 0 表示不限制

@@ -720,6 +720,14 @@ class AgentRuntime:
                 self._state.iteration += 1
                 await self._emit(make_turn_started(self.snapshot(), self._state.iteration))
 
+                # 工具结果缓存推进轮次 — 对标 Cline advanceIteration:
+                # 连续多轮未被读取的缓存内容会被淘汰，避免长会话内存无限增长
+                try:
+                    from agent.tool_result_cache import get_tool_result_cache
+                    get_tool_result_cache(self.config.session_id or "").advance_iteration()
+                except Exception as e:
+                    logger.debug("工具结果缓存推进轮次失败: %s", e)
+
                 # P1-9: LLM 请求前检查 abort_signal — 对标 Cline L854 throwIfAborted
                 # 在调用 LLM 前检查，避免 abort 后仍发送 LLM 请求
                 self._check_signal_aborted()
@@ -2015,21 +2023,15 @@ class AgentRuntime:
         # Phase 26: 与 Cline 一致，ToolResultPart.output 保持原始类型，
         # 不由 runtime 强制序列化为字符串。序列化仅在事件展示 / provider
         # 请求时进行。
-        # P0-7: 对存入 message history 的 output 进行 head+tail 截断，
-        # 防止大输出工具（如 run_commands / search_codebase）撑爆上下文。
-        # 对标 Cline 48000 字符 head+tail 策略。
+        # 超长输出（>max_tool_result_chars）改为「中间截断 + 缓存 URI 提示」文本，
+        # 对标 Cline message-builder：截断只发生在超限时，未超限保留原始类型
         output_for_msg = result.output
-        serialized_for_msg = self._serialize_tool_output(
-            result.output, prepared.tool_call.tool_name
+        serialized_for_msg, truncated_for_msg = self._serialize_tool_output_ex(
+            result.output, prepared.tool_call.tool_name,
+            prepared.tool_call.tool_call_id,
         )
-        MAX_MSG_OUTPUT_CHARS = 48000
-        if len(serialized_for_msg) > MAX_MSG_OUTPUT_CHARS:
-            half = MAX_MSG_OUTPUT_CHARS // 2
-            output_for_msg = (
-                serialized_for_msg[:half]
-                + f"\n\n[...输出已截断，原始长度 {len(serialized_for_msg)} 字符...]\n\n"
-                + serialized_for_msg[-half:]
-            )
+        if truncated_for_msg:
+            output_for_msg = serialized_for_msg
 
         message = create_message(MessageRole.TOOL, [
             ToolResultPart(
@@ -2042,7 +2044,8 @@ class AgentRuntime:
 
         # 发射 tool-finished 事件：前端展示需要字符串形式
         output_for_event = self._serialize_tool_output(
-            result.output, prepared.tool_call.tool_name
+            result.output, prepared.tool_call.tool_name,
+            prepared.tool_call.tool_call_id,
         )
         await self._emit(make_tool_finished(
             self.snapshot(), self._state.iteration,
@@ -2802,20 +2805,48 @@ class AgentRuntime:
                         return True
         return False
 
-    def _serialize_tool_output(self, output: Any, tool_name: str) -> str:
-        """序列化工具输出为字符串
+    def _serialize_tool_output(
+        self, output: Any, tool_name: str, tool_call_id: str = "",
+    ) -> str:
+        """序列化工具输出为字符串（供事件展示/前端渲染用）
 
-        LLM 需要文本格式的工具结果。
-        对长输出进行截断，防止撑爆上下文。
+        Args:
+            output: 工具原始输出
+            tool_name: 工具名
+            tool_call_id: 工具调用 ID，用于关联缓存 URI
+
+        Returns:
+            文本形式输出（超限时已中间截断并附缓存 URI 提示）
+        """
+        text, _ = self._serialize_tool_output_ex(output, tool_name, tool_call_id)
+        return text
+
+    def _serialize_tool_output_ex(
+        self, output: Any, tool_name: str, tool_call_id: str = "",
+    ) -> tuple[str, bool]:
+        """序列化工具输出并返回是否发生截断 — 中间截断 + 会话缓存兜底
+
+        对标 Cline message-builder.ts L246-266:
+            1. 文本超过 max_tool_result_chars 时，先把全文存入会话级缓存拿到 URI
+            2. 对文本做中间截断（保留首尾各一半，标记计入预算）
+            3. 追加一段提示告知模型全文的缓存 URI，需要中间内容时用 read_files 读回
+
+        Args:
+            output: 工具原始输出
+            tool_name: 工具名
+            tool_call_id: 工具调用 ID，用于关联缓存 URI
+
+        Returns:
+            (文本, 是否发生截断)。未超限时原样返回且不产生缓存条目。
         """
         if output is None:
-            return ""
+            return "", False
         if isinstance(output, str):
             text = output
         elif isinstance(output, dict):
             # 如果 dict 里有 error 字段，直接返回 error 消息
             if "error" in output and len(output) == 1:
-                return str(output["error"])
+                return str(output["error"]), False
             try:
                 text = json.dumps(output, ensure_ascii=False, indent=2)
             except (TypeError, ValueError):
@@ -2823,11 +2854,50 @@ class AgentRuntime:
         else:
             text = str(output)
 
-        # 截断过长输出
         max_chars = self.config.max_tool_result_chars
-        if max_chars > 0 and len(text) > max_chars:
-            text = text[:max_chars] + f"\n\n[输出已截断，原始长度 {len(text)} 字符]"
-        return text
+        if max_chars <= 0 or len(text) <= max_chars:
+            return text, False
+        return self._truncate_with_cache(text, max_chars, tool_call_id), True
+
+    def _truncate_with_cache(
+        self, text: str, max_chars: int, tool_call_id: str,
+    ) -> str:
+        """中间截断超长文本，并把全文存入会话缓存
+
+        对标 Cline message-builder.ts L246-266:
+            - 仅在文本确实超限时才写缓存（不超限不产生垃圾条目）
+            - 缓存失败（内容超过单会话上限）时退化为纯截断，不阻断执行
+
+        Args:
+            text: 已序列化的工具输出文本
+            max_chars: 字符上限
+            tool_call_id: 工具调用 ID，用于关联缓存 URI
+
+        Returns:
+            截断后的文本（末尾可能含缓存 URI 提示）
+        """
+        from agent.tools.truncate import make_middle_truncate_marker, truncate_middle_by_chars
+
+        truncated = truncate_middle_by_chars(text, max_chars, make_middle_truncate_marker)
+        if not tool_call_id:
+            return truncated
+
+        uri: str | None = None
+        try:
+            from agent.tool_result_cache import get_tool_result_cache
+
+            cache = get_tool_result_cache(self.config.session_id or "")
+            uri = cache.store(tool_call_id, text)
+        except Exception as e:
+            logger.warning("工具结果缓存写入失败，退化为纯截断: %s", e)
+
+        if not uri:
+            return truncated
+        return (
+            f"{truncated}\n\n完整结果已临时存到 {uri}，"
+            "只有 read_files 能访问该缓存 URI；需要省略的中间内容时，"
+            "用 read_files 指定行范围读取。"
+        )
 
     def _compute_usage_delta(
         self,

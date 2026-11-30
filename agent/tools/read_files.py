@@ -166,7 +166,7 @@ class ReadFilesTool(BaseTool):
         # 并行读取所有文件 — 对标 Cline Promise.all
         # return_exceptions=True 确保单个文件异常不影响其他文件
         tasks = [
-            self._read_single_file(req, idx)
+            self._read_single_file(req, idx, context)
             for idx, req in enumerate(files)
         ]
         raw_results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -193,7 +193,72 @@ class ReadFilesTool(BaseTool):
             },
         )
 
-    async def _read_single_file(self, req: dict[str, Any], index: int) -> dict[str, Any]:
+    async def _read_from_cache_uri(
+        self,
+        uri: str,
+        index: int,
+        start_line: int,
+        end_line: int | None,
+        context: AgentToolContext | None,
+    ) -> dict[str, Any]:
+        """按缓存 URI 读取被截断工具结果的全文 — 对标 Cline read_files 读缓存 URI
+
+        超长工具结果被中间截断后，全文存放在会话级内存缓存里；本方法按
+        行范围取回内容，返回值结构与普通文件读取保持一致，便于模型复用。
+
+        Args:
+            uri: store 返回的缓存 URI
+            index: 请求序号（回传用）
+            start_line: 起始行（从 1 开始）
+            end_line: 结束行，None 表示到末尾
+            context: 工具执行上下文，用于取 session_id 定位对应会话的缓存
+
+        Returns:
+            与文件读取同构的结果 dict；缓存失效时返回 error dict
+        """
+        from agent.tool_result_cache import get_tool_result_cache
+
+        session_id = (context.session_id if context else "") or ""
+        cache = get_tool_result_cache(session_id)
+        try:
+            text = cache.read(uri)
+        except ValueError as e:
+            return {
+                "index": index,
+                "path": uri,
+                "error": str(e),
+            }
+
+        lines = text.splitlines()
+        total_lines = len(lines)
+        start = max(1, start_line)
+        end = end_line if end_line is not None else total_lines
+        selected = lines[start - 1:end]
+        content = "\n".join(selected)
+
+        # 与文件读取保持同一层级的长度保护（单行 + 总字符）
+        content = "\n".join(
+            line[:self._MAX_LINE_CHARS] + " ... [line truncated]"
+            if len(line) > self._MAX_LINE_CHARS else line
+            for line in content.splitlines()
+        )
+        content = truncate_output(content, self._MAX_OUTPUT_CHARS_PER_FILE)
+
+        return {
+            "index": index,
+            "path": uri,
+            "content": content,
+            "lines": len(selected),
+            "total_lines": total_lines,
+            "start_line": start,
+            "end_line": end,
+            "from_cache": True,
+        }
+
+    async def _read_single_file(
+        self, req: dict[str, Any], index: int,
+        context: AgentToolContext | None = None,
+    ) -> dict[str, Any]:
         """读取单个文件 — 对标 Cline ReadFileRequestSchema 处理
 
         3 层截断策略 — 对标 Cline output-limits.ts:
@@ -219,6 +284,15 @@ class ReadFilesTool(BaseTool):
                 "path": "",
                 "error": "path 不能为空",
             }
+
+        # 工具结果缓存 URI — 超长工具结果被截断后，全文存放在会话级缓存里，
+        # 这里在读文件系统之前拦截。对标 Cline: "Only read_files can access this cache URI"
+        from agent.tool_result_cache import is_tool_result_cache_uri
+
+        if is_tool_result_cache_uri(path_str):
+            return await self._read_from_cache_uri(
+                path_str, index, start_line, end_line, context,
+            )
 
         # P2 增强：行号参数校验（offset 不能为负数，limit 不能为 0）
         if raw_start_line is not None and raw_start_line < 1:

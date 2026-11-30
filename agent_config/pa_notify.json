@@ -1,0 +1,16 @@
+{
+  "feishu": {
+    "enabled": false,
+    "webhook_url": "",
+    "secret": "",
+    "app_id": "",
+    "app_secret": "",
+    "at_all": false
+  },
+  "pushplus": {
+    "enabled": false,
+    "token": "",
+    "topic": "",
+    "channel": "wechat"
+  }
+}

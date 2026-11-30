@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "min_confidence": 40,
+  "notify_enabled": false,
+  "notify_channels": [
+    "feishu"
+  ]
+}

@@ -65,7 +65,8 @@ MAX_LINE_CHARS = 2000
 
 # 单次读取文件字符上限
 # 用于 file_tools.py _MAX_CHARS
-MAX_READ_OUTPUT_CHARS = 16000
+# P1-11: 对标 Cline MAX_READ_OUTPUT_CHARS=48000（原 16000 偏紧，与命令/搜索限制不一致）
+MAX_READ_OUTPUT_CHARS = 48000
 
 # ============================================================================
 # 文件列表类工具 — list_files.py

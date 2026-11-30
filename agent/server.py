@@ -39,7 +39,7 @@ import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
 from agent.context import CompactionStateManager, ContextCompactor, SystemPromptBuilder
@@ -361,7 +361,63 @@ def _format_tool_output(output: Any, max_chars: int = 2000) -> str:
 # ============================================================================
 
 
-def _create_model(provider_alias: str | None = None) -> QwenModel | Any:
+def _resolve_provider_alias(provider_alias: str | None) -> str | None:
+    """解析前端未指定时的 Provider alias
+
+    前端下拉选「默认 Provider」时传空值, 此时回落到 agent_config/provider_default.json
+    保存的默认 alias（与每日题材识别等后台任务共用同一默认模型）;
+    只有默认 alias 未设置或配置已不存在时, 才回退到环境变量 AGENT_PROVIDER_ID。
+    """
+    if provider_alias:
+        return provider_alias
+    try:
+        from agent.default_provider import get_default_alias
+        from agent.provider_settings import get_provider_settings_store
+
+        alias = get_default_alias()
+        if alias and get_provider_settings_store().get_provider(alias) is not None:
+            return alias
+    except Exception as e:  # 配置文件异常时不阻塞聊天
+        logger.warning("读取默认 Provider alias 失败: %s", e)
+    return None
+
+
+def _resolve_session_provider_alias(session_id: str) -> str | None:
+    """解析本次 run 使用的 Provider 配置别名 — 会话级模型绑定
+
+    唯一事实来源是会话自身的绑定：新建对话时前端就把当时的默认模型写进绑定，
+    会话内切换也只改这个绑定。因此这里只读绑定，不再需要请求参数覆盖。
+
+    绑定为空（旧会话）或绑定配置已被删除时回落全局默认 alias
+    （provider_default.json，由设置页维护，同时供热点任务使用）。
+    回落时把这个默认 alias 固化到会话绑定上：改默认模型只影响此后的新会话，
+    已经用过模型的会话不会再被带着漂移。
+
+    Args:
+        session_id: 会话 ID
+
+    Returns:
+        实际使用的 Provider 别名，None 表示走环境变量默认配置
+    """
+    from agent.provider_settings import get_provider_settings_store
+
+    bound_alias = _session_manager.get_provider_alias(session_id)
+    if bound_alias:
+        if get_provider_settings_store().get_provider(bound_alias) is not None:
+            return bound_alias
+        logger.warning(
+            "会话 %s 绑定的 Provider 配置 %s 已不存在，回落全局默认",
+            session_id, bound_alias,
+        )
+    default_alias = _resolve_provider_alias(None)
+    if default_alias:
+        # 首次实际使用模型时固化绑定，避免后续设置页改默认模型时该会话跟着变
+        _session_manager.set_provider_alias(session_id, default_alias)
+    return default_alias
+
+
+def _create_model(provider_alias: str | None = None,
+                  session_id: str = "default") -> QwenModel | Any:
     """创建模型实例 — 支持从环境变量或 providers.yaml 配置创建
 
     Phase 32.2: 改用 provider 工厂，支持 OpenAI / DeepSeek / Moonshot / Zhipu 等
@@ -381,6 +437,8 @@ def _create_model(provider_alias: str | None = None) -> QwenModel | Any:
     Returns:
         实现 AgentModel 协议的实例（QwenModel 或 OpenAIModel）
     """
+    # 未指定时回落到默认 alias, 保证聊天与后台任务使用同一模型
+    provider_alias = _resolve_provider_alias(provider_alias)
     if provider_alias:
         from agent.provider_settings import get_provider_settings_store
         from agent.providers.factory import create_model_from_config
@@ -390,8 +448,13 @@ def _create_model(provider_alias: str | None = None) -> QwenModel | Any:
         if cfg is None:
             raise RuntimeError(f"Provider 配置 {provider_alias} 不存在")
         provider_id = cfg.provider_id
+        # OpenCode Go 要求每个会话发送稳定的 x-opencode-session 请求头
+        extra_headers = (
+            {"x-opencode-session": f"ai-quant-{session_id}"}
+            if provider_id == "opencode" else None
+        )
         try:
-            model = create_model_from_config(cfg)
+            model = create_model_from_config(cfg, extra_headers=extra_headers)
         except (ValueError, ProviderError) as e:
             raise RuntimeError(f"创建模型失败（alias={provider_alias}, provider={provider_id}）: {e}") from e
     else:
@@ -467,8 +530,10 @@ def _create_runtime(
         session_id: 会话 ID（Phase 12 新增，用于 Plan Mode 状态隔离）
         provider_alias: 前端选择的 Provider 配置别名。为空时使用环境变量默认配置。
     """
+    # 未指定时回落到默认 alias, 让 runtime 路由与系统提示词拿到真实 provider_id
+    provider_alias = _resolve_provider_alias(provider_alias)
     # 创建模型（根据 provider_alias 从 providers.yaml 或环境变量读取配置）
-    model = _create_model(provider_alias)
+    model = _create_model(provider_alias, session_id)
 
     # 根据当前 mode 配置工具策略
     from agent.state import get_mode
@@ -484,14 +549,21 @@ def _create_runtime(
         }
 
     # 解析本次运行实际使用的 provider_id / model_id（用于 runtime tool routing）
+    # provider_cfg 同时用于后续上下文压缩的窗口大小
+    provider_cfg = None
     if provider_alias:
         from agent.provider_settings import get_provider_settings_store
-        cfg = get_provider_settings_store().get_provider(provider_alias)
-        runtime_provider_id = cfg.provider_id if cfg else os.environ.get("AGENT_PROVIDER_ID", "")
-        runtime_model_id = cfg.model_id if cfg else os.environ.get("AGENT_MODEL_NAME", "")
+        provider_cfg = get_provider_settings_store().get_provider(provider_alias)
+        runtime_provider_id = provider_cfg.provider_id if provider_cfg else os.environ.get("AGENT_PROVIDER_ID", "")
+        runtime_model_id = provider_cfg.model_id if provider_cfg else os.environ.get("AGENT_MODEL_NAME", "")
     else:
         runtime_provider_id = os.environ.get("AGENT_PROVIDER_ID", "")
         runtime_model_id = os.environ.get("AGENT_MODEL_NAME", "")
+    # 记录会话实际使用的 provider/model — 供会话列表展示与排查
+    if provider_cfg is not None and session_id:
+        _session_manager.set_runtime_info(
+            session_id, provider_cfg.provider_id, provider_cfg.model_id,
+        )
 
     # 创建 AgentRuntime
     config = AgentRuntimeConfig(
@@ -530,9 +602,15 @@ def _create_runtime(
     # Phase 16: 参数对齐 Cline（移除硬编码 65536/0.8/6，用默认值 128000/0.9/20000）
     # 对标 Cline createContextCompactionPrepareTurn，每轮调 LLM 前自动检查并压缩上下文
     # 使用主 agent 的 QwenModel 实例生成 agentic 摘要，失败时回退到 basic 策略
+    # 上下文窗口跟随 Provider 配置的 context_window（模型实际可接受的输入上下文），
+    # 未配置 Provider 时使用压缩器默认值 128000
+    compactor_kwargs: dict[str, Any] = {}
+    if provider_cfg is not None and provider_cfg.context_window > 0:
+        compactor_kwargs["max_input_tokens"] = provider_cfg.context_window
     compactor = ContextCompactor(
         model=model,
         state_manager=CompactionStateManager(),
+        **compactor_kwargs,
     )
     runtime.register_hooks(AgentHooks(before_model=compactor.before_model))
 
@@ -718,6 +796,7 @@ def _build_system_prompt(
     # P2-15: 透传 provider_id 到 SystemPromptBuilder.build()，使 metadata 门控生效
     # 与 _create_runtime 保持同一来源（优先前端选择的 alias 配置，其次环境变量），
     # 保证 system prompt 的 metadata 注入判断与 runtime 的 provider 路由一致
+    provider_alias = _resolve_provider_alias(provider_alias)
     if provider_alias:
         from agent.provider_settings import get_provider_settings_store
         cfg = get_provider_settings_store().get_provider(provider_alias)
@@ -739,7 +818,6 @@ async def _run_session_turn_loop(
     history: list[dict] | None = None,
     mode: str | None = None,
     task_type: str = "general",
-    provider_alias: str | None = None,
 ) -> Any:
     """会话级 turn 循环 — 将本会话的全部 run 事件广播给订阅者
 
@@ -772,6 +850,9 @@ async def _run_session_turn_loop(
         logger.warning(f"MCP 注册表预热失败: {e}")
 
     # 1. 构建系统提示 — Phase 12: 传入 session_id 用于查询 mode
+    # 会话级模型绑定: 只读会话自身的绑定（新建对话时已写入默认模型）
+    # 后续 system prompt / runtime / 上下文压缩都使用同一 alias，保证窗口与模型匹配
+    provider_alias = _resolve_session_provider_alias(session_id)
     try:
         system_prompt = _build_system_prompt(
             session_id=session_id,
@@ -1559,7 +1640,7 @@ async def chat_stream(request: Request):
     history = body.get("history", [])
     mode = body.get("mode")  # Phase 15: 前端传入的工作模式 act | plan
     task_type = body.get("task_type", "general")  # 任务类型，如 report / analysis / general
-    provider_alias = body.get("provider_id") or None  # 前端选择的 Provider 配置别名
+    # 模型选择由会话绑定决定（见 _resolve_session_provider_alias），请求体不再传 provider_id
     # Phase 30.1: 投递模式 — queue(默认) / steer
     delivery = body.get("delivery", "queue")
     if delivery not in ("queue", "steer"):
@@ -1607,7 +1688,6 @@ async def chat_stream(request: Request):
             router,
             _run_session_turn_loop(
                 router, message, session_id, history, mode, task_type,
-                provider_alias=provider_alias,
             ),
         )
     )
@@ -1707,9 +1787,58 @@ async def list_sessions():
                 "message_count": s.message_count,
                 "created_at": s.created_at,
                 "last_active": s.last_active,
+                # 会话级模型绑定 — 前端切换对话时据此恢复该对话当时使用的模型
+                "provider_alias": s.provider_alias,
+                "provider": s.provider,
+                "model": s.model,
             }
             for s in sessions
         ]
+    }
+
+
+@router.get("/sessions/{session_id}/provider")
+async def get_session_provider(session_id: str):
+    """读取会话绑定的 Provider 配置别名"""
+    alias = _session_manager.get_provider_alias(session_id)
+    return {
+        "status": "ok",
+        "session_id": session_id,
+        "provider_alias": alias,
+    }
+
+
+@router.put("/sessions/{session_id}/provider")
+async def set_session_provider(session_id: str, request: Request):
+    """设置会话绑定的 Provider 配置别名
+
+    会话内切换模型只影响该对话，不再改动全局默认模型（全局默认只用于
+    新建对话与后台任务）。传入空 alias 表示清除绑定，回到跟随全局默认。
+
+    请求体:
+        {"alias": "opencode"}
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return {"status": "error", "message": "请求体不是有效的 JSON"}
+
+    alias = str(body.get("alias") or "").strip()
+    cfg = None
+    if alias:
+        from agent.provider_settings import get_provider_settings_store
+        cfg = get_provider_settings_store().get_provider(alias)
+        if cfg is None:
+            return {"status": "error", "message": f"provider {alias} 不存在"}
+    # 先写绑定（会话不存在时会创建元信息），再记录 provider/model
+    _session_manager.set_provider_alias(session_id, alias)
+    if cfg is not None:
+        _session_manager.set_runtime_info(session_id, cfg.provider_id, cfg.model_id)
+    logger.info("会话 %s 模型绑定已更新: alias=%s", session_id, alias or "(跟随全局默认)")
+    return {
+        "status": "ok",
+        "session_id": session_id,
+        "provider_alias": alias,
     }
 
 
@@ -3305,7 +3434,7 @@ async def list_providers():
         active_provider: 当前实际生效的 provider 完整信息
     """
     from agent.provider_settings import get_provider_settings_store, mask_api_key
-    from agent.providers.factory import BUILTIN_PROVIDER_DEFAULTS
+    from agent.providers.factory import BUILTIN_PROVIDER_DEFAULTS, resolve_thinking_style
 
     store = get_provider_settings_store()
     configs = store.list_providers()
@@ -3322,62 +3451,179 @@ async def list_providers():
         item["env_key"] = env_key
         providers_list.append(item)
 
-    # 构建当前实际生效的 provider 信息
-    active_provider_id = os.environ.get("AGENT_PROVIDER_ID", "qwen")
-    active_defaults = BUILTIN_PROVIDER_DEFAULTS.get(active_provider_id)
-    # 从已配置中找第一个匹配 active_provider_id 的配置作为代表
-    active_override = None
-    for cfg in configs:
-        if cfg.provider_id == active_provider_id:
-            active_override = cfg
-            break
+    # 当前生效 Provider: 优先跟随前端保存的默认 alias, 未设置时才回退环境变量
+    from agent.default_provider import get_default_alias
+    default_alias = get_default_alias()
+    default_cfg = next(
+        (c for c in configs if c.alias == default_alias), None
+    ) if default_alias else None
 
-    if active_defaults is not None:
-        if active_override is not None:
-            source = "configured"
-        elif "AGENT_PROVIDER_ID" in os.environ:
-            source = "env_override"
-        else:
-            source = "env_default"
-
-        env_key = active_defaults.env_key
-        active_api_key = (
-            active_override.api_key
-            if active_override and active_override.api_key
-            else os.environ.get(env_key, "")
+    if default_cfg is not None:
+        defaults = BUILTIN_PROVIDER_DEFAULTS.get(default_cfg.provider_id)
+        env_key = defaults.env_key if defaults else ""
+        api_key = default_cfg.api_key or (
+            os.environ.get(env_key, "") if env_key else ""
         )
         active_provider = {
-            "alias": active_override.alias if active_override else active_provider_id,
-            "provider_id": active_provider_id,
-            "model_id": (active_override.model_id or active_defaults.default_model_id) if active_override else active_defaults.default_model_id,
-            "base_url": (active_override.base_url or active_defaults.base_url) if active_override else active_defaults.base_url,
-            "temperature": active_override.temperature if active_override else 0.1,
-            "max_tokens": active_override.max_tokens if active_override else 8192,
+            "alias": default_cfg.alias,
+            "provider_id": default_cfg.provider_id,
+            "model_id": default_cfg.model_id or (
+                defaults.default_model_id if defaults else ""),
+            "base_url": default_cfg.base_url or (
+                defaults.base_url if defaults else ""),
+            "temperature": default_cfg.temperature,
+            "max_tokens": default_cfg.max_tokens,
+            "context_window": default_cfg.context_window,
+            "thinking_level": default_cfg.thinking_level,
             "env_key": env_key,
-            "api_key_masked": mask_api_key(active_api_key),
-            "api_key_source": "configured" if (active_override and active_override.api_key) else ("env" if env_key and os.environ.get(env_key) else "none"),
-            "source": source,
+            "api_key_masked": mask_api_key(api_key),
+            "api_key_source": (
+                "configured" if default_cfg.api_key
+                else ("env" if env_key and os.environ.get(env_key) else "none")
+            ),
+            "source": "configured",
         }
     else:
-        # 未知 provider 时的兜底：仅保留标识，避免前端空白
-        active_provider = {
-            "alias": active_provider_id,
-            "provider_id": active_provider_id,
-            "model_id": "",
-            "base_url": "",
-            "temperature": 0.1,
-            "max_tokens": 8192,
-            "env_key": "",
-            "api_key_masked": "",
-            "source": "env_override" if "AGENT_PROVIDER_ID" in os.environ else "env_default",
-        }
+        active_provider_id = os.environ.get("AGENT_PROVIDER_ID", "qwen")
+        active_defaults = BUILTIN_PROVIDER_DEFAULTS.get(active_provider_id)
+        # 从已配置中找第一个匹配 active_provider_id 的配置作为代表
+        active_override = None
+        for cfg in configs:
+            if cfg.provider_id == active_provider_id:
+                active_override = cfg
+                break
+
+        if active_defaults is not None:
+            if active_override is not None:
+                source = "configured"
+            elif "AGENT_PROVIDER_ID" in os.environ:
+                source = "env_override"
+            else:
+                source = "env_default"
+
+            env_key = active_defaults.env_key
+            active_api_key = (
+                active_override.api_key
+                if active_override and active_override.api_key
+                else os.environ.get(env_key, "")
+            )
+            active_provider = {
+                "alias": active_override.alias if active_override else active_provider_id,
+                "provider_id": active_provider_id,
+                "model_id": (active_override.model_id or active_defaults.default_model_id) if active_override else active_defaults.default_model_id,
+                "base_url": (active_override.base_url or active_defaults.base_url) if active_override else active_defaults.base_url,
+                "temperature": active_override.temperature if active_override else 0.1,
+                "max_tokens": active_override.max_tokens if active_override else 8192,
+                "context_window": active_override.context_window if active_override else 128000,
+                "thinking_level": active_override.thinking_level if active_override else "medium",
+                "env_key": env_key,
+                "api_key_masked": mask_api_key(active_api_key),
+                "api_key_source": "configured" if (active_override and active_override.api_key) else ("env" if env_key and os.environ.get(env_key) else "none"),
+                "source": source,
+            }
+        else:
+            # 未知 provider 时的兜底：仅保留标识，避免前端空白
+            active_provider = {
+                "alias": active_provider_id,
+                "provider_id": active_provider_id,
+                "model_id": "",
+                "base_url": "",
+                "temperature": 0.1,
+                "max_tokens": 8192,
+                "context_window": 128000,
+                "thinking_level": "medium",
+                "env_key": "",
+                "api_key_masked": "",
+                "source": "env_override" if "AGENT_PROVIDER_ID" in os.environ else "env_default",
+            }
 
     return {
         "status": "ok",
         "providers": providers_list,
         "builtin": list(BUILTIN_PROVIDER_DEFAULTS.keys()),
+        # 各内置 provider 是否支持思考强度 — 前端据此决定是否渲染该配置项，
+        # 保证与后端 factory.THINKING_PROFILES 只有一份事实来源
+        "thinking_support": {
+            pid: bool(resolve_thinking_style(pid))
+            for pid in BUILTIN_PROVIDER_DEFAULTS
+        },
         "active_provider": active_provider,
+        "default_alias": default_alias,
     }
+
+
+@router.get("/providers/default")
+async def get_default_provider():
+    """读取默认 Provider alias (前端选择的模型, 后台任务共用)."""
+    from agent.default_provider import get_default_alias
+    return {"status": "ok", "alias": get_default_alias()}
+
+
+@router.put("/providers/default")
+async def update_default_provider(request: Request):
+    """设置默认 Provider alias."""
+    from agent.default_provider import set_default_alias
+    from agent.provider_settings import get_provider_settings_store
+
+    body = await request.json()
+    alias = str(body.get("alias") or "").strip()
+    if alias and get_provider_settings_store().get_provider(alias) is None:
+        return {"status": "error", "message": f"provider {alias} 不存在"}
+    set_default_alias(alias)
+    return {"status": "ok", "alias": alias}
+
+
+@router.get("/providers/{alias}/models")
+async def list_provider_models(
+    alias: str,
+    base_url: str | None = Query(None, description="临时覆盖表单里的 base_url"),
+    api_key: str | None = Query(None, description="临时覆盖表单里的 api_key"),
+    provider_id: str | None = Query(None, description="新建配置尚未保存时, 用表单里选的 provider_id"),
+):
+    """拉取某个 Provider 支持的模型列表 (OpenAI 兼容 /models).
+
+    支持用 query 参数临时传入表单里尚未保存的 base_url / api_key / provider_id,
+    这样用户不必先保存再回来点「获取模型」，新建配置时也能直接拉列表。
+    """
+    import httpx
+
+    from agent.provider_settings import get_provider_settings_store
+    from agent.providers.factory import BUILTIN_PROVIDER_DEFAULTS
+
+    store = get_provider_settings_store()
+    cfg = store.get_provider(alias)
+    final_provider_id = (cfg.provider_id if cfg else "") or (provider_id or "")
+    if not final_provider_id:
+        return {"status": "error", "message": f"provider {alias} 不存在"}
+
+    defaults = BUILTIN_PROVIDER_DEFAULTS.get(final_provider_id)
+    final_base_url = base_url or (cfg.base_url if cfg else "") or (
+        defaults.base_url if defaults else "")
+    final_api_key = api_key or (cfg.api_key if cfg else "") or (
+        os.environ.get(defaults.env_key, "") if defaults else "")
+    if not final_base_url or not final_api_key:
+        return {"status": "error", "message": "base_url 或 api_key 未配置"}
+
+    headers = {"Authorization": f"Bearer {final_api_key}"}
+    if final_provider_id == "opencode":
+        headers["x-opencode-session"] = "ai-quant-models"
+        headers["User-Agent"] = "ai-quant-system/1.0"
+
+    url = final_base_url.rstrip("/") + "/models"
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            resp = await client.get(url, headers=headers)
+    except httpx.HTTPError as e:
+        return {"status": "error", "message": f"请求失败: {e}"}
+
+    if resp.status_code != 200:
+        return {
+            "status": "error",
+            "message": f"HTTP {resp.status_code}: {resp.text[:200]}",
+        }
+    data = resp.json()
+    models = [m.get("id") for m in (data.get("data") or []) if m.get("id")]
+    return {"status": "ok", "alias": alias, "models": models}
 
 
 @router.get("/providers/{alias}")
@@ -3423,12 +3669,14 @@ async def update_provider(alias: str, request: Request):
             "base_url": "https://...",
             "api_key": "sk-...",
             "temperature": 0.1,
-            "max_tokens": 8192
+            "max_tokens": 8192,          // 单次响应最大输出 token
+            "context_window": 128000,    // 模型可接受的最大输入上下文 token
+            "thinking_level": "medium"   // 思考强度归一化档位: low/medium/high
         }
 
     注意:
         - alias 是配置唯一标识，不可通过 API 修改
-        - api_key 可通过 API 修改并持久化到 providers.yaml（明文存储，注意安全）
+        - api_key 可通过 API 修改并持久化到 providers.yaml（落盘 DPAPI 加密，内存明文）
         - 若 api_key 为空字符串，则回退到环境变量
         - 更新后立即持久化到 agent_config/providers.yaml
         - 进行中的 run 不受影响（已创建的 Provider 实例独立）
@@ -3465,6 +3713,100 @@ async def update_provider(alias: str, request: Request):
         "status": "ok",
         "message": f"Provider {alias} 配置已更新",
         "provider": item,
+    }
+
+
+@router.post("/providers")
+async def create_provider(request: Request):
+    """新建 Provider 配置 — alias（配置名）由用户指定，重复时报错
+
+    请求体:
+        {
+            "alias": "opencode-官方",
+            "provider_id": "opencode",
+            "model_id": "deepseek-v4.1-flash",
+            "base_url": "https://...",
+            "api_key": "sk-...",
+            "temperature": 0.1,
+            "max_tokens": 128000,
+            "context_window": 128000,
+            "thinking_level": "medium"
+        }
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return {"status": "error", "message": "请求体不是有效的 JSON"}
+    if not isinstance(body, dict):
+        return {"status": "error", "message": "请求体必须是 JSON 对象"}
+
+    from agent.provider_settings import get_provider_settings_store, mask_api_key
+    from agent.providers.factory import BUILTIN_PROVIDER_DEFAULTS
+
+    alias = str(body.pop("alias", "") or "").strip()
+    if not alias:
+        return {"status": "error", "message": "alias 不能为空"}
+    if not str(body.get("provider_id") or "").strip():
+        return {"status": "error", "message": "provider_id 不能为空"}
+
+    store = get_provider_settings_store()
+    if store.get_provider(alias) is not None:
+        return {"status": "error", "message": f"alias {alias} 已存在，请换一个名字"}
+    try:
+        cfg = store.update_provider(alias, body)
+    except ValueError as e:
+        return {"status": "error", "message": str(e)}
+
+    defaults = BUILTIN_PROVIDER_DEFAULTS.get(cfg.provider_id)
+    env_key = defaults.env_key if defaults else ""
+    api_key = cfg.api_key if cfg.api_key else (os.environ.get(env_key, "") if env_key else "")
+    item = cfg.to_dict()
+    item["api_key_masked"] = mask_api_key(api_key)
+    item["api_key_source"] = "configured" if cfg.api_key else ("env" if env_key and os.environ.get(env_key) else "none")
+    item["env_key"] = env_key
+
+    logger.info("新建 Provider 配置: alias=%s, provider_id=%s", alias, cfg.provider_id)
+    return {"status": "ok", "alias": cfg.alias, "provider": item}
+
+
+@router.post("/providers/{alias}/rename")
+async def rename_provider(alias: str, request: Request):
+    """重命名 Provider 配置 — alias 是配置名
+
+    改名后同步迁移全局默认指针与会话绑定，避免已有对话指向旧名字。
+
+    请求体:
+        {"new_alias": "opencode-官方"}
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return {"status": "error", "message": "请求体不是有效的 JSON"}
+
+    from agent.provider_settings import get_provider_settings_store
+    from agent.default_provider import get_default_alias, set_default_alias
+
+    new_alias = str(body.get("new_alias") or "").strip()
+    store = get_provider_settings_store()
+    try:
+        cfg = store.rename_provider(alias, new_alias)
+    except ValueError as e:
+        return {"status": "error", "message": str(e)}
+
+    if get_default_alias() == alias:
+        set_default_alias(cfg.alias)
+        logger.info("全局默认模型随改名同步: %s -> %s", alias, cfg.alias)
+
+    migrated = 0
+    for info in _session_manager.list_sessions():
+        if info.provider_alias == alias:
+            _session_manager.set_provider_alias(info.session_id, cfg.alias)
+            migrated += 1
+
+    return {
+        "status": "ok",
+        "alias": cfg.alias,
+        "migrated_sessions": migrated,
     }
 
 

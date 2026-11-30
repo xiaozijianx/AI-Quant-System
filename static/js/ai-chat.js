@@ -10,8 +10,10 @@ const AI_CHAT = {
     _streamEl: null,       // 当前 assistant 消息的容器
     // Phase 15: 当前工作模式 act | plan | yolo
     currentMode: 'act',
-    // 当前会话选中的 Provider（前端偏好，空字符串表示使用默认）
+    // 当前会话选中的 Provider（服务端会话绑定为准，空字符串表示用默认模型）
     currentProvider: '',
+    // 全局默认模型 alias（设置页维护；新建对话时固定为该值）
+    _defaultAlias: '',
 
     async init() {
         this.loadConversations();
@@ -172,14 +174,22 @@ const AI_CHAT = {
     // ===== 对话管理 =====
     newConversation() {
         const id = 'conv_' + Date.now();
+        // 新建对话固化当时的默认模型作为会话绑定: 之后在设置页改默认模型不会影响本对话,
+        // 本对话内切换模型也只改自己的绑定
+        const boundAlias = this._defaultAlias || '';
         this.conversations[id] = {
-            id, title: '新对话', messages: [], createdAt: new Date().toISOString()
+            id, title: '新对话', messages: [], createdAt: new Date().toISOString(),
+            providerAlias: boundAlias,
         };
         this.currentConvId = id;
         this.saveConversations();
         this.saveCurrentConvToBackend();
+        if (boundAlias) {
+            this._putSessionProvider(id, boundAlias);
+        }
         this.renderSidebar();
         this.renderMessages();
+        this._loadProviders();
         document.getElementById('chat-input').focus();
     },
 
@@ -188,11 +198,58 @@ const AI_CHAT = {
         this.currentConvId = id;
         this.renderSidebar();
         this.renderMessages();
+        // 切换对话后同步该对话自己的模型选择
+        this._syncProviderFromConversation();
         // 当前对话选择持久化到后端, 保证其他页面/实例右侧栏显示同一对话
         this.saveCurrentConvToBackend();
         // P0-2: 切换会话时从后端读取该会话的 mode，避免沿用上一个会话的模式
         this._syncModeFromBackend();
         document.getElementById('chat-input').focus();
+    },
+
+    /** 读取当前对话绑定的 Provider 别名（空字符串表示跟随全局默认） */
+    _convProviderAlias() {
+        const conv = this.currentConvId ? this.conversations[this.currentConvId] : null;
+        return (conv && conv.providerAlias) || '';
+    },
+
+    /** 把尚未绑定模型的对话固化到当前全局默认模型
+     *
+     * 旧对话（本次改动前创建、或创建时默认模型还没加载出来）没有绑定，
+     * 之前会一直跟着设置页的默认模型变。这里在加载到默认模型后一次性固化，
+     * 之后改默认模型只影响新对话。
+     */
+    _freezeUnboundConversations() {
+        const alias = this._defaultAlias;
+        if (!alias) return;
+        let changed = false;
+        for (const conv of Object.values(this.conversations)) {
+            if (conv.providerAlias) continue;
+            conv.providerAlias = alias;
+            changed = true;
+            this._putSessionProvider(conv.id, alias);
+        }
+        if (changed) this.saveConversations();
+    },
+
+    /** 设置页给配置改名后，同步本地对话里的绑定并刷新下拉 */
+    migrateProviderAlias(oldAlias, newAlias) {
+        if (!oldAlias || !newAlias || oldAlias === newAlias) return;
+        let changed = false;
+        for (const conv of Object.values(this.conversations)) {
+            if (conv.providerAlias === oldAlias) {
+                conv.providerAlias = newAlias;
+                changed = true;
+            }
+        }
+        if (changed) this.saveConversations();
+        this._loadProviders();
+    },
+
+    /** 切换对话后同步模型下拉 — 有绑定用绑定, 否则回落到全局默认 */
+    _syncProviderFromConversation() {
+        this.currentProvider = this._convProviderAlias();
+        this._loadProviders();
     },
 
     /** 从后端同步当前会话的 mode — P0-2 新增，P2-18 扩展接受 yolo */
@@ -271,6 +328,8 @@ const AI_CHAT = {
                             ? new Date(s.created_at * 1000).toISOString()
                             : new Date().toISOString(),
                         restored: true,
+                        // 会话级模型绑定 — 该对话当时使用的 Provider 别名
+                        providerAlias: s.provider_alias || '',
                     };
                     changed = true;
                 } catch(e) { /* 单个会话拉取失败不影响其余 */ }
@@ -835,7 +894,6 @@ const AI_CHAT = {
                     message: text,
                     session_id: this.currentConvId,
                     mode: this.currentMode,
-                    provider_id: this.currentProvider || undefined,
                     delivery: 'queue',
                 }),
             });
@@ -911,7 +969,7 @@ const AI_CHAT = {
                 session_id: this.currentConvId,
                 history: this.buildHistory(),
                 mode: this.currentMode,  // Phase 15: 传递当前工作模式
-                provider_id: this.currentProvider || undefined,  // 前端选择的 Provider
+                // 模型选择由会话绑定决定，后端自行按 session_id 解析
             }),
             signal: this.abortController.signal,
         }).then(response => {
@@ -2177,20 +2235,18 @@ const AI_CHAT = {
      * 初始化 Provider 选择器
      *
      * 对接后端 GET /api/chat/providers，读取 providers 与 active_provider。
-     * 若未配置 providers.yaml，下拉列表至少显示当前生效的 active_provider。
-     * 用户选择后保存到 localStorage，发送消息时随 /stream 请求传递。
+     * 模型选择是会话级的：当前对话有绑定则用它，否则跟随全局默认；
+     * 在对话内切换只影响该对话，发送消息时随 /stream 请求传递并由后端落盘绑定。
      */
     _initProviderSelector() {
-        const providerSelect = document.getElementById('provider-select');
-        if (!providerSelect) return;
-        providerSelect.addEventListener('change', (e) => this._onProviderChange(e.target.value));
+        const picker = document.getElementById('provider-picker');
+        if (!picker) return;
+        // 点击选择器外部时收起菜单
+        document.addEventListener('click', (e) => {
+            const holder = document.getElementById('provider-picker');
+            if (holder && !holder.contains(e.target)) this._closeProviderMenu();
+        });
         this._loadProviders();
-        // 恢复上次选择的 Provider
-        try {
-            const saved = localStorage.getItem('ai_chat_provider') || '';
-            this.currentProvider = saved;
-            if (saved) providerSelect.value = saved;
-        } catch(e) {}
 
         const editBtn = document.getElementById('provider-edit-btn');
         if (editBtn) editBtn.onclick = () => {
@@ -2201,10 +2257,97 @@ const AI_CHAT = {
         };
     },
 
+    /** 供应商图标 — 原生 select 放不了图标，这里用首字母徽标代替 */
+    _providerBadge(providerId) {
+        const map = {
+            opencode: ['OC', '#4f6ef7'],
+            deepseek: ['DS', '#2563eb'],
+            qwen: ['QW', '#7c3aed'],
+            openai: ['AI', '#10b981'],
+            'openai-native': ['AI', '#10b981'],
+            'openai-compatible': ['CP', '#64748b'],
+            moonshot: ['KM', '#f59e0b'],
+            zhipu: ['GL', '#0ea5e9'],
+        };
+        const item = map[providerId] || ['--', '#94a3b8'];
+        return `<span class="provider-badge" style="background:${item[1]}">${this.esc(item[0])}</span>`;
+    },
+
+    /** 选择项显示名：配置名(alias) 为主，模型名为辅 */
+    _providerItemLabel(item) {
+        if (!item || !item.alias) return '默认 Provider';
+        return item.model_id ? `${item.alias} · ${item.model_id}` : item.alias;
+    },
+
+    /** 渲染自定义下拉 — 图标 + 配置名 + 模型名，按供应商排序但不加层级 */
+    _renderProviderPicker() {
+        const picker = document.getElementById('provider-picker');
+        if (!picker) return;
+        const items = this._providerPickerItems || [];
+        const current = items.find(it => !it.disabled && it.alias === this.currentProvider);
+        const btnLabel = current ? this._providerItemLabel(current) : '默认 Provider';
+
+        let menu = '';
+        for (const it of items) {
+            if (it.sep) menu += '<div class="provider-menu-sep"></div>';
+            const selected = !it.disabled && it.alias === this.currentProvider;
+            const cls = 'provider-menu-item'
+                + (selected ? ' selected' : '')
+                + (it.disabled ? ' disabled' : '');
+            const click = it.disabled
+                ? ''
+                : ` onclick="AI_CHAT._onProviderChange('${this.esc(it.alias)}')"`;
+            const sub = it.model_id || it.provider_id || '';
+            menu += `
+                <div class="${cls}"${click}>
+                    ${this._providerBadge(it.provider_id)}
+                    <span class="provider-menu-text">
+                        <span class="provider-menu-name">${this.esc(it.name || it.alias)}</span>
+                        ${sub ? `<span class="provider-menu-sub">${this.esc(sub)}</span>` : ''}
+                    </span>
+                    ${selected ? '<span class="provider-menu-dot"></span>' : ''}
+                </div>`;
+        }
+
+        picker.innerHTML = `
+            <button type="button" class="provider-picker-btn" onclick="AI_CHAT._toggleProviderMenu()">
+                ${this._providerBadge(current ? current.provider_id : '')}
+                <span class="provider-picker-text">${this.esc(btnLabel)}</span>
+                <span class="provider-picker-caret"></span>
+            </button>
+            <div class="provider-menu" id="provider-menu">${menu}</div>`;
+    },
+
+    _toggleProviderMenu() {
+        const menu = document.getElementById('provider-menu');
+        if (!menu) return;
+        const willOpen = !menu.classList.contains('open');
+        this._closeProviderMenu();
+        if (!willOpen) return;
+        const btn = menu.parentElement
+            ? menu.parentElement.querySelector('.provider-picker-btn') : null;
+        if (!btn) return;
+        // 用 fixed 定位，避免侧栏 overflow:hidden 把菜单裁掉
+        const rect = btn.getBoundingClientRect();
+        const menuWidth = Math.min(300, window.innerWidth - 16);
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
+        menu.style.position = 'fixed';
+        menu.style.left = left + 'px';
+        menu.style.top = (rect.bottom + 4) + 'px';
+        menu.style.minWidth = Math.max(200, rect.width) + 'px';
+        menu.style.maxHeight = Math.max(120, window.innerHeight - rect.bottom - 16) + 'px';
+        menu.classList.add('open');
+    },
+
+    _closeProviderMenu() {
+        const menu = document.getElementById('provider-menu');
+        if (menu) menu.classList.remove('open');
+    },
+
     /** 从后端加载 Provider 列表并填充下拉选择器 */
     async _loadProviders() {
-        const select = document.getElementById('provider-select');
-        if (!select) return;
+        const picker = document.getElementById('provider-picker');
+        if (!picker) return;
         try {
             const resp = await fetch('/api/chat/providers');
             const data = await resp.json();
@@ -2213,76 +2356,132 @@ const AI_CHAT = {
             const builtin = data.builtin || [];
             const active = data.active_provider || {};
             const configuredAliases = new Set(providers.map(p => p.alias));
+            const defaultAlias = data.default_alias || '';
 
-            // 按 provider_id 对配置分组
-            const byProvider = {};
-            for (const p of providers) {
-                if (!byProvider[p.provider_id]) byProvider[p.provider_id] = [];
-                byProvider[p.provider_id].push(p);
+            this._configuredAliases = configuredAliases;
+            this._defaultAlias = configuredAliases.has(defaultAlias) ? defaultAlias : '';
+            // 旧对话没有绑定模型时固化到当前默认模型，之后设置页改默认不影响它们
+            this._freezeUnboundConversations();
+            // 选中项 = 当前对话绑定的模型；旧对话无绑定时显示全局默认
+            const convAlias = this._convProviderAlias();
+            let preferred = '';
+            if (convAlias && configuredAliases.has(convAlias)) {
+                preferred = convAlias;
+            } else if (this._defaultAlias) {
+                preferred = this._defaultAlias;
+            } else if (this.currentProvider && configuredAliases.has(this.currentProvider)) {
+                preferred = this.currentProvider;
             }
+            this.currentProvider = preferred;
 
-            // 保留默认选项
-            let html = '<option value="">默认 Provider</option>';
+            // 组装扁平选项：同一供应商排在一起，但不用层级分组
+            const items = [];
+            // 下拉即「当前模型」: 有默认 alias 时不再放「默认」占位项, 避免两套选择
+            if (!defaultAlias || !configuredAliases.has(defaultAlias)) {
+                items.push({ alias: '', provider_id: '', model_id: '', name: '默认 Provider' });
+            }
 
             // 当前生效的 Provider（环境变量默认，且未持久化时）
             const activeAlias = active.alias || '';
             if (activeAlias && !configuredAliases.has(activeAlias)) {
-                const label = active.model_id || active.provider_id || active.alias;
-                html += `<option value="${this.esc(active.alias)}">${this.esc(label)}</option>`;
+                items.push({
+                    alias: activeAlias,
+                    provider_id: active.provider_id || '',
+                    model_id: active.model_id || '',
+                    name: active.alias || active.provider_id,
+                });
             }
 
-            // 已配置的 Provider：按 provider_id 分组，组内只显示模型名
-            for (const pid of Object.keys(byProvider).sort()) {
-                const list = byProvider[pid];
-                if (list.length === 1) {
-                    const p = list[0];
-                    const label = p.model_id || p.alias;
-                    html += `<option value="${this.esc(p.alias)}">${this.esc(label)}</option>`;
-                } else {
-                    html += `<optgroup label="${this.esc(pid)}">`;
-                    for (const p of list) {
-                        const label = p.model_id || p.alias;
-                        html += `<option value="${this.esc(p.alias)}">${this.esc(label)}</option>`;
-                    }
-                    html += '</optgroup>';
-                }
+            const sorted = providers.slice().sort((a, b) =>
+                String(a.provider_id || '').localeCompare(String(b.provider_id || ''))
+                || String(a.alias || '').localeCompare(String(b.alias || '')));
+            let lastPid = null;
+            for (const p of sorted) {
+                items.push({
+                    alias: p.alias,
+                    provider_id: p.provider_id || '',
+                    model_id: p.model_id || '',
+                    name: p.alias,
+                    // 供应商切换处加一条分隔线，视觉上分组但不建层级
+                    sep: lastPid !== null && p.provider_id !== lastPid,
+                });
+                lastPid = p.provider_id;
             }
 
             // 内置但未配置的 Provider 类型（灰色提示可去配置）
             const configuredProviderIds = new Set(providers.map(p => p.provider_id));
-            const unconfigured = builtin.filter(id => !configuredProviderIds.has(id) && id !== active.provider_id);
-            if (unconfigured.length > 0) {
-                html += '<optgroup label="未配置（需在设置中添加）">';
-                for (const id of unconfigured) {
-                    html += `<option value="${this.esc(id)}" disabled>${this.esc(id)}</option>`;
-                }
-                html += '</optgroup>';
+            for (const id of builtin) {
+                if (configuredProviderIds.has(id) || id === active.provider_id) continue;
+                items.push({
+                    alias: '', provider_id: id, model_id: '', name: id, disabled: true,
+                });
             }
-            select.innerHTML = html;
-            // 恢复当前选中；若保存的值已不存在（如 alias 体系切换后），重置为默认
-            if (this.currentProvider && configuredAliases.has(this.currentProvider)) {
-                select.value = this.currentProvider;
-            } else if (this.currentProvider && this.currentProvider === activeAlias) {
-                select.value = this.currentProvider;
-            } else {
-                this.currentProvider = '';
-                try { localStorage.removeItem('ai_chat_provider'); } catch(e) {}
-            }
+
+            this._providerPickerItems = items;
+            this._renderProviderPicker();
         } catch(err) {
             console.warn('加载 Provider 列表失败:', err);
         }
     },
 
-    /** Provider 切换回调 — 保存到 localStorage 并提示 */
-    _onProviderChange(providerId) {
-        this.currentProvider = providerId;
-        try { localStorage.setItem('ai_chat_provider', providerId); } catch(e) {}
-        const label = providerId ? providerId : '默认 Provider';
-        this._showToast(`已切换到 ${label}，下次发送消息生效`);
+    /**
+     * Provider 切换回调 — 会话级绑定
+     *
+     * 只改当前对话使用的模型，不改全局默认（全局默认仅用于新建对话与后台任务）。
+     * 选择立即写入本地对话记录并同步到后端会话文件，刷新/换页面后仍保持一致。
+     */
+    async _onProviderChange(alias) {
+        this.currentProvider = alias;
+        this._closeProviderMenu();
+        this._renderProviderPicker();
+        if (!this.currentConvId) {
+            this._showToast(`已选择 ${alias || '默认模型'}，新建对话后生效`);
+            return;
+        }
+        const conv = this.conversations[this.currentConvId];
+        if (conv) {
+            conv.providerAlias = alias;
+            this.saveConversations();
+        }
+        const ok = await this._putSessionProvider(this.currentConvId, alias);
+        if (!ok) {
+            this._syncProviderFromConversation();
+            return;
+        }
+        const label = alias || '默认模型';
+        // 正在运行时切换只影响下一次发送，当前 run 仍用原模型
+        const suffix = this.isStreaming ? '，下次发送消息生效' : '';
+        this._showToast(`本对话模型已切换为 ${label}${suffix}`);
+    },
+
+    /** 写入会话级模型绑定到后端（失败时提示并返回 false） */
+    async _putSessionProvider(sessionId, alias) {
+        try {
+            const resp = await fetch(`/api/chat/sessions/${encodeURIComponent(sessionId)}/provider`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ alias }),
+            });
+            const data = await resp.json();
+            if (data.status !== 'ok') {
+                this._showToast(`切换失败: ${data.message || ''}`);
+                return false;
+            }
+            return true;
+        } catch (err) {
+            this._showToast(`切换失败: ${err.message}`);
+            return false;
+        }
     },
 
     /** 刷新 Provider 列表（供设置面板保存后调用） */
     refreshProviders() {
+        this._loadProviders();
+    },
+
+    /** 设置页切换全局默认模型后调用: 只刷新下拉，已有对话保持各自的模型绑定 */
+    followDefaultProvider() {
+        this.currentProvider = '';
         this._loadProviders();
     },
 

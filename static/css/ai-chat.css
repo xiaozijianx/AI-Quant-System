@@ -1295,7 +1295,9 @@ body.chat-fullscreen .app-content { height: 100vh; padding: 0 !important; max-wi
 .provider-header {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
+    row-gap: 6px;
     margin-bottom: 8px;
 }
 .provider-id {
@@ -1303,6 +1305,13 @@ body.chat-fullscreen .app-content { height: 100vh; padding: 0 !important; max-wi
     color: #4f6ef7;
     flex: 1;
 }
+.provider-sub { font-size: 12px; color: #6b7280; }
+/* 可点击切换的 Provider 卡片 */
+.provider-selectable { cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s; }
+.provider-selectable:hover { border-color: #c7d2fe; box-shadow: 0 1px 4px rgba(79, 110, 247, 0.12); }
+.provider-card-current { border-color: #10b981; background: #f0fdf4; }
+.provider-use-hint { font-size: 11px; color: #9ca3af; }
+.provider-actions { display: flex; gap: 6px; margin-left: auto; }
 .provider-fields { font-size: 12px; line-height: 1.7; }
 .field-label { color: #6b7280; }
 .field-value { color: #111827; }
@@ -1357,18 +1366,56 @@ body.chat-fullscreen .app-content { height: 100vh; padding: 0 !important; max-wi
     font-size: 12px;
     color: #6b7280;
 }
-.form-row input {
+.form-row input,
+.form-row select {
+    width: 100%;
+    box-sizing: border-box;
     padding: 6px 10px;
     border: 1px solid #d1d5db;
     border-radius: 4px;
     font-size: 13px;
     font-family: inherit;
 }
+/* Provider 编辑: 模型列表行 = 按钮 + 下拉横向排列 */
+.form-row-inline select { flex: 1; min-width: 160px; }
+.form-row-inline .btn-small { flex: none; white-space: nowrap; }
 .form-actions {
     display: flex;
     gap: 8px;
     margin-top: 8px;
 }
+
+/* Provider 编辑表单: 两列布局 + 模型名可输入可下拉 */
+.pf-editor-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.pf-editor-sub {
+    font-size: 12px;
+    color: #6b7280;
+}
+.pf-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 12px;
+}
+.pf-model-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.pf-model-row input { flex: 1; min-width: 0; }
+.pf-model-row .btn-small:disabled { opacity: 0.6; cursor: default; }
+.pf-hint {
+    font-size: 11px;
+    color: #9ca3af;
+    line-height: 1.4;
+    margin-top: 2px;
+}
+.pf-editor .form-actions { justify-content: flex-end; }
 
 /* Mode 单选 */
 .mode-switcher {
@@ -1736,15 +1783,62 @@ body.chat-fullscreen .app-content { height: 100vh; padding: 0 !important; max-wi
     font-size: 12px; color: var(--text2);
 }
 .toolbar-label { font-weight: 500; white-space: nowrap; }
-.toolbar-select {
-    padding: 5px 10px; border: 1px solid var(--tool-border);
+
+/* Provider 自定义下拉 — 原生 select 无法显示图标，改用按钮 + 菜单 */
+.provider-picker { position: relative; display: inline-flex; }
+.provider-picker-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 8px; border: 1px solid var(--tool-border);
     border-radius: 6px; background: #fff; color: var(--text);
     font-size: 12px; font-family: inherit; cursor: pointer;
-    min-width: 160px; max-width: 260px;
-    transition: border-color 0.15s;
+    min-width: 160px; max-width: 280px; transition: border-color 0.15s;
 }
-.toolbar-select:hover { border-color: var(--text3); }
-.toolbar-select:focus { outline: none; border-color: var(--user-bg); }
+.provider-picker-btn:hover { border-color: var(--text3); }
+.provider-picker-text {
+    flex: 1; min-width: 0; text-align: left;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.provider-picker-caret {
+    width: 0; height: 0; flex-shrink: 0;
+    border-left: 4px solid transparent; border-right: 4px solid transparent;
+    border-top: 5px solid var(--text3);
+}
+.provider-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; flex-shrink: 0;
+    border-radius: 4px; color: #fff;
+    font-size: 9px; font-weight: 600; letter-spacing: 0.02em;
+}
+.provider-menu {
+    display: none; position: absolute; top: calc(100% + 4px); left: 0;
+    z-index: 60; min-width: 240px; max-height: 320px; overflow-y: auto;
+    padding: 4px; background: #fff;
+    border: 1px solid var(--tool-border); border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+}
+.provider-menu.open { display: block; }
+.provider-menu-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px; border-radius: 6px; cursor: pointer;
+}
+.provider-menu-item:hover { background: #f5f7ff; }
+.provider-menu-item.selected { background: #eef3ff; }
+.provider-menu-item.disabled { cursor: default; opacity: 0.45; }
+.provider-menu-item.disabled:hover { background: transparent; }
+.provider-menu-text { display: flex; flex-direction: column; min-width: 0; }
+.provider-menu-name {
+    font-size: 12px; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.provider-menu-sub {
+    font-size: 10px; color: var(--text3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.provider-menu-sep { height: 1px; margin: 4px 6px; background: var(--tool-border); }
+.provider-menu-dot {
+    width: 6px; height: 6px; flex-shrink: 0;
+    margin-left: auto; border-radius: 50%; background: var(--user-bg);
+}
 .toolbar-action-btn {
     padding: 5px 12px; border: 1px solid var(--tool-border);
     border-radius: 6px; background: #fff; color: var(--text2);
@@ -1756,7 +1850,7 @@ body.chat-fullscreen .app-content { height: 100vh; padding: 0 !important; max-wi
 }
 @media (max-width: 768px) {
     .chat-toolbar { flex-wrap: wrap; gap: 6px; padding: 6px 10px; }
-    .toolbar-select { min-width: 120px; }
+    .provider-picker-btn { min-width: 120px; }
     .toolbar-action-btn { padding: 4px 8px; font-size: 11px; }
 }
 

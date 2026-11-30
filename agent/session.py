@@ -134,6 +134,9 @@ class SessionInfo:
     status: str = "active"            # active/completed/failed/aborted
     provider: str = ""                # 模型供应商标识（如 openai/dashscope）
     model: str = ""                   # 模型名（如 qwen-max）
+    # 会话级模型绑定 — 记录该对话使用的 Provider 配置别名（providers.yaml 的 key）
+    # 用于对话重启/切换后恢复当时选择的模型，空字符串表示跟随全局默认
+    provider_alias: str = ""
     ended_at: float | None = None     # 会话结束时间戳，None 表示未结束
     exit_code: int | None = None      # 会话退出码，None 表示未结束
 
@@ -245,6 +248,7 @@ class SessionManager:
             "status": info.status,
             "provider": info.provider,
             "model": info.model,
+            "provider_alias": info.provider_alias,
             "ended_at": info.ended_at,
             "exit_code": info.exit_code,
             "messages": [_message_to_dict(m) for m in messages],
@@ -299,6 +303,7 @@ class SessionManager:
                     "status": info.status,
                     "provider": info.provider,
                     "model": info.model,
+                    "provider_alias": info.provider_alias,
                     "ended_at": info.ended_at,
                     "exit_code": info.exit_code,
                 }
@@ -343,6 +348,7 @@ class SessionManager:
                     status=s.get("status", "active"),
                     provider=s.get("provider", ""),
                     model=s.get("model", ""),
+                    provider_alias=s.get("provider_alias", ""),
                     ended_at=s.get("ended_at"),
                     exit_code=s.get("exit_code"),
                 )
@@ -430,6 +436,7 @@ class SessionManager:
                 status=data.get("status", "active"),
                 provider=data.get("provider", ""),
                 model=data.get("model", ""),
+                provider_alias=data.get("provider_alias", ""),
                 ended_at=data.get("ended_at"),
                 exit_code=data.get("exit_code"),
             )
@@ -549,8 +556,45 @@ class SessionManager:
         info = self._info.get(session_id)
         if info is None:
             return
+        # 值未变化时不重复落盘，避免每轮 run 产生多余写盘
+        if info.provider == provider and info.model == model:
+            return
         info.provider = provider
         info.model = model
+        self._persist_session(session_id)
+
+    def get_provider_alias(self, session_id: str) -> str:
+        """读取会话绑定的 Provider 配置别名
+
+        Args:
+            session_id: 会话 ID
+
+        Returns:
+            绑定别名，未绑定或会话不存在时返回空字符串
+        """
+        info = self._info.get(session_id)
+        return info.provider_alias if info else ""
+
+    def set_provider_alias(self, session_id: str, alias: str) -> None:
+        """记录会话使用的 Provider 配置别名并落盘
+
+        会话不存在时创建元信息条目，保证"对话记住自己的模型"在首条消息前也生效。
+
+        Args:
+            session_id: 会话 ID
+            alias: Provider 配置别名（providers.yaml 的 key），空字符串表示清除绑定
+        """
+        info = self._info.get(session_id)
+        if info is None:
+            info = SessionInfo(session_id=session_id)
+            self._info[session_id] = info
+            self._messages.setdefault(session_id, [])
+            self._evict_if_needed()
+        elif info.provider_alias == alias:
+            # 绑定未变化时不重复落盘
+            return
+        info.provider_alias = alias
+        self._index_dirty = True
         self._persist_session(session_id)
 
     def clear(self, session_id: str) -> None:
@@ -734,13 +778,17 @@ def _ensure_json_serializable(obj: Any) -> Any:
 
 
 def _extract_title(messages: list[AgentMessage]) -> str:
-    """从消息中提取会话标题（取第一条用户消息的前 50 字符）"""
+    """从消息中提取会话标题（取第一条用户消息的前 50 字符，去掉 <user_input> 等标签）"""
+    import re
+
+    tag_re = re.compile(r"<[^>]+>")
     for msg in messages:
         if msg.role == MessageRole.USER:
             text = ""
             for part in msg.content:
                 if isinstance(part, TextPart):
                     text += part.text
+            text = tag_re.sub("", text).strip()
             if text:
                 return text[:50].strip()
     return "新对话"

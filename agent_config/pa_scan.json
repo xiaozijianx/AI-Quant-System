@@ -1,0 +1,14 @@
+{
+  "enabled": false,
+  "time": "15:25",
+  "pool": "active",
+  "symbols": "",
+  "limit": 20,
+  "timeframe": "1d",
+  "bars": 100,
+  "stance": "balanced",
+  "workers": 1,
+  "provider_alias": "",
+  "profile": "624",
+  "alignment": "system"
+}

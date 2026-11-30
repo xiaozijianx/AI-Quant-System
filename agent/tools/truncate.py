@@ -28,3 +28,44 @@ def truncate_output(text: str, max_chars: int = 48000) -> str:
         return text
     half = max_chars // 2
     return text[:half] + f"\n\n[...输出已截断，原始长度 {len(text)} 字符...]\n\n" + text[-half:]
+
+
+def truncate_middle_by_chars(text: str, max_chars: int, make_marker) -> str:
+    """中间截断 — 对标 Cline truncateMiddleByChars
+
+    与 truncate_output 的区别：本函数把标记文本自身的长度也算进预算，
+    保证最终结果不超过 max_chars（工具层截断不保证包含标记后仍不超限）。
+
+    标记长度依赖被裁掉的字数、而被裁字数又依赖标记长度，因此分两趟计算:
+    第一趟用试探标记推出被裁字数，第二趟用真实标记算出最终保留长度。
+
+    Args:
+        text: 原始文本
+        max_chars: 字符上限（含标记）
+        make_marker: 标记构造函数，签名 (removed_chars: int) -> str
+
+    Returns:
+        截断后的文本；未超限时原样返回
+    """
+    if len(text) <= max_chars:
+        return text
+    tentative_marker = make_marker(len(text) - max_chars)
+    tentative_keep = max(0, (max_chars - len(tentative_marker)) // 2)
+    removed = max(0, len(text) - tentative_keep * 2)
+    marker = make_marker(removed)
+    keep = max(0, (max_chars - len(marker)) // 2)
+    start = text[:keep]
+    end = text[-keep:] if keep > 0 else ""
+    return f"{start}{marker}{end}"
+
+
+def make_middle_truncate_marker(removed_chars: int) -> str:
+    """默认中间截断标记 — 对标 Cline TRUNCATE_MARKER_DEFAULT
+
+    Args:
+        removed_chars: 被裁掉的字符数
+
+    Returns:
+        形如 "\\n\\n...[已截断 N 字符]...\\n\\n" 的标记
+    """
+    return f"\n\n...[已截断 {removed_chars} 字符]...\n\n"

@@ -57,12 +57,10 @@
         <!-- 聊天工具栏 — Provider 快速切换 + 功能面板入口 -->
         <div class="chat-toolbar" id="chat-toolbar">
             <div class="toolbar-left">
-                <label class="toolbar-field">
+                <div class="toolbar-field">
                     <span class="toolbar-label">Provider</span>
-                    <select id="provider-select" class="toolbar-select" title="切换当前会话的大模型 Provider">
-                        <option value="">默认 Provider</option>
-                    </select>
-                </label>
+                    <div class="provider-picker" id="provider-picker" title="切换当前会话的模型配置"></div>
+                </div>
                 <button id="provider-edit-btn" class="toolbar-action-btn" title="在设置面板中编辑 Provider 配置">编辑</button>
             </div>
             <div class="toolbar-right">

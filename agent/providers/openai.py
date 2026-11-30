@@ -82,6 +82,8 @@ class OpenAIModel:
         provider_id: str = "openai",
         supports_reasoning: bool = True,
         capabilities: list[str] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        reasoning_effort: str = "",
     ) -> None:
         """初始化 OpenAI 兼容模型适配器
 
@@ -99,6 +101,11 @@ class OpenAIModel:
             capabilities: provider 能力列表（Stage 7.8 新增），None 时按
                           supports_reasoning 派生为 ["reasoning", "tools", "streaming"]
                           或 ["tools", "streaming"]。供 model-tool-routing 等模块查询
+            extra_headers: 附加请求头（如 OpenCode Go 的 x-opencode-session），
+                          每个会话使用稳定 ID
+            reasoning_effort: 已翻译好的 reasoning_effort 取值（由 factory 按
+                              provider 把 low/medium/high 换算得到，如 DeepSeek 的
+                              low/high/max），空字符串表示不下发该参数
         """
         self.model = model
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
@@ -108,6 +115,8 @@ class OpenAIModel:
         self.idle_timeout = idle_timeout
         self.provider_id = provider_id  # 暴露给 model-tool-routing
         self.supports_reasoning = supports_reasoning
+        self.extra_headers = dict(extra_headers or {})
+        self.reasoning_effort = reasoning_effort or ""
         # Stage 7.8: 暴露 capabilities 实例属性 — 对标 Cline ProviderManifest.capabilities
         if capabilities is not None:
             self.capabilities = list(capabilities)
@@ -141,6 +150,8 @@ class OpenAIModel:
         }
         if self.base_url:
             kwargs["base_url"] = self.base_url
+        if self.extra_headers:
+            kwargs["default_headers"] = self.extra_headers
         return AsyncOpenAI(**kwargs)
 
     async def stream(
@@ -233,6 +244,11 @@ class OpenAIModel:
         if request.tools:
             kwargs["tools"] = tools_to_openai(request.tools)
             kwargs["tool_choice"] = request.options.get("tool_choice", "auto")
+
+        # 思考强度 — 仅当 Provider 配置了 reasoning_effort 时下发，
+        # 避免对不支持该参数的模型（如普通 chat 模型）造成 400 报错
+        if self.reasoning_effort:
+            kwargs["reasoning_effort"] = self.reasoning_effort
 
         # 合并额外选项
         extra_options = request.options.get("model_options", {})

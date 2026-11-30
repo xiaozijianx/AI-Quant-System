@@ -131,6 +131,16 @@ BUILTIN_PROVIDER_DEFAULTS: dict[str, ProviderDefaults] = {
             ProviderCapability.PROMPT_CACHE,
         ],
     ),
+    "opencode": ProviderDefaults(
+        provider_id="opencode",
+        base_url="https://opencode.ai/zen/go/v1",
+        default_model_id="deepseek-v4.1-flash",
+        supports_reasoning=True,
+        env_key="OPENCODE_API_KEY",
+        # OpenCode Go: OpenAI 兼容, 需要 x-opencode-session 请求头
+        capabilities=[ProviderCapability.REASONING, ProviderCapability.TOOLS,
+                      ProviderCapability.STREAMING],
+    ),
     "openai-native": ProviderDefaults(
         provider_id="openai-native",
         base_url="",
@@ -195,6 +205,85 @@ def list_supported_providers() -> list[str]:
     return list(BUILTIN_PROVIDER_DEFAULTS.keys())
 
 
+# ============================================================================
+# 思考强度归一化 — 前端与配置只给「低/中/高」，厂商差异在本表内消化
+# ============================================================================
+
+# 结构: provider_id -> (参数名, {归一化档位: 厂商取值})
+#   参数名 "reasoning_effort": 直接放进请求体
+#   参数名 "thinking_budget":  走 extra_body.enable_thinking + thinking_budget
+#   取值 None: 该厂商没有思考参数，前端不展示该配置项
+# 新增厂商只需在此表加一行，适配器与前端都不用改
+THINKING_PROFILES: dict[str, tuple[str, dict[str, Any]] | None] = {
+    # DeepSeek 官方 reasoning_effort 实际可选 low / high / max
+    # （文档映射表里 minimal→low、medium→high），因此归一化三档按 low/high/max 打包，
+    # 避免「中」与「高」下发同一个值而看不出区别
+    "deepseek": ("reasoning_effort", {"low": "low", "medium": "high", "high": "max"}),
+    # Qwen 走 extra_body 的思考预算（token 数），厂商未定义档位数值，
+    # 暂定 2K / 8K / 32K，需要调整只改这里
+    "qwen": ("thinking_budget", {"low": 2048, "medium": 8192, "high": 32768}),
+    # OpenAI 系 reasoning_effort 与归一化档位同名
+    "openai": ("reasoning_effort", {"low": "low", "medium": "medium", "high": "high"}),
+    "openai-native": ("reasoning_effort", {"low": "low", "medium": "medium", "high": "high"}),
+    # OpenCode Go 是 OpenAI 兼容网关，按下发 reasoning_effort 处理
+    "opencode": ("reasoning_effort", {"low": "low", "medium": "medium", "high": "high"}),
+    "openai-compatible": ("reasoning_effort", {"low": "low", "medium": "medium", "high": "high"}),
+    # 无思考参数的厂商
+    "moonshot": None,
+    "zhipu": None,
+}
+
+# 未登记的 provider 按 OpenAI 兼容协议处理（与旧行为一致）
+_DEFAULT_THINKING_PROFILE: tuple[str, dict[str, Any]] = (
+    "reasoning_effort",
+    {"low": "low", "medium": "medium", "high": "high"},
+)
+
+
+def resolve_thinking_profile(
+    provider_id: str,
+) -> tuple[str, dict[str, Any]] | None:
+    """返回 provider 的思考参数档案 — 未登记按 OpenAI 兼容处理
+
+    Returns:
+        (参数名, {档位: 厂商取值})；None 表示该厂商不支持思考参数
+    """
+    if provider_id in THINKING_PROFILES:
+        return THINKING_PROFILES[provider_id]
+    return _DEFAULT_THINKING_PROFILE
+
+
+def resolve_thinking_style(provider_id: str) -> str:
+    """返回 provider 的思考参数名 — 前端据此判断是否展示思考强度选项
+
+    Returns:
+        "reasoning_effort" / "thinking_budget"；"" 表示该厂商没有思考参数
+    """
+    profile = resolve_thinking_profile(provider_id)
+    return profile[0] if profile else ""
+
+
+def translate_thinking(
+    provider_id: str, level: str,
+) -> tuple[str, Any] | None:
+    """把归一化档位翻译成厂商参数 — 厂商差异只在此处出现
+
+    Args:
+        provider_id: provider 标识
+        level: 归一化档位 low / medium / high，其余取值一律不下发
+
+    Returns:
+        (参数名, 厂商取值)；None 表示不下发思考参数
+    """
+    profile = resolve_thinking_profile(provider_id)
+    if profile is None:
+        return None
+    param_name, level_map = profile
+    if level not in level_map:
+        return None
+    return param_name, level_map[level]
+
+
 def create_model(
     provider_id: str,
     model_id: str | None = None,
@@ -248,8 +337,21 @@ def create_model(
     temperature = options.pop("temperature", 0.1)
     idle_timeout = options.pop("idle_timeout", 120)
     supports_reasoning = options.pop("supports_reasoning", defaults.supports_reasoning)
+    # 思考强度 — 只接收归一化档位 low / medium / high，由 translate_thinking
+    # 翻译成该厂商的参数名与取值后下发给适配器；未配置或厂商不支持时不下发
+    thinking_level = str(options.pop("thinking_level", "") or "")
+    thinking = translate_thinking(provider_id, thinking_level)
+    reasoning_effort = ""
+    thinking_budget = 0
+    if thinking is not None:
+        if thinking[0] == "reasoning_effort":
+            reasoning_effort = str(thinking[1])
+        elif thinking[0] == "thinking_budget":
+            thinking_budget = int(thinking[1])
     # Stage 7.8: 提取 capabilities 选项 — 默认使用 provider 默认能力
     capabilities = options.pop("capabilities", list(defaults.capabilities))
+    # OpenCode Go 等需要按会话传稳定请求头; 其他 provider 忽略
+    extra_headers = options.pop("extra_headers", None)
 
     # Qwen 走专用适配器（保持向后兼容，DashScope 的 reasoning_content 字段处理已验证）
     if provider_id == "qwen":
@@ -262,6 +364,7 @@ def create_model(
             temperature=temperature,
             idle_timeout=idle_timeout,
             capabilities=capabilities,
+            thinking_budget=thinking_budget,
         )
 
     # 其他 OpenAI 兼容 provider 走通用适配器
@@ -276,6 +379,8 @@ def create_model(
         provider_id=provider_id,
         supports_reasoning=supports_reasoning,
         capabilities=capabilities,
+        extra_headers=extra_headers,
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -321,7 +426,7 @@ def create_model_from_env() -> AgentModel:
     )
 
 
-def create_model_from_config(config) -> AgentModel:
+def create_model_from_config(config, extra_headers: dict[str, str] | None = None) -> AgentModel:
     """从 ProviderConfig 创建模型 — Stage 13.2 扩展
 
     用于前端根据 alias 选择 Provider 配置后，按该配置创建模型实例。
@@ -338,6 +443,11 @@ def create_model_from_config(config) -> AgentModel:
         options["temperature"] = config.temperature
     if config.max_tokens is not None:
         options["max_tokens"] = config.max_tokens
+    # 思考强度 — 归一化档位在这里翻译成厂商参数，适配器只负责下发已翻译好的值
+    if getattr(config, "thinking_level", ""):
+        options["thinking_level"] = config.thinking_level
+    if extra_headers:
+        options["extra_headers"] = extra_headers
 
     # 未显式配置 model_id / base_url / api_key 时传 None，让 create_model 回退到默认值/环境变量
     return create_model(

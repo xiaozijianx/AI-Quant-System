@@ -80,6 +80,7 @@ class QwenModel:
         temperature: float = 0.1,
         idle_timeout: int = _DEFAULT_IDLE_TIMEOUT,
         capabilities: list[str] | None = None,
+        thinking_budget: int = 0,
     ) -> None:
         """初始化 Qwen 模型适配器
 
@@ -93,6 +94,9 @@ class QwenModel:
             capabilities: provider 能力列表（Stage 7.8 新增），None 时默认
                           ["reasoning", "tools", "streaming"]。供 model-tool-routing
                           等模块查询模型能力
+            thinking_budget: 已翻译好的思考预算 token 数（由 factory 按 provider 把
+                            low/medium/high 换算得到），0 表示不下发；
+                            >0 时通过 extra_body 下发 enable_thinking + thinking_budget
         """
         self.model = model
         self.api_key = api_key or os.environ.get("DASHSCOPE_API_KEY", "")
@@ -100,6 +104,7 @@ class QwenModel:
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.idle_timeout = idle_timeout
+        self.thinking_budget = int(thinking_budget or 0)
         # Stage 7.8: 暴露 capabilities 实例属性 — 对标 Cline ProviderManifest.capabilities
         self.capabilities = list(capabilities) if capabilities else [
             "reasoning", "tools", "streaming",
@@ -236,6 +241,14 @@ class QwenModel:
         if request.tools:
             kwargs["tools"] = tools_to_openai(request.tools)
             kwargs["tool_choice"] = request.options.get("tool_choice", "auto")
+
+        # 思考预算 — DashScope 通过 extra_body 下发 enable_thinking + thinking_budget，
+        # 仅当配置了正数预算时启用，避免对不支持思考的模型造成 400 报错
+        if self.thinking_budget > 0:
+            kwargs["extra_body"] = {
+                "enable_thinking": True,
+                "thinking_budget": self.thinking_budget,
+            }
 
         # 合并额外选项
         extra_options = request.options.get("model_options", {})

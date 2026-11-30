@@ -1,0 +1,13 @@
+{
+  "provider_alias": "deepseek-v4.1",
+  "range_neutral_gate": true,
+  "coherence_checks": true,
+  "experience_enabled": true,
+  "max_concurrent": 2,
+  "queue_timeout_sec": 300,
+  "live_refresh_ms": 3000,
+  "demo_auto_delay_ms": 1400,
+  "tree_play_ms": 750,
+  "context_warning_pct": 80,
+  "default_bars": 100
+}

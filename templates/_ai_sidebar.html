@@ -18,9 +18,7 @@
 
     <!-- 精简工具行: Provider 切换 + 模式切换 + 新建对话 -->
     <div class="ai-sidebar-toolbar">
-        <select id="provider-select" class="ai-sidebar-select" title="切换当前会话的大模型 Provider">
-            <option value="">默认 Provider</option>
-        </select>
+        <div class="provider-picker sidebar-picker" id="provider-picker" title="切换当前会话的模型配置"></div>
         <button id="mode-toggle-btn" class="ai-sidebar-mode-btn" title="切换 Plan/Act 模式">
             <span class="mode-label" id="mode-label">Act</span>
         </button>
