@@ -13,6 +13,7 @@ import pandas as pd
 
 from services.rotation.rotation_core import concept_index_table, execute_query
 from services.rotation.table_router import state_table
+from .loaders import load_close as _load_close  # noqa: E402
 from .eval_scope import stage_expr, state_source
 from .events import (EVENT_FAMILY, PARAM_SET, PRODUCTION_EVENT_VERSION, SIGNAL_START,
                      load_events)
@@ -38,24 +39,6 @@ def _load_panel(start: str, end: str) -> pd.DataFrame:
     df["concept_code"] = df["concept_code"].astype(str)
     df["breadth_up_ratio"] = pd.to_numeric(df["breadth_up_ratio"], errors="coerce")
     return df
-
-
-def _load_close(start: str, end: str) -> pd.DataFrame:
-    rows = execute_query(
-        f"""
-        SELECT trade_date, concept_code, close_idx
-        FROM {concept_index_table()}
-        WHERE trade_date BETWEEN %s AND %s AND close_idx > 0
-        """,
-        (start, end),
-    )
-    df = pd.DataFrame.from_records(rows)
-    if df.empty:
-        return pd.DataFrame()
-    df["trade_date"] = df["trade_date"].astype(str).str[:10]
-    df["concept_code"] = df["concept_code"].astype(str)
-    df["close_idx"] = pd.to_numeric(df["close_idx"], errors="coerce")
-    return df.pivot(index="trade_date", columns="concept_code", values="close_idx").sort_index()
 
 
 def _series_map(df: pd.DataFrame, col: str) -> Dict[str, pd.Series]:

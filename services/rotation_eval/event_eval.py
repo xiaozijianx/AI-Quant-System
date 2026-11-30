@@ -20,6 +20,7 @@ from services.rotation.rotation_core import (
     member_set_eval_start,
 )
 from services.rotation.table_router import rotation_table, state_table
+from .loaders import load_close as _load_close  # noqa: E402
 from .eval_scope import stage_expr, state_source
 from .events import (EVENT_FAMILY, PARAM_SET, PRODUCTION_EVENT_VERSION, SIGNAL_START,
                      load_events)
@@ -103,24 +104,6 @@ def _load_signal_panel(start: str, end: str) -> pd.DataFrame:
     df["trend_up"] = df["trend_state"].astype(str).isin(["leading", "improving"]).astype(float)
     df["breadth_up_chg"] = df.groupby("concept_code")["breadth_up_ratio"].diff()
     return df
-
-
-def _load_close(start: str, end: str) -> pd.DataFrame:
-    rows = execute_query(
-        f"""
-        SELECT trade_date, concept_code, close_idx
-        FROM {concept_index_table()}
-        WHERE trade_date BETWEEN %s AND %s AND close_idx > 0
-        """,
-        (start, end),
-    )
-    df = pd.DataFrame.from_records(rows)
-    if df.empty:
-        return pd.DataFrame()
-    df["trade_date"] = df["trade_date"].astype(str).str[:10]
-    df["concept_code"] = df["concept_code"].astype(str)
-    df["close_idx"] = pd.to_numeric(df["close_idx"], errors="coerce")
-    return df.pivot(index="trade_date", columns="concept_code", values="close_idx").sort_index()
 
 
 # ============================================================
