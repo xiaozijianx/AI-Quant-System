@@ -423,50 +423,8 @@ def history(days: int = 30) -> List[Dict[str, Any]]:
         return []
 
 
-def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any]:
-    end = str(end)[:10] if end else None
-    if not end:
-        row = execute_query(
-            "SELECT MAX(trade_date) AS d FROM rotation_score_daily")[0]
-        end = str(row["d"])[:10] if row and row["d"] else None
-    if not end:
-        return {"ok": False, "message": "无三轴数据"}
-
-    all_dates = _dates(end, max(MAX_WINDOW, days))
-    if len(all_dates) < 20:
-        return {"ok": False, "message": f"三轴数据不足({len(all_dates)} 日)"}
-    dates = all_dates[-min(days, len(all_dates)):]
-
-    ax = _load_axes(all_dates)
-    rt = _load_returns(all_dates)
-    if ax.empty or rt.empty:
-        return {"ok": False, "message": "三轴或行情数据为空"}
-
-    dfw = ax.merge(rt, on=["d", "concept_code"], how="left")
-    dfw["strength_pct"] = pd.to_numeric(dfw["strength_pct"], errors="coerce")
-    dfw["opp_stored"] = pd.to_numeric(dfw["opp_stored"], errors="coerce")
-    dfw["risk_pct"] = pd.to_numeric(dfw["risk_pct"], errors="coerce")
-    dfw["ret5"] = pd.to_numeric(dfw["ret5"], errors="coerce")
-    dfw["mdd5"] = pd.to_numeric(dfw["mdd5"], errors="coerce")
-    dfw = dfw[dfw["ret5"].notna()].copy()
-    if dfw.empty:
-        return {"ok": False, "message": "无可对齐的未来收益样本"}
-
-    # 超额收益: 相对当日截面均值（机会轴与矩阵统一用它, 不混用绝对收益）
-    dfw["excess5"] = dfw["ret5"] - dfw.groupby("d")["ret5"].transform("mean")
-    dfw["tag"] = dfw["decision_tag"].where(dfw["decision_tag"].astype(str).str.len() > 0)
-    dfw = dfw.reset_index(drop=True)
-
-    # ---- 结构机会口径（参考, 不进 gate）----
-    # Q7 的原生问题是"未来 N 日会不会上行迁移", 收益口径问的是"未来 5 日涨不涨";
-    # 两个数分开摆, 避免把"结构上行概率高"误读成"能赚钱"。
-    st_all = _load_stages(all_dates)
-    if not st_all.empty:
-        dfw = dfw.merge(st_all.rename(columns={"stage": "stage11"}),
-                        on=["d", "concept_code"], how="left")
-    else:
-        dfw["stage11"] = None
-
+def _opportunity_structure(dfw: pd.DataFrame, st_all: pd.DataFrame) -> Dict[str, Any]:
+    """机会轴实时复算 + 结构口径(参考项) + 可识别性判定。"""
     # 机会轴必须**按当前定义实时复算**: rotation_score_daily.opportunity_pct 在
     # 2026-11 之前写的是旧定义(截面排名, 均值 0.06~0.08), 与当前概率定义相关性≈0;
     # 直接拿历史列做验收等于在验一个已经退役的口径。风险/强度两轴经抽样核对
@@ -541,15 +499,12 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
         "note": (f"gate 判据: 机会分对'未来 {STAGE_HORIZON} 日是否上行迁移'的 AUC >= "
                  f"{STRUCT_AUC_MIN:.2f}(Q7 定稿口径), 且 60/120/160 日至少 2 窗达标"),
     })
+    return {"structure": structure, "drift": drift,
+            "opp_identifiable": opp_identifiable, "opp_distinct": opp_distinct}
 
-    df = dfw[dfw["d"] >= dates[0]].copy()
 
-    n = int(len(df))
-    tagged = int(df["tag"].notna().sum())
-    tag_coverage = round(tagged / n, 4) if n else 0.0
-    formal_from = dates[-FORMAL_DAYS] if len(dates) >= FORMAL_DAYS else dates[0]
-    formal = df[df["d"] >= formal_from]
-
+def _correlation_block(df: pd.DataFrame, n: int) -> Dict[str, Any]:
+    """三轴共动: 池化 + 日内两种口径, 豁免对不计入 gate。"""
     corr = {
         "strength_pct_vs_risk_pct": {
             "corr": _spearman(df["strength_pct"], df["risk_pct"]), "n": n},
@@ -605,6 +560,80 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
         "note": ("强档同时带有强度与回撤风险, 日内同涨同跌属正常; 池化值低于日内值说明"
                  "这种共动在整段样本里被时间维度平均掉了, 不能只看池化。"),
     }
+    return {"corr": corr, "corr_max": corr_max,
+            "correlation_pass": correlation_pass,
+            "corr_basis": corr_basis, "gate_pairs": gate_pairs,
+            "daily": daily, "dailies": dailies}
+
+
+def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any]:
+    end = str(end)[:10] if end else None
+    if not end:
+        row = execute_query(
+            "SELECT MAX(trade_date) AS d FROM rotation_score_daily")[0]
+        end = str(row["d"])[:10] if row and row["d"] else None
+    if not end:
+        return {"ok": False, "message": "无三轴数据"}
+
+    all_dates = _dates(end, max(MAX_WINDOW, days))
+    if len(all_dates) < 20:
+        return {"ok": False, "message": f"三轴数据不足({len(all_dates)} 日)"}
+    dates = all_dates[-min(days, len(all_dates)):]
+
+    ax = _load_axes(all_dates)
+    rt = _load_returns(all_dates)
+    if ax.empty or rt.empty:
+        return {"ok": False, "message": "三轴或行情数据为空"}
+
+    dfw = ax.merge(rt, on=["d", "concept_code"], how="left")
+    dfw["strength_pct"] = pd.to_numeric(dfw["strength_pct"], errors="coerce")
+    dfw["opp_stored"] = pd.to_numeric(dfw["opp_stored"], errors="coerce")
+    dfw["risk_pct"] = pd.to_numeric(dfw["risk_pct"], errors="coerce")
+    dfw["ret5"] = pd.to_numeric(dfw["ret5"], errors="coerce")
+    dfw["mdd5"] = pd.to_numeric(dfw["mdd5"], errors="coerce")
+    dfw = dfw[dfw["ret5"].notna()].copy()
+    if dfw.empty:
+        return {"ok": False, "message": "无可对齐的未来收益样本"}
+
+    # 超额收益: 相对当日截面均值（机会轴与矩阵统一用它, 不混用绝对收益）
+    dfw["excess5"] = dfw["ret5"] - dfw.groupby("d")["ret5"].transform("mean")
+    dfw["tag"] = dfw["decision_tag"].where(dfw["decision_tag"].astype(str).str.len() > 0)
+    dfw = dfw.reset_index(drop=True)
+
+    # ---- 结构机会口径（参考, 不进 gate）----
+    # Q7 的原生问题是"未来 N 日会不会上行迁移", 收益口径问的是"未来 5 日涨不涨";
+    # 两个数分开摆, 避免把"结构上行概率高"误读成"能赚钱"。
+    st_all = _load_stages(all_dates)
+    if not st_all.empty:
+        dfw = dfw.merge(st_all.rename(columns={"stage": "stage11"}),
+                        on=["d", "concept_code"], how="left")
+    else:
+        dfw["stage11"] = None
+
+    # ---- 机会轴实时复算 + 结构口径 ----
+    _opp = _opportunity_structure(dfw, st_all)
+    structure = _opp["structure"]
+    drift = _opp["drift"]
+    opp_identifiable = _opp["opp_identifiable"]
+    opp_distinct = _opp["opp_distinct"]
+
+    df = dfw[dfw["d"] >= dates[0]].copy()
+
+    n = int(len(df))
+    tagged = int(df["tag"].notna().sum())
+    tag_coverage = round(tagged / n, 4) if n else 0.0
+    formal_from = dates[-FORMAL_DAYS] if len(dates) >= FORMAL_DAYS else dates[0]
+    formal = df[df["d"] >= formal_from]
+
+    # ---- 三轴共动 ----
+    _corr = _correlation_block(df, n)
+    corr = _corr["corr"]
+    corr_max = _corr["corr_max"]
+    correlation_pass = _corr["correlation_pass"]
+    corr_basis = _corr["corr_basis"]
+    gate_pairs = _corr["gate_pairs"]
+    daily = _corr["daily"]
+    dailies = _corr["dailies"]
 
     # ---- 入口统计（全样本）----
     up_abs = (df["ret5"] > 0).astype(int).to_numpy()
