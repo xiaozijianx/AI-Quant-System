@@ -32,7 +32,6 @@ if str(ROOT) not in sys.path:
 
 from services.rotation.rotation_core import execute_query, get_connection  # noqa: E402
 from services.rotation_state.versions import MAIN as STATE_VERSION  # noqa: E402
-from services.rotation_state.versions import is_hmm  # noqa: E402
 
 # 事件口径随状态口径走: hmm11 下读 evt_v7, 否则 evt_v6
 EVENT_VERSION = "evt_v7"

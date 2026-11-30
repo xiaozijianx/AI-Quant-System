@@ -24,7 +24,7 @@ from services.rotation_state.state_roles import (
 from services.rotation_state.stage_hmm import (
     STAGE_KEYS as _K, STAGE_LABELS as _L)
 from services.rotation_state.versions import (
-    STATE_MAIN, MAIN as STATE_VERSION, is_hmm)
+    STATE_MAIN, MAIN as STATE_VERSION)
 
 HMM_KEYS = sorted(HMM_LADDER, key=lambda s: HMM_RANK[s])
 # state_name_stable 存中文名, 计算强弱序前要先折回英文键

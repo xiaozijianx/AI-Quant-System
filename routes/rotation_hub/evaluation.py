@@ -306,7 +306,7 @@ def evaluation_state_model():
     的数字当作当前模型展示。
     """
     try:
-        from services.rotation_state.versions import is_hmm, MAIN as STATE_VERSION
+        from services.rotation_state.versions import MAIN as STATE_VERSION
         rows = execute_query(
             """
             SELECT model_version, label_version, horizon, train_start,
@@ -425,7 +425,6 @@ def evaluation_ml(
             rows = execute_query(f"SELECT MAX(trade_date) AS d FROM {state_table()}")
             d = str(rows[0]["d"])[:10] if rows and rows[0]["d"] else None
         payload = load_ml_signals(d, signal_type)
-        from services.rotation_state.versions import is_hmm
         # 11 档下启动/退潮由 Q3b/Q4b 的状态分布投影给出, 没有独立的 start/ebb
         # 分类模型; 这里若不过滤, 列表会把六档时代的 logit_start/hgb_start 当成
         # "可用的第二信号源"展示, 属于旧口径残留。

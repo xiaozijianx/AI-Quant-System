@@ -26,7 +26,6 @@ from services.rotation_state.state_roles import (  # noqa: F401  (re-export)
     members as role_members,
 )
 from services.rotation_state.versions import MAIN as STATE_VERSION
-from services.rotation_state.versions import is_hmm
 
 # ---- 六档(既有口径, 回滚用) ----
 TARGET_EVENTS_SIX: Dict[str, Tuple[str, ...]] = {

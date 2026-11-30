@@ -37,11 +37,11 @@ class TestVersionAndStages(unittest.TestCase):
         self.assertEqual(v.STATE_MAIN, "hmm11")
         self.assertEqual(v.MAIN, "hmm11")
         self.assertEqual(v.STATE_VERSION, "hmm11")
-        self.assertEqual(v.KNOWN_VERSIONS, ("hmm11",))
-        self.assertFalse(v.SHADOW)
-        self.assertTrue(v.is_hmm())
-        self.assertFalse(v.is_six_stage())
-        self.assertFalse(v.b1_main_enabled())
+        self.assertEqual(v.HMM_VERSION, "hmm11")
+        # 2026-11-30 结构清理: 恒真/恒假的兼容壳(is_hmm 等)已删除, 不再对外暴露
+        for gone in ("is_hmm", "is_six_stage", "b1_main_enabled",
+                     "KNOWN_VERSIONS", "SHADOW", "PROD_VERSION", "B1_VERSION"):
+            self.assertFalse(hasattr(v, gone), gone)
 
     def test_eleven_stages_and_labels(self):
         from services.rotation_state.stage_hmm import STAGE_KEYS, STAGE_LABELS

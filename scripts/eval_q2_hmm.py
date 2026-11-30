@@ -33,7 +33,6 @@ import pandas as pd  # noqa: E402
 
 from services.rotation_ml import state_model as sm  # noqa: E402
 from services.rotation_state.hmm_state import SAMPLE_START  # noqa: E402
-from services.rotation_state.versions import is_hmm  # noqa: E402
 
 MODEL_ROOT = ROOT / "data" / "models"
 

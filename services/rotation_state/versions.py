@@ -10,46 +10,16 @@ HMM 11 档（位置 x 行为）。2026-11-28 用户决定「旧的不要了，�
 - 状态版本唯一值：``hmm11``（trade_rotation_state_stage_v2.state_version）；
 - 旧版本（state_b1 / state_v2）的代码与数据已删除，回滚只能 checkout 历史提交。
 
-保留 ``is_hmm()`` 等函数名只是为了让调用方无需一次性改名；它们恒为 True/False，
-不再有分支意义。
+2026-11-30 结构清理：``is_hmm()`` / ``is_six_stage()`` / ``b1_main_enabled()``
+等恒真/恒假的兼容壳已删除（生产代码无调用方），调用方直接用常量即可。
 """
 from __future__ import annotations
 
-from typing import Tuple
-
-# 唯一状态口径
+# 唯一状态口径；STATE_VERSION 为历史呼叫方的命名，值相同。
 STATE_MAIN: str = "hmm11"
 MAIN: str = "hmm11"
 HMM_VERSION: str = "hmm11"
-
-# 兼容旧名字：调用方传入的版本号一律按当前口径处理
-PROD_VERSION: str = "hmm11"
 STATE_VERSION: str = "hmm11"
-B1_VERSION: str = "state_b1"
 
-KNOWN_VERSIONS: Tuple[str, ...] = (HMM_VERSION,)
-SHADOW: Tuple[str, ...] = ()
-
+# 口径名 → 展示文案（日志/健康检查用）
 LABELS = {HMM_VERSION: "HMM11档"}
-
-B1_MAIN: bool = False
-
-
-def is_hmm(version: str = "") -> bool:
-    """恒为 True：系统只有 HMM 11 档一套状态口径。"""
-    return True
-
-
-def is_six_stage(version: str = "") -> bool:
-    """恒为 False：六阶段定义已删除。"""
-    return False
-
-
-def b1_main_enabled() -> bool:
-    """恒为 False：B1 复合标签已删除。"""
-    return False
-
-
-def describe() -> str:
-    """一行说明当前口径，便于日志与健康检查。"""
-    return f"state_main={STATE_MAIN}(HMM11档) stage_version={MAIN}"

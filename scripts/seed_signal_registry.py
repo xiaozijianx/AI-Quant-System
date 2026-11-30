@@ -19,7 +19,6 @@ from psycopg2.extras import Json, execute_values  # noqa: E402
 
 from services.rotation.rotation_core import get_connection  # noqa: E402
 from services.rotation_hub.signal_registry import REGISTRY_TABLE, ensure_table  # noqa: E402
-from services.rotation_state.versions import is_hmm  # noqa: E402
 
 # signal_key, question, algorithm, target, horizon, scale, status, is_primary,
 # source_table, source_field, source_filter, owner_stage, evidence
