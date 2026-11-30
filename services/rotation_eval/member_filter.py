@@ -91,20 +91,7 @@ def _load_confidence(dates: List[str], version: str) -> Dict[str, Dict[tuple, fl
     return out
 
 
-def _load_limit_up(dates: List[str]) -> Dict[str, set]:
-    if not dates:
-        return {}
-    rows = execute_query(
-        """
-        SELECT trade_date, stock_code FROM dragon_limit_up_daily
-        WHERE trade_date::text = ANY(%s) AND is_strict_limit_up = TRUE
-        """,
-        (dates,),
-    )
-    out: Dict[str, set] = {}
-    for r in rows:
-        out.setdefault(str(r["trade_date"])[:10], set()).add(str(r["stock_code"]))
-    return out
+from .loaders import load_limit_up as _load_limit_up
 
 
 def _load_leaders(dates: List[str]) -> Dict[str, Dict[str, str]]:
