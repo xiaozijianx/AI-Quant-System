@@ -95,6 +95,11 @@ from .precompute import (  # noqa: F401  (旧接口 re-export: 常量+先验/回
     _q4c_stage_rate,
 )
 from .card_post import Q7_WEIGHTS, post_process  # noqa: F401  (Q7_WEIGHTS 旧接口 re-export)
+from .card_store import (  # noqa: F401  (旧接口 re-export: 表名/建表/写入)
+    OUT_TABLE, SIGNAL_TABLE, SIGNAL_WRITE_TABLE, CARD_ADD_COLUMNS, ensure_table, save_day, _save_signals,
+)
+from .card_config import CARD_EVENT_VERSION, CARD_START_EVENTS, P5_VERSIONS  # noqa: F401  (外部导入兼容)
+from .card_inputs import CardContext, build_context  # noqa: F401  (取数层已拆出: 本模块只做计算/编排)
 
 # Q7 机会(2026-11-15 定口径): 事件门控, 稀疏输出, 不再铺满全市场。
 # 复核依据(六档期): 事件口径全量覆盖 11.8%, 事件内头部超额 +1.58pp; 按来源拆开,
@@ -167,8 +172,6 @@ def _event_target_map() -> Dict[str, Tuple[str, ...]]:
 
 # Q3a 主口径 = 当日启动事件。6 档下只有 E1(低位异动);
 # 11 档下"启动"按走高定义, E1 与 E5(破位反转) 都指向 low_shift, 二者合并即当期启动。
-CARD_EVENT_VERSION = "evt_v7"
-CARD_START_EVENTS = ("E1", "E5")
 
 
 def _label(stage: Any) -> Any:
@@ -179,9 +182,6 @@ def _label(stage: Any) -> Any:
     return table.get(str(stage), stage)
 
 
-from .card_store import (  # noqa: F401  (旧接口 re-export: 表名/建表/写入)
-    OUT_TABLE, SIGNAL_TABLE, SIGNAL_WRITE_TABLE, CARD_ADD_COLUMNS, ensure_table, save_day, _save_signals,
-)
 
 
 
@@ -192,8 +192,6 @@ def _json(v: Any) -> Dict[str, Any]:
     return {}
 
 
-from .card_config import CARD_EVENT_VERSION, CARD_START_EVENTS, P5_VERSIONS  # noqa: F401  (外部导入兼容)
-from .card_inputs import CardContext, build_context  # noqa: F401  (取数层已拆出: 本模块只做计算/编排)
 def _climax(prior3: Dict[str, float], stage: str, heat: float,
             crowd: float, break_pct: float) -> Tuple[float, str]:
     # 11 档里"高潮"是多档集合（climax + 高位冲高），按角色求和
