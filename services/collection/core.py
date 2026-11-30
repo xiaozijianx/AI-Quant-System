@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Iterator, List, Optional
@@ -227,15 +228,54 @@ if _CONCEPT_CASE_DIR:
 if _LEADER_CASE_DIR:
     JOBS.append({"id": "leader", "name": "龙头数据准备", "description": "涨停统计 / 龙头榜单 (CASE-A5)", "script": _LEADER_CASE_DIR / "run_daily.py"})
 
-_GROUP_BASIC_JOBS = ["market", "sector", "concept", "leader"]
+JOBS.append({
+    "id": "rotation_close",
+    "name": "轮动收盘刷新",
+    "description": "成员快照 / 微观结构特征 / v3 概念链路 / 事件 / 点火 / ML / 三分 / P5 / 阶段转移 / Q5b 质量 / 漏跑补齐（手动）",
+    "script": PROJECT_ROOT / "scripts" / "run_rotation_close.py",
+})
+
+JOBS.append({
+    "id": "dragon_micro",
+    "name": "龙虎微观数据-每日",
+    "description": "触板/炸板/首封/开板/封单 + 龙虎榜/两融/北向（高价值稳定数据）",
+    "script": PROJECT_ROOT / "scripts" / "collect_dragon_micro.py",
+    "args": ["--daily"],
+})
+
+JOBS.append({
+    "id": "dragon_micro_rebuild",
+    "name": "龙虎微观数据-重建",
+    "description": "2025-01 起全量重建触板/炸板与盘中明细（存量, 不进一键组）",
+    "script": PROJECT_ROOT / "scripts" / "collect_dragon_micro.py",
+    "args": ["--rebuild"],
+})
+
+JOBS.append({
+    "id": "dragon_micro_enrich",
+    "name": "龙虎微观数据-增强",
+    "description": "池子/千股千评/概念资金流/赚钱效应（接口不稳定, 只做手动, 不进每日路线）",
+    "script": PROJECT_ROOT / "scripts" / "collect_dragon_micro.py",
+    "args": ["--enrich"],
+})
+
+_GROUP_BASIC_JOBS = ["market", "sector", "concept", "leader", "dragon_micro",
+                     "rotation_close"]
 
 _GROUP_AUX_JOBS = ["financial", "macro", "news", "report", "catalyst", "calendar"]
+
+# 全部任务: 显式列出顺序, 保证 dragon_micro 在 rotation_close 之前
+_GROUP_ALL_JOBS = [
+    "market", "financial", "macro", "news", "report", "calendar", "catalyst",
+    "sector", "concept", "leader", "dragon_micro", "rotation_close",
+    "dragon_micro_rebuild", "dragon_micro_enrich",
+]
 
 GROUPS = [
     {
         "id": "basic",
         "name": "基础数据一键采集",
-        "description": "行情数据、板块数据、概念数据、龙头数据",
+        "description": "行情数据、板块数据、概念数据、龙头数据、龙虎微观数据、轮动收盘刷新",
         "jobs": _GROUP_BASIC_JOBS,
     },
     {
@@ -248,7 +288,7 @@ GROUPS = [
         "id": "all",
         "name": "全部数据一键采集",
         "description": "按顺序采集全部数据任务",
-        "jobs": "__all__",
+        "jobs": _GROUP_ALL_JOBS,
     },
 ]
 
@@ -259,12 +299,15 @@ def _resolve_group_jobs(group: dict) -> list:
         group: 任务组配置字典
 
     返回:
-        JOBS 中匹配的任务字典列表; jobs 配置为 "__all__" 时返回全部任务
+        JOBS 中匹配的任务字典列表; jobs 配置为 "__all__" 时返回全部任务。
+        组内顺序严格按 group["jobs"] 排列, 不能按 JOBS 定义顺序,
+        否则 dragon_micro/rotation_close 这类有依赖的任务会跑反。
     """
     ids = group.get("jobs")
     if ids == "__all__":
         return list(JOBS)
-    return [j for j in JOBS if j["id"] in (ids or [])]
+    by_id = {j["id"]: j for j in JOBS}
+    return [by_id[j] for j in (ids or []) if j in by_id]
 
 def _resolve_script(script: Path) -> Path:
     """确保脚本路径存在."""
@@ -302,6 +345,34 @@ def _safe_json_dumps(obj) -> str:
 
     return json.dumps(_clean(obj), ensure_ascii=False)
 
+def _trigger_hotspot() -> None:
+    """基础采集完成后触发题材识别.
+
+    走主进程的内部 API, 而不是子进程脚本: 这样 Agent 的会话能写入共享的
+    SessionManager, 前端 AI 助手的历史对话里可以看到完整的工具调用过程。
+    """
+    if os.environ.get("HOTSPOT_AUTO_RUN", "1") == "0":
+        return
+    port = os.environ.get("APP_ACTUAL_PORT") or os.environ.get("DASHBOARD_PORT", "7865")
+    url = f"http://127.0.0.1:{port}/api/hotspot/run"
+
+    def _worker() -> None:
+        try:
+            req = urllib.request.Request(
+                url,
+                data=b"{}",
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=900) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+            _append_log("success", f"题材识别完成: {body[:300]}")
+        except Exception as e:
+            _append_log("error", f"题材识别触发失败: {e}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
 def _run_job(job_id: str, q: queue.Queue) -> None:
     """在后台线程中运行采集脚本, 把输出发到队列并更新全局状态."""
     job = next((j for j in JOBS if j["id"] == job_id), None)
@@ -329,13 +400,15 @@ def _run_job(job_id: str, q: queue.Queue) -> None:
         env["PYTHONIOENCODING"] = "utf-8"
         # 强制子进程无缓冲输出, 这样页面能实时看到 print 日志
         env["PYTHONUNBUFFERED"] = "1"
+        # miniQMT 已停用, 子脚本一律走本地 datadir (sitecustomize 默认也开, 这里显式兜底)
+        env["QMT_LOCAL"] = "1"
         # Windows 上避免 Ctrl+C 传给子进程
         creationflags = 0
         if sys.platform == "win32":
             creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
 
         proc = subprocess.Popen(
-            [sys.executable, str(script_path)],
+            [sys.executable, str(script_path)] + list(job.get("args") or []),
             cwd=str(script_path.parent),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -373,6 +446,9 @@ def _run_job(job_id: str, q: queue.Queue) -> None:
                 "elapsed": elapsed,
             }
             _save_history(history)
+            # 龙头数据准备完成后自动跑题材识别 (用户点单任务或基础一键采集都会触发)
+            if job_id == "leader":
+                _trigger_hotspot()
         else:
             with _state_lock:
                 was_stopped = _stop_requested
@@ -438,12 +514,14 @@ def _run_group(group_id: str, q: queue.Queue) -> None:
             env["PYTHONUTF8"] = "1"
             env["PYTHONIOENCODING"] = "utf-8"
             env["PYTHONUNBUFFERED"] = "1"
+            # miniQMT 已停用, 子脚本一律走本地 datadir (sitecustomize 默认也开, 这里显式兜底)
+            env["QMT_LOCAL"] = "1"
             creationflags = 0
             if sys.platform == "win32":
                 creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
 
             proc = subprocess.Popen(
-                [sys.executable, str(script_path)],
+                [sys.executable, str(script_path)] + list(job.get("args") or []),
                 cwd=str(script_path.parent),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -505,6 +583,9 @@ def _run_group(group_id: str, q: queue.Queue) -> None:
                 "elapsed": total_elapsed,
             }
             _save_history(history)
+            # 基础/全部一键采集完成后触发一次 (组内 leader 已跑完)
+            if group_id in ("basic", "all"):
+                _trigger_hotspot()
     except Exception as e:
         q.put(("error", f"执行异常: {e}"))
         _append_log("error", f"执行异常: {e}")
