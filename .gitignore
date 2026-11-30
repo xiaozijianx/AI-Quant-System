@@ -39,3 +39,11 @@ services/pa_analysis/records_616/
 # .tmp/ 是排查与拆分时的临时脚本/快照（probe/patch/audit/smoke 等），
 # 页面与日更链路不得依赖它；生产用的生成器一律放 scripts/ 并挂进链路。
 .tmp/
+
+# outputs/ 是运行产物(报告/回测/快照), 体积大且每次运行都变, 不入库;
+# 需要留存的历史样本请导出到 docs/ 或 data/ 下并说明来源。
+outputs/
+
+# 仓库根目录的一次性排查脚本(历史遗留), 新脚本请放 .tmp/ 或 scripts/
+/tmp_*.py
+/tmp_*.json
