@@ -95,6 +95,22 @@ from .precompute import (  # noqa: F401  (旧接口 re-export: 常量+先验/回
     _q4c_stage_rate,
 )
 from .card_post import Q7_WEIGHTS, post_process  # noqa: F401  (Q7_WEIGHTS 旧接口 re-export)
+from .card_rules import (  # noqa: F401  (规则常量/纯函数已拆出, 旧路径 re-export)
+    _STAGE_UP3_HMM,
+    _STAGE_DOWN3_HMM,
+    _EVENT_UP3_HMM,
+    _EVENT_DOWN3_HMM,
+    _UP3_BASE_HMM,
+    Q3B_TARGET,
+    Q4B_TARGET,
+    Q7_GATE_SOURCES,
+    Q7_WATCH_SOURCES,
+    Q7_AUDIT_TEXT,
+    _EVENT_TARGET_CACHE,
+    _event_target_map,
+    _json,
+    _climax,
+)
 from .card_store import (  # noqa: F401  (旧接口 re-export: 表名/建表/写入)
     OUT_TABLE, SIGNAL_TABLE, SIGNAL_WRITE_TABLE, CARD_ADD_COLUMNS, ensure_table, save_day, _save_signals,
 )
@@ -109,15 +125,7 @@ from .card_inputs import CardContext, build_context  # noqa: F401  (取数层已
 # 11 档(2026-11-27): E1 的状态迁移 AUC 0.495、对 3 日 burst 的两切分增量不同号, 退出门控;
 # 门控源改由 state_roles.opp_gate_sources() 给出 —— B0/E5/T1T2(两切分同号且非负);
 # E2 两切分同号但窗口内为负, 放观察源; B3/B1b 有 +4~+12pp 增量, 也放观察源。
-Q7_GATE_SOURCES = _opp_gate_sources()
-Q7_WATCH_SOURCES = _opp_watch_sources()
 # Q7 证据文案随口径: 六档是"事件内 AUC/超额"(收益口径), 11 档是"结构上行迁移概率"。
-Q7_AUDIT_TEXT = (
-    "结构机会: 该档位未来 10 日走高到更强档的转移概率(全历史估计); "
-    "对上行迁移 AUC 0.698(2025 0.747 / 2026 0.715), 对 10 日超额无 edge, 非收益预测"
-    if STATE_VERSION == HMM_VERSION
-    else "事件内 AUC 0.670, 头部超额 +2.49pp, 胜率 71.9%, 覆盖 3.94%"
-)
 # 旧规则合成的权重保留, 作为全市场强度候选(q7_rule_opportunity)的佐证口径
 
 # 档位字母表/天数分桶/分布兜底已下沉到 rotation_state.signals(2026-11-30 P1):
@@ -131,44 +139,15 @@ from services.rotation_state.signals import (  # noqa: E402
 # 口径: "3 日走高" = 未来 3 日内进入比当前更强的档(起点须在 HMM_START_SRC);
 #       "3 日走低" = 未来 3 日内进入更弱的档(起点须在 HMM_EBB_SRC)。
 # 只在"该档本身可算"时给值, 不可算的档写 unavailable 而不是 0。
-_STAGE_UP3_HMM = {
-    "ice": 0.400, "mid_shrink": 0.257, "mid_diverge": 0.477, "high_flat": 0.299,
-}
-_STAGE_DOWN3_HMM = {
-    "mid_limit": 0.317, "high_flat": 0.266, "high_stall": 0.242,
-    "advance": 0.158, "high_spike": 0.117, "climax": 0.069,
-}
 # 事件后的条件发生率(当日有该事件时取最高的一个作为佐证值)
-_EVENT_UP3_HMM = {
-    "B0": 0.525, "E5": 0.482, "B1a": 0.411, "B3": 0.357, "B1b": 0.353,
-    "B2": 0.331, "E2": 0.327, "E3": 0.324, "E1": 0.312, "E4": 0.311,
-}
-_EVENT_DOWN3_HMM = {
-    "E1": 0.368, "E4": 0.305, "B3": 0.287, "B1a": 0.275, "B2": 0.254,
-    "B1b": 0.224, "E3": 0.212, "E2": 0.179, "B0": 0.144,
-}
-_UP3_BASE_HMM = 0.342  # 静档(可算起点)整体的 3 日走高基率
 
 # Q3b/Q4b 的目标名：11 档下不再是固定集合，而是"相对当前档的走高/走低"，
 # 证据里用参数名标注，避免把 6 档的"发酵+推进"文案带到 11 档。
-Q3B_TARGET = "rise_rank"
-Q4B_TARGET = "lower_weak"
 
 # evt_v7 的事件靶子表(事件 -> 目标档), 供 Q2 事件路径 / Q1 事件佐证用。
 # 延迟导入 + 缓存: eval_scope 依赖 rotation_state, 避免模块加载期互相牵连。
-_EVENT_TARGET_CACHE: Dict[str, Tuple[str, ...]] = {}
 
 
-def _event_target_map() -> Dict[str, Tuple[str, ...]]:
-    if not _EVENT_TARGET_CACHE:
-        try:
-            from services.rotation_eval.eval_scope import (
-                event_target as _et)
-            _EVENT_TARGET_CACHE.update(
-                {k: tuple(v) for k, v in _et().items()})
-        except Exception:  # noqa: BLE001 — 评估模块不可用时退回空表
-            pass
-    return _EVENT_TARGET_CACHE
 
 # Q3a 主口径 = 当日启动事件。6 档下只有 E1(低位异动);
 # 11 档下"启动"按走高定义, E1 与 E5(破位反转) 都指向 low_shift, 二者合并即当期启动。
@@ -186,27 +165,8 @@ def _label(stage: Any) -> Any:
 
 
 
-def _json(v: Any) -> Dict[str, Any]:
-    if isinstance(v, dict):
-        return v
-    return {}
 
 
-def _climax(prior3: Dict[str, float], stage: str, heat: float,
-            crowd: float, break_pct: float) -> Tuple[float, str]:
-    # 11 档里"高潮"是多档集合（climax + 高位冲高），按角色求和
-    p = prob_sum(prior3, "climax")
-    if in_role(stage, "hot"):
-        p += 0.10
-    if heat >= 0.75:
-        p += 0.08
-    if crowd >= 0.70:
-        p += 0.08
-    if break_pct >= 0.70:
-        p += 0.06
-    p = min(0.95, max(0.0, p))
-    level = "high" if p >= 0.30 else ("mid" if p >= 0.15 else "low")
-    return round(p, 4), level
 
 
 def compute_day(date: str, prior: Dict[str, Any],
