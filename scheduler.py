@@ -227,6 +227,7 @@ def job_rotation_close():
         ("market_xsec", lambda: _run_market_xsec()),
         ("three_axis", lambda: _run_three_axis()),
         ("state_card", lambda: _run_state_card()),
+        ("hmm_card", lambda: _run_hmm_card()),
         ("q7x", lambda: _run_q7x()),
         ("burst_quality", lambda: _run_burst_quality()),
         ("q5c_shadow", lambda: _run_q5c_shadow()),
@@ -296,6 +297,15 @@ def _run_market_xsec():
         return {"ok": False, "message": "状态卡为空"}
     from services.rotation_hub.market_xsec import persist
     return persist(end, end)
+
+
+def _run_hmm_card():
+    """状态卡写完后补 HMM 概率列(否则当天卡片缺 11 档概率与转移先验)."""
+    end = _latest_card_end()
+    if not end:
+        return {"ok": False, "message": "状态卡为空"}
+    from services.rotation_hub.card_hmm import sync_hmm_card, sync_q2_hmm
+    return {"card": sync_hmm_card(end), "q2": sync_q2_hmm(end)}
 
 
 def _run_q7x():

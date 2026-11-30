@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -31,7 +32,11 @@ from services.rotation_state.versions import STATE_VERSION
 from services.rotation_state.state_roles import HMM_LADDER
 
 MODEL_VERSION = "q7x_20261129"
-MODEL_PATH = os.path.join("data", "models", f"{MODEL_VERSION}.joblib")
+#: 项目根目录(services/rotation_state/q7x.py 往上两层)。
+#: 必须绝对化: 一键采集用 subprocess 跑 scripts/ 下的脚本, cwd 是 scripts/,
+#: 相对路径会落到 scripts/data/ 下, 表现为「模型不存在」(2026-11-30 踩过)。
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MODEL_PATH = str(PROJECT_ROOT / "data" / "models" / f"{MODEL_VERSION}.joblib")
 
 #: HMM 的 17 个截面输入（trade_rotation_state_hmm.inputs 的键）
 INPUT_KEYS = (

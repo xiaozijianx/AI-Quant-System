@@ -372,8 +372,18 @@ def run_steps(start: str, end: str, event_start: str,
             return {"ok": bool(rows), "rows": written, "date": end,
                     "model1": m1.get("gate"), "model3": m3.get("gate")}
         _do("state_card", _state_card)
+        # hmm 步骤在状态卡之前跑, 当天卡片还不存在 -> current_state_hmm / p_next1_hmm /
+        # p_next3_hmm / 转移先验(node三列为空) 全部没落上, 当天详情缺 11 档概率,
+        # 要等次日 hmm 再补。卡片写完后补一次同步(2026-11-30 踩过: acceptance 报
+        # "卡片Q1Q2: [当天]", overview 因 prior3 为空走到 NameError 分支)。
+        from services.rotation_hub.card_hmm import sync_hmm_card, sync_q2_hmm
+        _do("hmm_card", lambda: {"card": sync_hmm_card(end), "q2": sync_q2_hmm(end)})
+
+    if "q7x" in steps:
         from services.rotation_state.q7x import score_day as q7x_score
         _do("q7x", lambda: q7x_score(end))
+
+    if "burst_quality" in steps:
         from services.rotation_hub.burst_quality import build_daily as build_burst_quality
         _do("burst_quality", lambda: build_burst_quality(end))
 
@@ -454,8 +464,8 @@ def main():
     parser.add_argument("--catchup-days", type=int, default=30,
                         help="漏跑后自动补齐的最大交易日数")
     parser.add_argument("--event-days", type=int, default=30, help="事件重算交易日数")
-    parser.add_argument("--steps", default="members,micro_features,chain,hmm,events,ignition,event_bridge,row_evidence,market_xsec,three_axis,state_card,q7x,q5c_shadow,q5c_primary,catchup,observation,state_prior,acceptance",
-                        help="逗号分隔, 可选 members/micro_features/chain/hmm/events/ignition/event_bridge/row_evidence/market_xsec/three_axis/structure/state_card/q7x/burst_quality/q5c_shadow/q5c_primary/catchup/observation/state_prior/acceptance")
+    parser.add_argument("--steps", default="members,micro_features,chain,hmm,events,ignition,event_bridge,row_evidence,market_xsec,three_axis,state_card,hmm_card,q7x,burst_quality,q5c_shadow,q5c_primary,catchup,observation,state_prior,acceptance",
+                        help="逗号分隔, 可选 members/micro_features/chain/hmm/events/ignition/event_bridge/row_evidence/market_xsec/three_axis/structure/state_card/hmm_card/q7x/burst_quality/q5c_shadow/q5c_primary/catchup/observation/state_prior/acceptance")
     args = parser.parse_args()
 
     end = args.end or _latest_trade_date()
