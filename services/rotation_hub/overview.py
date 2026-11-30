@@ -365,7 +365,7 @@ def _market_table(rotation: List[Dict[str, Any]],
     # 样本内标记(2026-11-29): 训练区间内的 q7x 值是"知道这段历史"回算的
     from services.rotation_state.q7x import in_sample as _q7x_in_sample
     # 档位结构里"未来 10 日上行迁移"的转移概率(同一档位是常数), 与截面分对照
-    from services.rotation_eval.three_axis import _hmm_up10 as _up10_src
+    from services.rotation_state.signals import hmm_up10 as _up10_src
     _up10_map = {str(k): round(float(v), 4) for k, v in _up10_src().items()}
     out: List[Dict[str, Any]] = []
     for s in state_rows:

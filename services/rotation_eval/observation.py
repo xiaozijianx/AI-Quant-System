@@ -132,7 +132,7 @@ def _evaluate_hmm(st: Dict[str, Any]) -> Dict[str, Any]:
     project_to_six 的投影, 拿它算 11 档命中率会把"投影恰好相同"记成正确,
     所以这里必须走 jsonb 原件。
     """
-    from services.rotation_hub.state_card import ALPHABET
+    from services.rotation_state.signals import ALPHABET
     from services.rotation_state.versions import MAIN as STATE_VERSION
 
     dates = execute_query(

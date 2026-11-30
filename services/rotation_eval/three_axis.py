@@ -110,41 +110,9 @@ def _load_opportunity(date: str) -> pd.DataFrame:
 
 
 
-_HMM_UP10_CACHE: Optional[Dict[str, float]] = None
-
-
-def _hmm_up10() -> Dict[str, float]:
-    """各 11 档"未来 10 日走高到更强档"的转移先验概率(进程内缓存).
-
-    from/to 在 transition 表里存的是 int 编号(0..10), 必须先经 STAGE_KEYS
-    折成英文档名, 否则 rank 比较会静默失配(踩过)。
-    """
-    global _HMM_UP10_CACHE
-    if _HMM_UP10_CACHE is not None:
-        return _HMM_UP10_CACHE
-    from services.rotation_state.stage_hmm import STAGE_KEYS
-    from services.rotation_state.state_roles import HMM_LADDER
-
-    rank = {s: i for i, s in enumerate(HMM_LADDER)}
-    rows = execute_query(
-        """
-        SELECT from_stage, to_stage, prob
-        FROM trade_rotation_state_transition
-        WHERE state_version = %s AND horizon = %s
-        """, (STATE_VERSION, HMM_OPP_HORIZON))
-    acc: Dict[str, float] = {}
-    for r in rows:
-        try:
-            fs = STAGE_KEYS.get(int(r["from_stage"]))
-            ts = STAGE_KEYS.get(int(r["to_stage"]))
-        except (TypeError, ValueError):
-            continue
-        if not fs or not ts or fs not in rank or ts not in rank:
-            continue
-        if rank[ts] > rank[fs]:
-            acc[fs] = acc.get(fs, 0.0) + float(r["prob"])
-    _HMM_UP10_CACHE = acc
-    return acc
+# 结构上行迁移概率只有一份实现(rotation_state.signals), 2026-11-30 P1 去重。
+from services.rotation_state.signals import HMM_OPP_HORIZON  # noqa: E402,F401
+from services.rotation_state.signals import hmm_up10 as _hmm_up10  # noqa: E402,F401
 
 
 def _load_opportunity_hmm(date: str) -> pd.DataFrame:

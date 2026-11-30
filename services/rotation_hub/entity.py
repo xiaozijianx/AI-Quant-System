@@ -415,7 +415,7 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
                     _q7x_in_sample(actual_date)
                     if c.get("p_up10_xsec") is not None else None)
                 try:
-                    from services.rotation_eval.three_axis import _hmm_up10 as _up10_src
+                    from services.rotation_state.signals import hmm_up10 as _up10_src
                     _base = {str(k): round(float(v), 4)
                              for k, v in _up10_src().items()}.get(str(stage_now or ""))
                 except Exception:

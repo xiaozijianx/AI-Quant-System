@@ -22,7 +22,8 @@ from sklearn.preprocessing import StandardScaler
 from services.rotation.rotation_core import execute_query, get_connection
 from services.rotation.table_router import state_table
 from services.rotation_eval.ebb_pipeline import ensure_tables
-from services.rotation_hub.state_card import _bucket, _dist, build_prior
+from services.rotation_state.signals import _bucket, _dist
+from services.rotation_hub.state_card import build_prior
 from services.rotation_state.stage_hmm import STAGE_KEYS as HMM_KEYS
 from services.rotation_state.versions import MAIN as STATE_VERSION
 

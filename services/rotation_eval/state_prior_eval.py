@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from services.rotation.rotation_core import execute_query
-from services.rotation_hub.state_card import ALPHABET as _ALPHABET, _bucket, _dist
+from services.rotation_state.signals import ALPHABET as _ALPHABET, _bucket, _dist
 from services.rotation_eval.eval_scope import state_source
 from services.rotation_state.versions import MAIN as STATE_VERSION
 

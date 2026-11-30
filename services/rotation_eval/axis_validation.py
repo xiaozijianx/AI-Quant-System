@@ -473,7 +473,7 @@ def compute(end: Optional[str] = None, days: int = WINDOW_DAYS) -> Dict[str, Any
     # 与当前定义逐日相关系数 1.0, 继续读历史列。
     drift: Optional[float] = None
     try:
-        from services.rotation_eval.three_axis import _hmm_up10
+        from services.rotation_state.signals import hmm_up10 as _hmm_up10
         up10 = _hmm_up10()
         dfw["opportunity_pct"] = pd.to_numeric(
             dfw["stage11"].map(up10), errors="coerce")

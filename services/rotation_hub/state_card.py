@@ -157,9 +157,13 @@ Q7_AUDIT_TEXT = (
 # 旧规则合成的权重保留, 作为全市场强度候选(q7_rule_opportunity)的佐证口径
 Q7_WEIGHTS = {"strength_pct": 0.50, "burst_3d": 0.30, "risk_inv": 0.20}
 
-# 全档位集合: 11 档英文键(按档位序)。_dist 的兜底必须用 ALPHABET 建键,
-# 否则先验会整片归零(静默错)。
-ALPHABET = tuple(HMM_KEYS[k] for k in sorted(HMM_KEYS))
+# 档位字母表/天数分桶/分布兜底已下沉到 rotation_state.signals(2026-11-30 P1):
+# hub 与 eval 都从那里取, 避免 hub<->eval 互相 import。
+from services.rotation_state.signals import (  # noqa: E402
+    ALPHABET,
+    _bucket,
+    _dist,
+)
 # ---- 11 档佐证实测基率 (2025-01-13~2026-11-24, 147,970 行, evt_v7 事件) ----
 # 口径: "3 日走高" = 未来 3 日内进入比当前更强的档(起点须在 HMM_START_SRC);
 #       "3 日走低" = 未来 3 日内进入更弱的档(起点须在 HMM_EBB_SRC)。
@@ -260,17 +264,6 @@ CARD_ADD_COLUMNS = (
 )
 
 
-def _bucket(stage_days: Optional[float]) -> str:
-    d = 0 if stage_days is None else int(stage_days)
-    if d <= 2:
-        return "0-2"
-    if d <= 5:
-        return "3-5"
-    if d <= 10:
-        return "6-10"
-    return "11+"
-
-
 def build_prior(start: str, end: str) -> Dict[str, Any]:
     """从 state_v2 历史构建次日/3 日阶段转移先验; 带 stage_days 桶."""
     rows = execute_query(
@@ -316,20 +309,6 @@ def build_prior(start: str, end: str) -> Dict[str, Any]:
         "h10_ebb_global": (float(sub10["ebb_next10"].mean())
                            if not sub10.empty else 0.0),
     }
-
-
-def _dist(counts: Dict[Tuple[str, str, str], int],
-          counts_stage: Dict[Tuple[str, str], int],
-          counts_global: Dict[str, int],
-          stage: str, bucket: str) -> Dict[str, float]:
-    base = {s: counts.get((stage, bucket, s), 0) for s in ALPHABET}
-    if sum(base.values()) < 20:
-        base = {s: counts_stage.get((stage, s), 0) for s in ALPHABET}
-    if sum(base.values()) < 50:
-        base = {s: counts_global.get(s, 0) for s in ALPHABET}
-    vals = {s: base[s] + 0.5 for s in ALPHABET}
-    total = sum(vals.values())
-    return {s: round(v / total, 4) for s, v in vals.items()}
 
 
 def _accumulate(cb: Counter, cs: Counter, cg: Counter,
@@ -2568,7 +2547,7 @@ def load_state_card(date: str, top_n: int = 20) -> Dict[str, Any]:
     # Q7 截面分 vs 档位结构分: 同档位的"档位迁移概率"是常数, 截面模型在档位内还能排序。
     # 差值 >= +0.15 记"截面强于档位", <= -0.15 记"截面弱于档位", 让分歧一眼可见。
     try:
-        from services.rotation_eval.three_axis import _hmm_up10 as _up10_src
+        from services.rotation_state.signals import hmm_up10 as _up10_src
         _up10_map = {str(k): round(float(v), 4) for k, v in _up10_src().items()}
     except Exception:
         _up10_map = {}
