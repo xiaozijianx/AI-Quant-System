@@ -27,7 +27,9 @@ URL 结构:
 import os
 import socket
 import sys
+import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 # Windows UTF-8
 if sys.platform == "win32":
@@ -57,14 +59,18 @@ from lib.paths import ENV_FILE, setup_sys_path
 load_dotenv(ENV_FILE)
 setup_sys_path()
 
+import threading
+
 import gradio as gr
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import RedirectResponse, HTMLResponse
 
-from routes import morning, live, review, system as sys_route, backtest, dragon, data_collection, sector_rotation, concept_rotation, stock_quote, dragon_review, trade_plan, factor, page_settings, rotation_hub
+from routes import morning, live, review, system as sys_route, backtest, dragon, data_collection, sector_rotation, concept_rotation, stock_quote, dragon_review, limit_ladder, rotation_hub, trade_plan, factor, page_settings, hotspot
+from routes import pa_analysis
 from agent.server import router as agent_chat_router
 from lib.live_simulator import SIM_RUNNER as _LIVE_SIM  # Stage 2: 切断路由横向耦合
 from lib.live_simulator import merge_watch_codes
@@ -97,6 +103,8 @@ def build_chat_only_gradio():
 # ============================================================
 
 api = FastAPI(title="AI 量化系统", docs_url="/api/docs", redoc_url=None)
+# 概览接口单次约 500KB, gzip 后通常降到 50KB 左右, 降低浏览器传输与解析耗时
+api.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # 静态资源
 api.mount("/static", StaticFiles(directory=str(THIS_DIR / "static")), name="static")
@@ -105,7 +113,42 @@ api.mount("/static", StaticFiles(directory=str(THIS_DIR / "static")), name="stat
 templates = Jinja2Templates(directory=str(THIS_DIR / "templates"))
 templates.env.auto_reload = True
 # Stage 5: 全站静态资源 cache-busting 统一版本号 (单一来源, 模板内一律用 ?v={{ app_ver }})
-templates.env.globals["app_ver"] = "20260907"
+# 版本号按 static/ 与 templates/ 下最新修改时间生成: 改前端资源后无需手动改版本号,
+# 也不会因为忘记提版本号而让浏览器加载到旧 JS/CSS。
+_APP_VER_TTL = 5.0
+_app_ver_cache = {"ts": 0.0, "ver": "0"}
+
+
+def _compute_app_ver() -> str:
+    """按 static/ 与 templates/ 最新修改时间生成版本号 (5 秒内复用, 避免每次渲染重复扫描)."""
+    now = time.time()
+    if now - _app_ver_cache["ts"] < _APP_VER_TTL:
+        return _app_ver_cache["ver"]
+    latest = 0.0
+    for sub in ("static", "templates"):
+        base = THIS_DIR / sub
+        if not base.exists():
+            continue
+        for p in base.rglob("*"):
+            if p.is_file() and p.suffix in (".js", ".css", ".html"):
+                try:
+                    latest = max(latest, p.stat().st_mtime)
+                except OSError:
+                    continue
+    ver = str(int(latest)) if latest else "0"
+    _app_ver_cache["ts"] = now
+    _app_ver_cache["ver"] = ver
+    return ver
+
+
+class _AppVer:
+    """模板里写 {{ app_ver }} 即每次渲染动态取版本号, 改前端文件后无需重启进程."""
+
+    def __str__(self) -> str:
+        return _compute_app_ver()
+
+
+templates.env.globals["app_ver"] = _AppVer()
 
 # REST 路由
 api.include_router(morning.router,        prefix="/api/morning",        tags=["morning"])
@@ -119,7 +162,10 @@ api.include_router(sector_rotation.router,  prefix="/api/sector-rotation",  tags
 api.include_router(concept_rotation.router, prefix="/api/concept-rotation", tags=["concept-rotation"])
 api.include_router(stock_quote.router,      prefix="/api/stock-quote",      tags=["stock-quote"])
 api.include_router(dragon_review.router,    prefix="/api/dragon-review",    tags=["dragon-review"])
+api.include_router(limit_ladder.router,     prefix="/api/limit-ladder",     tags=["limit-ladder"])
 api.include_router(rotation_hub.router,     prefix="/api/rotation-hub",     tags=["rotation-hub"])
+api.include_router(hotspot.router,            prefix="/api/hotspot",          tags=["hotspot"])
+api.include_router(pa_analysis.router,        prefix="/api/pa-analysis",      tags=["pa-analysis"])
 api.include_router(trade_plan.router,                                            tags=["trade-plan"])
 api.include_router(factor.router,             prefix="/api/factor",               tags=["factor"])
 api.include_router(page_settings.router,      prefix="/api/page-settings",        tags=["page-settings"])
@@ -149,6 +195,12 @@ def page_ai_chat(request: Request):
 def page_morning(request: Request):
     return templates.TemplateResponse(request, "morning.html",
                                       {"active": "morning"})
+
+
+@api.get("/pa-analysis", response_class=HTMLResponse)
+def page_pa_analysis(request: Request):
+    return templates.TemplateResponse(request, "pa_analysis.html",
+                                      {"active": "pa-analysis"})
 
 
 @api.get("/live", response_class=HTMLResponse)
@@ -228,6 +280,27 @@ def page_stock_quote(request: Request, code: str = "000001.SH"):
 def page_dragon_review(request: Request):
     return templates.TemplateResponse(request, "dragon_review.html",
                                       {"active": "dragon-review"})
+
+
+@api.get("/limit-ladder", response_class=HTMLResponse)
+def page_limit_ladder(request: Request):
+    """兼容旧入口: 默认进入概念天梯."""
+    return templates.TemplateResponse(request, "limit_ladder.html",
+                                      {"active": "limit-ladder-concept", "ladder_mode": "concept"})
+
+
+@api.get("/limit-ladder/concept", response_class=HTMLResponse)
+def page_limit_ladder_concept(request: Request):
+    """概念天梯: 只按概念归属, 不回退板块."""
+    return templates.TemplateResponse(request, "limit_ladder.html",
+                                      {"active": "limit-ladder-concept", "ladder_mode": "concept"})
+
+
+@api.get("/limit-ladder/sector", response_class=HTMLResponse)
+def page_limit_ladder_sector(request: Request):
+    """板块天梯: 只按申万二级板块归属."""
+    return templates.TemplateResponse(request, "limit_ladder.html",
+                                      {"active": "limit-ladder-sector", "ladder_mode": "sector"})
 
 
 @api.get("/factor", response_class=HTMLResponse)
@@ -369,6 +442,12 @@ def main():
     # _auto_start_sim() 函数保留, 如需恢复自动启动可取消下面注释。
     # _auto_start_sim()
 
+    # 实际端口写入环境变量: 数据采集完成后由 collection 内部调用 /api/hotspot/run
+    os.environ["APP_ACTUAL_PORT"] = str(actual_port)
+    # 启动后预热最新概览: 健康与广度首次计算约 15 秒, 放在后台线程不阻塞服务启动
+    from services.rotation_hub.overview import warm_latest_overview
+    threading.Thread(target=warm_latest_overview, daemon=True,
+                     name="hub-overview-warmup").start()
     uvicorn.run(api, host=args.host, port=actual_port,
                 log_level="info", access_log=False)
 

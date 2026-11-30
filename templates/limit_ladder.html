@@ -1,0 +1,602 @@
+{% extends "base.html" %}
+{# 归属维度: concept(概念天梯, 只按概念) / sector(板块天梯, 只按申万二级). 两者互不混用 #}
+{% set LADDER_MODE = ladder_mode if ladder_mode in ('concept', 'sector') else 'concept' %}
+{% set IS_CONCEPT = LADDER_MODE == 'concept' %}
+
+{% block title %}{{ '概念天梯' if IS_CONCEPT else '板块天梯' }} - AI 量化交易系统{% endblock %}
+
+{% block plotly %}
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+{% endblock %}
+
+{% block head_extra %}
+<style>
+/* 涨停天梯: 一天一列 -> 列内按板数从高到低 -> 每层横排该层全部涨停股。
+   板块/概念不做分组维度, 只做股票方块上的标签 (可点击筛选)。
+   列内不做 flex 收缩 (避免"卡片被压成细条"), 用 max-height + 自身滚动。 */
+.ld-layout { display: flex; gap: 16px; align-items: flex-start; }
+.ld-main { flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+.ld-cols { display: flex; gap: 12px; align-items: flex-start; }
+/* 列宽档位: 用类名切换, 不依赖内联 CSS 变量 */
+.ld-cols.wc340 { --ld-col-w: 340px; }
+.ld-cols.wc430 { --ld-col-w: 430px; }
+.ld-cols.wc560 { --ld-col-w: 560px; }
+.ld-col {
+  flex: 0 0 var(--ld-col-w, 430px); width: var(--ld-col-w, 430px);
+  max-height: calc(100vh - 250px); overflow-y: auto;
+  background: #fff; border: 1px solid var(--gray-200); border-radius: 10px; padding: 8px;
+}
+.ld-col-head {
+  position: sticky; top: 0; z-index: 2; background: #fff;
+  padding: 2px 2px 6px; border-bottom: 1px solid var(--gray-100);
+}
+.ld-row { display: flex; gap: 6px; margin-top: 8px; align-items: flex-start; }
+.ld-lv {
+  flex: 0 0 24px; text-align: center; font-size: 10px; font-weight: 700;
+  border-radius: 4px; padding: 1px 0; align-self: flex-start;
+}
+.ld-lv.high { background: #fee2e2; color: #b91c1c; }
+.ld-lv.mid { background: #ffedd5; color: #c2410c; }
+.ld-lv.low { background: #f1f5f9; color: #475569; }
+.ld-body { flex: 1 1 auto; min-width: 0; }
+/* 方块: 两行紧凑式 (名称+涨幅 / 最热 2 个概念标签)。
+   方块宽度压到 92px -> 同样列宽下每行能多放一只; 量比改用左侧竖条深浅表示 (精确值在悬停提示里)。 */
+.ld-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 4px; }
+.ld-chip {
+  cursor: pointer; border: 1px solid var(--gray-200); border-left-width: 3px; border-radius: 4px;
+  padding: 2px 4px; background: var(--gray-50); line-height: 1.25; min-width: 0;
+}
+/* 量比热力档: 越深量比越大 */
+.ld-chip.vol0 { border-left-color: #e5e7eb; }
+.ld-chip.vol1 { border-left-color: #fde68a; }
+.ld-chip.vol2 { border-left-color: #fcd34d; }
+.ld-chip.vol3 { border-left-color: #f59e0b; }
+.ld-chip.vol4 { border-left-color: #b45309; }
+.ld-chip:hover { background: #fff; }
+.ld-chip:hover .ld-name { color: #b91c1c; }
+/* 跨列高亮: 用蓝色, 与量比热力的琥珀色系区分开 (同一只股在其它日期列里一眼可见) */
+.ld-chip.xsel { background: #dbeafe; box-shadow: 0 0 0 2px #2563eb inset; }
+/* 悬停某个概念/板块时: 属于该主线的股票高亮 (紫色, 优先级高于跨列高亮的蓝色) */
+.ld-chip.xent { background: #ede9fe; box-shadow: 0 0 0 2px #7c3aed inset; }
+/* 当前点开的那只: 红色, 优先级最高 */
+.ld-chip.sel { background: #fef2f2; box-shadow: 0 0 0 2px #ef4444 inset; }
+.ld-l1 { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
+.ld-name {
+  flex: 1 1 auto; min-width: 0; font-size: 11px; font-weight: 600; color: #111827;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ld-pct { flex: 0 0 auto; font-size: 9px; white-space: nowrap; }
+/* 6板+ 行里在方块上补显真实板数 (如 8、10) */
+.ld-board { flex: 0 0 auto; font-size: 9px; font-weight: 700; color: #b91c1c; }
+/* 断层占位 (该板数当日没有股票) */
+.ld-empty { font-size: 10px; color: #9ca3af; padding: 2px 0; }
+/* 断板行方块用的副标题 (昨 N 板) */
+.ld-meta { font-size: 9px; color: #6b7280; white-space: nowrap; }
+.ld-l2 { display: flex; align-items: center; gap: 2px; min-width: 0; margin-top: 1px; }
+.ld-tag {
+  max-width: 40px; overflow: hidden; text-overflow: ellipsis;
+  font-size: 9px; border-radius: 3px; padding: 0 2px; white-space: nowrap; cursor: pointer;
+}
+.ld-tag:hover { text-decoration: underline; }
+.ld-tag.hot { text-decoration: underline; font-weight: 700; }
+.ld-tag.sec { background: #eff6ff; color: #1d4ed8; }
+.ld-tag.cpt { background: #f3e8ff; color: #7e22ce; }
+/* 题材块: 与概念簇同色系, 但块头更粗, 以区分"题材是大层级" */
+.ld-tag.top { background: #ede9fe; color: #5b21b6; font-weight: 700; }
+.ld-tag.more { background: var(--gray-100); color: #6b7280; cursor: default; }
+/* 子题材索引条: 比块头小一号, 横排; 悬停高亮 */
+.ld-esubs { display: flex; flex-wrap: wrap; gap: 3px; margin: 2px 0 2px; }
+.ld-subtag {
+  font-size: 8px; line-height: 1.6; padding: 0 3px; border-radius: 3px;
+  background: #f8fafc; color: #64748b; border: 1px solid #e2e8f0;
+  white-space: nowrap; cursor: pointer; max-width: 120px; overflow: hidden; text-overflow: ellipsis;
+}
+.ld-subtag:hover { background: #ecfeff; border-color: #a5f3fc; color: #0e7490; }
+.ld-subtag.hot { background: #ecfeff; border-color: #67e8f9; color: #155e75; font-weight: 600; }
+/* 拆分档: 每个子题材一个小节, 小节头比块头小一号 */
+.ld-esub-h {
+  font-size: 8px; font-weight: 600; color: #7c3aed;
+  margin: 3px 0 1px; padding-left: 2px; border-left: 2px solid #ddd6fe;
+}
+.ld-group { border: 1px dashed var(--gray-300); border-radius: 6px; padding: 4px; }
+.ld-groups { display: flex; flex-direction: column; gap: 4px; }
+.ld-group-h {
+  display: flex; justify-content: space-between; gap: 4px;
+  font-size: 9px; font-weight: 600; color: #475569; margin-bottom: 2px; cursor: pointer;
+}
+.ld-break { display: flex; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--gray-300); }
+.ld-break .ld-lv { background: #e5e7eb; color: #374151; }
+.ld-side { flex: 0 0 340px; width: 340px; }
+.ld-todo {
+  border: 1px dashed var(--gray-300); border-radius: 8px;
+  padding: 8px; font-size: 11px; color: #6b7280; line-height: 1.6;
+}
+/* ---------- 按概念 / 按板块 聚合视图 ---------- */
+/* 块头 = 概念(板块)名 + 股票数/最高板/得分; 块内按板数从高到低分层, 只显示有股票的层 */
+.ld-egroups { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.ld-egroup { border: 1px dashed var(--gray-300); border-radius: 6px; padding: 3px 4px; }
+.ld-egroup-h {
+  display: flex; justify-content: space-between; gap: 4px;
+  font-size: 9px; font-weight: 600; color: #475569; cursor: pointer;
+}
+.ld-erow { display: flex; gap: 4px; margin-top: 2px; align-items: flex-start; }
+/* 关键: grid 容器必须显式撑满剩余宽度, 否则 auto-fill 会退化成内容宽度, 每行只放 1~2 个方块 */
+.ld-erow .ld-chips { flex: 1 1 auto; min-width: 0; }
+/* 紧凑档: 一列里块多, 方块行高与间距压到最小 (完整信息仍在悬停提示与右侧详情里) */
+.ld-cols.v-entity .ld-col { padding: 6px; }
+.ld-cols.v-entity .ld-chip { padding: 1px 3px; }
+.ld-cols.v-entity .ld-chips { gap: 3px; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); }
+.ld-cols.v-entity .ld-l2 { margin-top: 0; }
+.ld-cols.v-entity .ld-erow .ld-lv { flex-basis: 20px; }
+.ld-cols.v-entity .ld-erow .ld-lv,
+.ld-cols.v-entity .ld-erow .ld-board { font-size: 8px; }
+/* 按板数分组视图: 组头已带概念名, 方块去掉标签行后进一步压缩 */
+.ld-cols.v-group .ld-chip { padding: 1px 3px; }
+.ld-cols.v-group .ld-chips { gap: 3px; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); }
+@media (max-width: 1200px) {
+  .ld-layout { flex-direction: column; }
+  .ld-main, .ld-side { flex: none; width: 100%; }
+  .ld-col { max-height: none; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1 class="page-title">{{ '概念天梯' if IS_CONCEPT else '板块天梯' }}</h1>
+        <p class="page-subtitle">
+            {% if IS_CONCEPT %}
+            一天一列: 「按板数」列内从最高板到 1 板并按概念分区; 「按概念」以概念为块, 块内再按板数分层 (每只股票最多进入最强的 K 个概念块)。
+            顶部「分类」可整体切换为题材: 分类体系换成每日题材识别结果, 视图/排序/多归属逻辑不变, 题材块内再按子题材分层。
+            {% else %}
+            一天一列: 「按板数」列内从最高板到 1 板并按申万二级板块分区; 「按板块」以板块为块, 块内再按板数分层
+            {% endif %}
+        </p>
+    </div>
+</div>
+
+<div class="ld-layout" x-data="limitLadderApp('{{ LADDER_MODE }}')" x-init="init()">
+    <!-- 左侧: 天梯 (横向滚动 = 时间轴, 每列各自动纵向滚动) -->
+    <div class="ld-main">
+        <div class="card mb-3" style="padding:10px 14px;">
+            <div class="flex flex-wrap items-center gap-3">
+                {% if IS_CONCEPT %}
+                <!-- 分类口径: 概念 / 题材 整页替换 (题材结果来自每日题材识别)
+                     切换后视图/排序/多归属逻辑不变, 只是分类体系换掉 -->
+                <div class="flex items-center gap-1">
+                    <span class="text-xs text-gray-500">分类</span>
+                    <button class="btn btn-sm" :class="classMode === 'concept' ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setClassMode('concept')"
+                            title="按概念标签分类 (原有口径)">概念</button>
+                    <button class="btn btn-sm" :class="classMode === 'topic' ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setClassMode('topic')"
+                            title="按每日题材识别结果分类 (整页替换概念口径)">题材</button>
+                </div>
+                <!-- 概念口径 (只影响概念模式) -->
+                <div class="flex items-center gap-1" x-show="classMode === 'concept'">
+                    <span class="text-xs text-gray-500">概念口径</span>
+                    <button class="btn btn-sm" :class="conceptSource === 'loose' ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setConceptSource('loose')"
+                            title="宽松: 用原始概念标签, 有点关系就算 (情绪优先)">宽松</button>
+                    <button class="btn btn-sm" :class="conceptSource === 'strict' ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setConceptSource('strict')"
+                            title="严格: 沿用龙头复盘口径 (相关性综合分 >= 0.40)">严格</button>
+                </div>
+                {% endif %}
+                <!-- 排序口径 -->
+                <div class="flex items-center gap-1">
+                    <span class="text-xs text-gray-500">排序</span>
+                    <button class="btn btn-sm" :class="sortMode === 'limit_up' ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setSortMode('limit_up')"
+                            title="按当日涨停家数 + 2×连板加成排序 (高板股给所属概念更大权重)">涨停家数</button>
+                    <button class="btn btn-sm" :class="sortMode === 'score' ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setSortMode('score')" x-show="classMode !== 'topic'"
+                            title="{{ '概念统一快照的优化强度分' if IS_CONCEPT else '板块轮动页面的强度得分' }}">强度得分</button>
+                    <button class="btn btn-sm" :class="sortMode === 'composite' ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setSortMode('composite')" x-show="classMode !== 'topic'"
+                            title="{{ '概念统一综合分（趋势+热度+广度+龙头-风险）' if IS_CONCEPT else '板块轮动页面的综合得分' }}">综合得分</button>
+                </div>
+                {% if IS_CONCEPT %}
+                <!-- 多归属: 一只股票最多进入它最强的 K 个概念分区 -->
+                <div class="flex items-center gap-1">
+                    <span class="text-xs text-gray-500"
+                          :title="classMode === 'topic' ? '同一只股票最多出现在它最强的 K 个题材块; K=1 等于单归属' : '同一只股票最多出现在它最强的 K 个概念分区/概念块; K=1 等于单归属'"
+                          x-text="classMode === 'topic' ? '题材归属K' : '多归属K'"></span>
+                    <button class="btn btn-sm" :class="multiK === 1 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setMultiK(1)">1</button>
+                    <button class="btn btn-sm" :class="multiK === 2 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setMultiK(2)">2</button>
+                    <button class="btn btn-sm" :class="multiK === 3 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setMultiK(3)">3</button>
+                </div>
+                {% endif %}
+                <!-- 视图 -->
+                <div class="flex items-center gap-1">
+                    <span class="text-xs text-gray-500">视图</span>
+                    <button class="btn btn-sm" :class="view === 'flat' ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setView('flat')"
+                            title="每只股一个方块, 方块上带概念标签">平铺</button>
+                    <button class="btn btn-sm" :class="view === 'group' ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setView('group')"
+                            title="按板数分行, 同一层内按归属分区聚成小区">
+                        按板数
+                    </button>
+                    <button class="btn btn-sm" :class="view === 'entity' ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setView('entity')"
+                            title="{{ ('按概念聚合: 概念为块头, 块内按板数分层 (按多归属K选择概念)' if IS_CONCEPT else '按板块聚合: 板块为块头, 块内按板数分层') }}">
+                        {% if IS_CONCEPT %}<span x-text="classMode === 'topic' ? '按题材' : '按概念'"></span>{% else %}按板块{% endif %}
+                    </button>
+                </div>
+                <!-- 子题材展示档位 (仅题材模式 + 按题材视图): 索引=块内保留板数阶梯; 拆分=每个子题材独立小节 -->
+                <div class="flex items-center gap-1" x-show="classMode === 'topic' && view === 'entity'">
+                    <span class="text-xs text-gray-500"
+                          title="索引: 题材块内保留板数阶梯, 子题材以索引条展示; 拆分: 每个子题材单独成小节">子题材</span>
+                    <button class="btn btn-sm" :class="!subOpen ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setSubOpen(false)">索引</button>
+                    <button class="btn btn-sm" :class="subOpen ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setSubOpen(true)">拆分</button>
+                </div>
+                <!-- 块门槛 (仅按概念/按板块视图): 块内股票数 >= N 才独立成块, 不足的并入"其他"块 -->
+                <div class="flex items-center gap-1" x-show="view === 'entity'">
+                    <span class="text-xs text-gray-500" title="块内股票数达到该值才独立成块, 不足的并入其他块">块门槛</span>
+                    <button class="btn btn-sm" :class="groupMinSize === 1 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setGroupMinSize(1)">1</button>
+                    <button class="btn btn-sm" :class="groupMinSize === 2 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setGroupMinSize(2)">2</button>
+                    <button class="btn btn-sm" :class="groupMinSize === 3 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setGroupMinSize(3)">3</button>
+                </div>
+                <!-- 列宽 -->
+                <div class="flex items-center gap-1">
+                    <span class="text-xs text-gray-500">列宽</span>
+                    <button class="btn btn-sm" :class="colWidth === 340 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setColWidth(340)" title="窄列: 同屏看到更多天">窄列</button>
+                    <button class="btn btn-sm" :class="colWidth === 430 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setColWidth(430)" title="标准列宽">标准</button>
+                    <button class="btn btn-sm" :class="colWidth === 560 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setColWidth(560)" title="宽列: 一行放更多股票, 纵向更短">宽列</button>
+                </div>
+                <!-- 天数 -->
+                <div class="flex items-center gap-1">
+                    <span class="text-xs text-gray-500">天数</span>
+                    <button class="btn btn-sm" :class="days === 3 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setDays(3)">3</button>
+                    <button class="btn btn-sm" :class="days === 5 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setDays(5)">5</button>
+                    <button class="btn btn-sm" :class="days === 10 ? 'btn-primary' : 'btn-secondary'"
+                            :disabled="loading" @click="setDays(10)">10</button>
+                </div>
+                <div class="flex items-center gap-1">
+                    <span class="text-xs text-gray-500">截止</span>
+                    <input type="date" class="form-input text-xs py-1 px-2" style="width: 130px;"
+                           x-model="endDate" :disabled="loading" @keydown.enter="loadMatrix()"/>
+                </div>
+                <button class="btn btn-sm btn-primary" :disabled="loading" @click="loadMatrix()">查询</button>
+                <div class="text-xs text-gray-500" x-text="statusText"></div>
+            </div>
+        </div>
+
+        <div x-show="loading" class="text-gray-500 py-8 text-center">正在加载天梯...</div>
+        <div x-show="!loading && !hasData" class="text-gray-500 py-8 text-center">
+            <span x-text="emptyMessage"></span>
+        </div>
+
+        <div x-show="!loading && hasData" class="ld-cols" :class="colClass()">
+            <template x-for="col in columns" :key="col.date">
+                <div class="ld-col">
+                    <!-- 列头: 情绪温度计 -->
+                    <div class="ld-col-head">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold text-gray-800" x-text="formatDate(col.date)"></span>
+                            <span class="text-red-600 font-medium" x-text="'涨停 ' + col.total_limit_up"></span>
+                        </div>
+                        <div x-show="classMode === 'topic' && col.has_topic_result === false"
+                             class="text-[10px] text-amber-600 mt-0.5">当日无题材识别</div>
+                        <div class="text-[10px] text-gray-500 mt-0.5">
+                            <span x-text="'最高' + col.highest_board + '板'"></span>
+                            <span class="mx-1">·</span>
+                            <span x-text="'连板' + col.lianban_count"></span>
+                            <span class="mx-1">·</span>
+                            <span :title="'晋级率 = 连板家数 / 昨日涨停家数; 昨日涨停 ' + col.prev_limit_up + ' 家, 今日晋级 ' + col.lianban_count + ' 家'"
+                                  x-text="'晋级 ' + (col.promotion_rate === null || col.promotion_rate === undefined ? '-' : (col.promotion_rate * 100).toFixed(1) + '%')"></span>
+                            <span class="mx-1">·</span>
+                            <span class="text-gray-700" :title="'断板 = 昨日 3 板及以上但今日不再涨停'"
+                                  x-text="'断板 ' + col.break_count"></span>
+                        </div>
+                    </div>
+
+                    <!-- 固定板数行: 6+ / 5 / 4 / 3 / 2 / 1; 行内按归属分区聚簇排序 (按概念/按板块视图改由下方父级块渲染) -->
+                    <template x-for="row in col.rows" :key="row.level">
+                        <div class="ld-row"
+                             x-show="view !== 'entity' && (classMode !== 'topic' || col.has_topic_result !== false)">
+                            <div class="ld-lv" :class="levelClass(row.level, row.cap)"
+                                 :title="(row.cap ? '6 板及以上' : row.label) + ' · 共 ' + row.count + ' 只'"
+                                 x-text="row.label"></div>
+
+                            <div class="ld-body">
+                                <div x-show="row.count === 0" class="ld-empty">断层</div>
+
+                                <!-- 平铺: 按分区聚簇顺序铺开 (同一主线的股票连在一起)
+                                     只有平铺视图没有组头/块头, 方块上才需要概念标签 -->
+                                <template x-if="view === 'flat'">
+                                <div class="ld-chips">
+                                    <template x-for="g in row.groups" :key="g.type + '|' + g.name">
+                                        <template x-for="s in g.stocks" :key="s.code">
+                                            <div class="ld-chip"
+                                                 :class="chipClass(s, col.date)"
+                                                 :title="chipTitle(s)"
+                                                 @mouseenter="crossCode = s.code" @mouseleave="crossCode = null"
+                                                 @click="selectStock(s, col.date)">
+                                                <div class="ld-l1">
+                                                    <span class="ld-board" x-show="row.cap && s.board > row.level" x-text="s.board"></span>
+                                                    <span class="ld-name" x-text="s.name"></span>
+                                                    <span class="ld-pct" :class="pnlClass(s.change_pct)"
+                                                          x-text="fmtSign(s.change_pct, 0, '%')"></span>
+                                                </div>
+                                                <div class="ld-l2">
+                                                    <template x-for="t in (s.top_tags || [])" :key="t">
+                                                        <span class="ld-tag"
+                                                              :class="entityTagClass(classMode === 'topic' ? 'topic' : 'concept', t, classMode === 'topic' ? 'top' : 'cpt')"
+                                                              @mouseenter="hoverEntity(classMode === 'topic' ? 'topic' : 'concept', t)"
+                                                              @mouseleave="clearEntity()"
+                                                              @click.stop="selectEntity(classMode === 'topic' ? 'topic' : 'concept', t, col.date)"
+                                                              x-text="t"></span>
+                                                    </template>
+                                                </div>
+                                            </div>
+                                        </template>
+                                    </template>
+                                </div>
+                                </template>
+
+                                <!-- 分组: 每个归属分区一个小区, 组头是名称 + 家数/得分 (组头已标明归属, 方块不再带标签) -->
+                                <template x-if="view === 'group'">
+                                <div class="ld-groups">
+                                    <template x-for="g in row.groups" :key="g.type + '|' + g.name">
+                                        <div class="ld-group">
+                                            <div class="ld-group-h"
+                                                 @mouseenter="hoverEntity(g.type, g.name)"
+                                                 @mouseleave="clearEntity()">
+                                                <span class="ld-tag"
+                                                      :class="entityTagClass(g.type, g.name, g.type === 'sector' ? 'sec' : (g.type === 'none' ? 'more' : (g.type === 'topic' ? 'top' : 'cpt')))"
+                                                      @click.stop="g.type !== 'none' && selectEntity(g.type, g.name, col.date)"
+                                                      x-text="g.name + (g.sub_direction ? ' · ' + g.sub_direction : '')"></span>
+                                                <span class="text-gray-400" x-text="groupMeta(g)"></span>
+                                            </div>
+                                            <div class="ld-chips">
+                                                <template x-for="s in g.stocks" :key="s.code">
+                                                    <div class="ld-chip"
+                                                         :class="chipClass(s, col.date)"
+                                                         :title="chipTitle(s)"
+                                                         @mouseenter="crossCode = s.code" @mouseleave="crossCode = null"
+                                                         @click="selectStock(s, col.date)">
+                                                        <div class="ld-l1">
+                                                            <span class="ld-board" x-show="row.cap && s.board > row.level" x-text="s.board"></span>
+                                                            <span class="ld-name" x-text="s.name"></span>
+                                                            <span class="ld-pct" :class="pnlClass(s.change_pct)"
+                                                                  x-text="fmtSign(s.change_pct, 0, '%')"></span>
+                                                        </div>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+
+                    <!-- 父级聚合: 概念/板块/题材为块头, 块内按板数从高到低分层.
+                         题材模式: 索引档 = 块内保留板数阶梯 + 子题材索引条;
+                                   拆分档 = 每个子题材单独成小节, 各自带板数阶梯. -->
+                    <template x-if="view === 'entity'">
+                    <div class="ld-egroups" x-show="classMode !== 'topic' || col.has_topic_result !== false">
+                        <template x-for="g in (col.entity_groups || [])" :key="g.type + '|' + g.name">
+                            <div class="ld-egroup">
+                                <div class="ld-egroup-h"
+                                     :title="(g.members && g.members.length > 1) ? ('概念簇: ' + g.members.join('、')) : g.name"
+                                     @mouseenter="hoverEntity(g.type, g.name)" @mouseleave="clearEntity()">
+                                    <span class="ld-tag"
+                                          :class="entityTagClass(g.type, g.name, g.type === 'sector' ? 'sec' : (g.type === 'topic' ? 'top' : (g.type === 'concept' ? 'cpt' : 'more')))"
+                                          @click.stop="(g.type === 'concept' || g.type === 'sector' || g.type === 'topic') && selectEntity(g.type, g.name, col.date)"
+                                          x-text="g.name"></span>
+                                    <span class="text-gray-400" x-text="entityGroupMeta(g)"></span>
+                                </div>
+                                <!-- 子题材索引条 (题材模式): 名称 + 家数, 悬停高亮该子题材的股票 -->
+                                <div class="ld-esubs" x-show="classMode === 'topic' && g.sub_directions && g.sub_directions.length">
+                                    <template x-for="sub in (g.sub_directions || [])" :key="sub.name">
+                                        <span class="ld-subtag" :class="subTagClass(g.name, sub.name)"
+                                              :title="sub.name + ' · ' + sub.count + ' 只 · 最高' + sub.max_board + '板'"
+                                              @mouseenter="hoverSub(g.name, sub.name)" @mouseleave="clearEntity()"
+                                              x-text="sub.name + ' ' + sub.count"></span>
+                                    </template>
+                                </div>
+                                <!-- 索引档: 全部股票继续按板数分层; 拆分档: 子题材各自成小节 -->
+                                <template x-for="blk in (classMode === 'topic' && subOpen ? (g.sub_groups || []) : [{ name: '', rows: g.rows }])"
+                                          :key="blk.name || '__all__'">
+                                    <div class="ld-esub">
+                                        <div class="ld-esub-h" x-show="blk.name"
+                                             x-text="blk.name + ' · ' + blk.count + ' 只 · 最高' + blk.highest_board + '板'"></div>
+                                        <template x-for="r in blk.rows" :key="r.level">
+                                            <div class="ld-erow">
+                                                <div class="ld-lv" :class="levelClass(r.level, r.cap)"
+                                                     :title="(r.cap ? '6 板及以上' : r.label) + ' · 共 ' + r.count + ' 只'"
+                                                     x-text="r.label"></div>
+                                                <div class="ld-chips">
+                                                    <template x-for="s in r.stocks" :key="s.code">
+                                                        <div class="ld-chip"
+                                                             :class="chipClass(s, col.date)"
+                                                             :title="chipTitle(s)"
+                                                             @mouseenter="crossCode = s.code" @mouseleave="crossCode = null"
+                                                             @click="selectStock(s, col.date)">
+                                                            <div class="ld-l1">
+                                                                <span class="ld-board" x-show="r.cap && s.board > r.level" x-text="s.board"></span>
+                                                                <span class="ld-name" x-text="s.name"></span>
+                                                                <span class="ld-pct" :class="pnlClass(s.change_pct)"
+                                                                      x-text="fmtSign(s.change_pct, 0, '%')"></span>
+                                                            </div>
+                                                            </div>
+                                                        </template>
+                                                </div>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                    </div>
+                    </template>
+
+                    <!-- 断板行: 昨日 3 板及以上今日断板 (退潮信号) -->
+                    <div x-show="col.break_stocks.length" class="ld-break">
+                        <div class="ld-lv" :title="'断板: 昨日 3 板及以上, 今日不再涨停'"
+                             x-text="'断' + col.break_stocks.length"></div>
+                        <div class="ld-chips">
+                            <template x-for="b in col.break_stocks" :key="b.code">
+                                <div class="ld-chip"
+                                     :class="chipClass({code: b.code}, col.date)"
+                                     @mouseenter="crossCode = b.code" @mouseleave="crossCode = null"
+                                     @click="selectStock(b, col.date)">
+                                    <div class="ld-name" x-text="b.name"></div>
+                                    <div class="ld-meta" x-text="'昨 ' + b.prev_board + ' 板'"></div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- 右侧: 详情 (个股 / 板块 · 概念) -->
+    <div class="ld-side">
+        <div class="card">
+            <div class="card-header">
+                <div>
+                    <div class="card-title" x-text="detailTitle"></div>
+                    <div class="card-subtitle" x-text="detailSubtitle"></div>
+                </div>
+            </div>
+
+            <div x-show="!selected" class="text-gray-500 py-8 text-center text-sm">
+                点击股票方块看个股详情; 点方块上的板块/概念标签看该主线的涨停家数走势。
+            </div>
+
+            <div x-show="selected && detailLoading" class="text-gray-500 py-8 text-center text-sm">正在加载...</div>
+
+            <!-- 个股详情 -->
+            <div x-show="selected && selected?.kind === 'stock' && !detailLoading">
+                <div class="mb-3">
+                    <div class="flex items-center justify-between">
+                        <div class="text-sm font-medium">
+                            <span x-text="selected?.name"></span>
+                            <span class="text-xs text-gray-500 font-mono ml-1" x-text="selected?.code"></span>
+                        </div>
+                        <a :href="'/stock-quote?code=' + encodeURIComponent(selected?.code)"
+                           target="_blank"
+                           class="text-xs px-2 py-1 rounded bg-indigo-50 text-indigo-600 hover:bg-indigo-100 transition-colors">
+                            个股行情
+                        </a>
+                    </div>
+                    <div class="text-xs text-gray-500" x-text="selected?.name + ' @ ' + selected?.date"></div>
+                </div>
+                <div class="space-y-2 mb-4">
+                    <div class="flex justify-between text-xs bg-gray-50 rounded p-2">
+                        <span class="text-gray-600">连板数 / 当日涨幅</span>
+                        <span class="font-mono">
+                            <span class="text-red-600" x-text="(selected?.board || 1) + ' 板'"></span>
+                            <span class="ml-2" :class="pnlClass(selected?.change_pct)"
+                                  x-text="fmtSign(selected?.change_pct, 2, '%')"></span>
+                        </span>
+                    </div>
+                    <div class="flex justify-between text-xs bg-gray-50 rounded p-2">
+                        <span class="text-gray-600">当日量比</span>
+                        <span class="font-mono" x-text="selected?.volume_ratio ?? '-'"></span>
+                    </div>
+                    <div class="flex justify-between text-xs bg-gray-50 rounded p-2">
+                        <span class="text-gray-600">所属板块</span>
+                        <span x-text="selected?.sector_1 ? (selected?.sector_1 + ' / ' + selected?.sector_2) : '-'"></span>
+                    </div>
+                    <div class="flex justify-between text-xs bg-gray-50 rounded p-2" x-show="selected?.concepts && selected?.concepts.length">
+                        <span class="text-gray-600 shrink-0">所属概念</span>
+                        <span class="text-right text-[10px] leading-tight" x-text="(selected?.concepts || []).join('、')"></span>
+                    </div>
+                    <div class="flex justify-between text-xs bg-gray-50 rounded p-2">
+                        <span class="text-gray-600">最新价 / 涨跌</span>
+                        <span class="font-mono">
+                            <span x-text="fmt(stockDetail.info?.latest_close)"></span>
+                            <span class="ml-1" :class="pnlClass(stockDetail.info?.latest_change_pct)"
+                                  x-text="fmtSign(stockDetail.info?.latest_change_pct, 2, '%')"></span>
+                        </span>
+                    </div>
+                </div>
+                <div class="mb-4">
+                    <div class="text-xs text-gray-600 mb-1">近 60 日 K 线 + 成交量</div>
+                    <div id="priceChart" style="height: 240px; width: 100%;"></div>
+                </div>
+                <div class="mb-4">
+                    <div class="text-xs text-gray-600 mb-1" x-text="'近期涨停记录 (近 ' + (stockDetail.limit_up_history?.length || 0) + ' 次)'"></div>
+                    <div class="max-h-[180px] overflow-y-auto space-y-1">
+                        <template x-for="r in stockDetail.limit_up_history" :key="r.date">
+                            <div class="flex justify-between text-xs bg-gray-50 rounded p-2">
+                                <span x-text="r.date"></span>
+                                <span class="font-mono text-red-600"
+                                      x-text="r.consecutive_days + '板 / ' + fmtSign(r.change_pct, 2, '%')"></span>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+                <div>
+                    <div class="text-xs text-gray-600 mb-1">日内量能 (待定)</div>
+                    <div class="ld-todo">
+                        预留给"日内成交量变化"与"竞价阶段成交量", 需要分钟级 / 竞价数据, 口径确定后再补。
+                    </div>
+                </div>
+            </div>
+
+            <!-- 板块 / 概念详情: 涨停家数走势 -->
+            <div x-show="selected && selected?.kind !== 'stock' && !detailLoading">
+                <div class="mb-3">
+                    <div class="text-sm font-medium">
+                        <span x-text="selected?.name"></span>
+                        <span class="text-[10px] px-1 rounded ml-1"
+                              :class="selected?.kind === 'sector' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'"
+                              x-text="selected?.kind === 'sector' ? '板块' : '概念'"></span>
+                    </div>
+                    <div class="text-xs text-gray-500">
+                        <span x-text="'截止 ' + selected?.date"></span>
+                        <span class="ml-2" x-text="'近 ' + history.dates.length + ' 个有涨停的交易日'"></span>
+                    </div>
+                </div>
+                <div class="grid grid-cols-3 gap-2 mb-4">
+                    <div class="bg-gray-50 rounded p-2 text-center">
+                        <div class="text-[10px] text-gray-500">最近家数</div>
+                        <div class="font-mono text-sm" x-text="history.count.length ? history.count[history.count.length - 1] : '-'"></div>
+                    </div>
+                    <div class="bg-gray-50 rounded p-2 text-center">
+                        <div class="text-[10px] text-gray-500">区间峰值</div>
+                        <div class="font-mono text-sm" x-text="history.count.length ? Math.max(...history.count) : '-'"></div>
+                    </div>
+                    <div class="bg-gray-50 rounded p-2 text-center">
+                        <div class="text-[10px] text-gray-500">最高板</div>
+                        <div class="font-mono text-sm text-red-600" x-text="history.max_board.length ? Math.max(...history.max_board) : '-'"></div>
+                    </div>
+                </div>
+                <div class="mb-2">
+                    <div class="text-xs text-gray-600 mb-1">涨停家数走势 (柱) + 最高板 (线)</div>
+                    <div id="entityChart" style="height: 240px; width: 100%;"></div>
+                </div>
+                <div x-show="!history.has_data" class="text-xs text-gray-400">该主线近期没有涨停记录。</div>
+                <div class="ld-todo">
+                    这块用来看"密度变化"与"轮动": 柱高 = 当日该板块/概念涨停家数, 线 = 当日该主线内最高板。
+                    家数不降但最高板下移, 通常是主线钝化; 家数与最高板同步上行, 通常是发酵中。
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="/static/js/limit_ladder/app.js?v={{ app_ver }}"></script>
+{% endblock %}
