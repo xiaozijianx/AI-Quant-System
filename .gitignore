@@ -47,3 +47,12 @@ outputs/
 # 仓库根目录的一次性排查脚本(历史遗留), 新脚本请放 .tmp/ 或 scripts/
 /tmp_*.py
 /tmp_*.json
+
+# 调试用的一次性缓存与根目录下划线脚本
+/cache/
+/cache_*.json
+/app.py.pycchk
+/_*.py
+# 编辑器/IDE 产物与个人交易记录
+/.trae-html-share-packages/
+/trade_records/
