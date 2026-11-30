@@ -18,6 +18,7 @@ from services.rotation_state.store import get_detail, load_entity_history
 from services.rotation_state.state_roles import (HMM_UP, ebb_prob, in_role,
                                                  start_prob)
 from services.rotation_state.versions import MAIN as STATE_VERSION
+from services.rotation_state.tag_store import tag_of as _tag_of
 
 from .contract import (
     Q_RISK_DRAWDOWN, Q_RISK_EBB, Q_START_NEXT3, Q_START_NOW,
@@ -273,9 +274,10 @@ def _build_entity(entity_type: str = "concept", entity_key: str = "",
             "event_opportunity_status": sc.get("opportunity_status"),
             "event_opportunity_source": sc.get("opportunity_source"),
             "risk_pct": f(sc.get("risk_pct")),
-            # P4-2: 详情结论跟 Q8 v2; 旧 decision_tag 保留在表中作对照
-            "decision_tag": sc.get("decision_tag_v2") or sc.get("decision_tag"),
+            # P4-2: 详情结论跟 Q8 当前算法列; 旧 decision_tag 保留在表中作对照
+            "decision_tag": _tag_of(sc),
             "decision_tag_v2": sc.get("decision_tag_v2"),
+            # tag_version 恒为 "v2", 只表示列代, 不能当词表代次; 代次见 tag_era
             "tag_version": sc.get("tag_version") or "v1",
             # 标签口径代次(不回填历史, 只标注): 2026-10 前的标签词表与今天不同
             "tag_era": era_of(actual_date),

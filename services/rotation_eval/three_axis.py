@@ -245,26 +245,6 @@ def _tag(s_pct: Optional[float], o_pct: Optional[float],
 
 
 
-def _tag_v2(s_pct: Optional[float], o_pct: Optional[float],
-            r_pct: Optional[float], o_status: str, o_src: Optional[str],
-            q5b_tier: Optional[str]) -> str:
-    """P4-2 Q8 标签 v2: 结构确认 + 机会 + 强度 + 风险.
-
-    - 事件机会只看 E1/T1T2;
-    - 结构确认 = Q5b 档位 burst/rising;
-    - 无事件时不再输出"忽略", 改为"弱势"/"无事件"。
-    """
-    sh = s_pct is not None and not pd.isna(s_pct) and s_pct >= 0.80
-    sm = s_pct is not None and not pd.isna(s_pct) and 0.50 <= s_pct < 0.80
-    sl = s_pct is not None and not pd.isna(s_pct) and s_pct < 0.50
-    rh = r_pct is not None and not pd.isna(r_pct) and r_pct >= 0.80
-    gate = (o_status == OPPORTUNITY_STATUS and o_src in gate_sources()
-            and o_pct is not None and not pd.isna(o_pct))
-    confirmed = str(q5b_tier or "") in ("burst", "rising")
-    return _hmm_tag(o_pct, r_pct)
-
-
-
 def compute_day(date: str) -> List[Dict[str, Any]]:
     """计算单日三轴行; 返回可直接落库的字典列表."""
     strength = _load_strength(date)
@@ -311,8 +291,8 @@ def compute_day(date: str) -> List[Dict[str, Any]]:
             "risk_pct": None if r_pct is None else round(r_pct, 6),
             "risk_status": r_status,
             "decision_tag": _tag(s_pct, o_pct, r_pct, o_status, o_src),
-            "decision_tag_v2": _tag_v2(s_pct, o_pct, r_pct,
-                                       o_status, o_src, q5b_tier),
+            # 列名里的 "v2" 指第二代判定算法, 不是词表代次; 代次见 rotation_state.tag_era
+            "decision_tag_v2": _hmm_tag(o_pct, r_pct),
             "tag_version": "v2",
             "detail": {"is_backfilled": bool(first_node and date < first_node),
                        "opportunity_source": o_src,

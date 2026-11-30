@@ -10,6 +10,10 @@ from typing import Any, Dict, List
 import pandas as pd
 
 from services.rotation_state.tag_era import era_of, note_for
+from services.rotation_state.tag_store import (
+    LEGACY_TAG_COLUMN,
+    TAG_COLUMN,
+)
 from services.rotation.rotation_core import execute_query
 from services.rotation.table_router import rotation_table
 
@@ -37,9 +41,9 @@ def load_three_axis(date: str) -> Dict[str, Any]:
               "opportunity_pct", "risk_score", "risk_pct"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
 
-    # P4-2: 页面切 Q8 v2, 旧 decision_tag 保留在表内作对照
-    df["tag_used"] = df["decision_tag_v2"].where(
-        df["decision_tag_v2"].notna(), df["decision_tag"])
+    # 列名含义见 services.rotation_state.tag_store: v2 指算法代, 不是词表代次
+    df["tag_used"] = df[TAG_COLUMN].where(
+        df[TAG_COLUMN].notna(), df[LEGACY_TAG_COLUMN])
     tags = df["tag_used"].value_counts().to_dict()
     opp_cov = int(df["opportunity_status"].eq("validated").sum())
 

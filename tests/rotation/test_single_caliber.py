@@ -43,6 +43,16 @@ class TestVersionAndStages(unittest.TestCase):
                      "KNOWN_VERSIONS", "SHADOW", "PROD_VERSION", "B1_VERSION"):
             self.assertFalse(hasattr(v, gone), gone)
 
+    def test_tag_column_semantics(self):
+        """decision_tag_v2 的 v2 指算法代, 不是词表代次; 取值必须走 tag_store."""
+        from services.rotation_state import tag_store as ts
+        self.assertEqual(ts.TAG_COLUMN, "decision_tag_v2")
+        self.assertEqual(ts.LEGACY_TAG_COLUMN, "decision_tag")
+        self.assertEqual(ts.tag_of({"decision_tag_v2": "强势机会"}), "强势机会")
+        self.assertEqual(ts.tag_of({"decision_tag_v2": "", "decision_tag": "风险优先"}),
+                         "风险优先")
+        self.assertIsNone(ts.tag_of({}))
+
     def test_eleven_stages_and_labels(self):
         from services.rotation_state.stage_hmm import STAGE_KEYS, STAGE_LABELS
         self.assertEqual(len(STAGE_KEYS), 11)
